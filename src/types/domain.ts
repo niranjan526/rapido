@@ -1,0 +1,137 @@
+export type VehicleId =
+  | 'bike'
+  | 'bike_lite'
+  | 'auto'
+  | 'car'
+  | 'travels_van'
+  | 'maxi_cab';
+
+export type PassTier = 'daily' | 'weekly' | 'monthly';
+
+export type TripStatus = 'upcoming' | 'completed' | 'cancelled' | 'pending';
+
+export type PaymentMethodType = 'wallet' | 'upi' | 'card' | 'pass' | 'cash';
+
+export interface GeoLocation {
+  id: string;
+  title: string;
+  address: string;
+  latitude?: number;
+  longitude?: number;
+  label?: 'Home' | 'Work' | 'Other';
+}
+
+export interface CustomerUser {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  avatarUri?: string;
+}
+
+export interface VehicleOption {
+  id: VehicleId;
+  name: string;
+  capacity: number;
+  etaMinutes: number;
+  dropTimeLabel: string;
+  fareInr: number;
+  description?: string;
+}
+
+export interface PassPlan {
+  id: string;
+  tier: PassTier;
+  title: string;
+  subtitle: string;
+  badgeLabel: string;
+  durationDays: number;
+  vehicleId?: VehicleId;
+  priceInr: number;
+  maxRides?: number;
+  isMultiRide?: boolean;
+  isShared?: boolean;
+}
+
+export interface ActivePass {
+  id: string;
+  planId: string;
+  tier: PassTier;
+  vehicleId: VehicleId;
+  sourceLabel: string;
+  destinationLabel: string;
+  ridesRemaining: number;
+  totalRides: number;
+  validUntilIso: string;
+  savingsInr: number;
+}
+
+export interface PaymentMethodItem {
+  id: string;
+  type: PaymentMethodType;
+  label: string;
+  subtitle: string;
+  isDefault: boolean;
+}
+
+export interface WalletTransaction {
+  id: string;
+  title: string;
+  timestampLabel: string;
+  amountInr: number;
+  direction: 'credit' | 'debit';
+  category: 'ride' | 'topup' | 'pass' | 'refund';
+}
+
+export interface TripRecord {
+  id: string;
+  dateLabel: string;
+  pickupAddress: string;
+  dropAddress: string;
+  vehicleName: string;
+  vehicleId: VehicleId;
+  fareInr: number;
+  status: TripStatus;
+  driverName?: string;
+  vehiclePlate?: string;
+  pinCode?: string;
+}
+
+export interface TrustedContact {
+  id: string;
+  name: string;
+  phone: string;
+  relationship?: string;
+}
+
+export interface SafePlaceOption {
+  id: string;
+  category: 'police' | 'petrol' | 'coffee';
+  name: string;
+  distanceLabel: string;
+  address: string;
+}
+
+export type SupportIssueTopic =
+  | 'driver_issue'
+  | 'vehicle_issue'
+  | 'pickup_drop'
+  | 'fare_payment'
+  | 'ride_cancellation'
+  | 'safety_concern';
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  timestampLabel: string;
+  read: boolean;
+  category: 'ride' | 'pass' | 'promo' | 'safety';
+}
+
+export interface ChatMessage {
+  id: string;
+  sender: 'user' | 'bot';
+  text: string;
+  timestampLabel: string;
+}
