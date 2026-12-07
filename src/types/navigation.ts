@@ -5,7 +5,11 @@ export type AuthStackParamList = {
   Welcome: undefined;
   Login: undefined;
   SignUp: undefined;
-  MobileVerification: { phone: string; nextRoute?: 'EmailVerification' | 'MainTabs' };
+  MobileVerification: {
+    phone: string;
+    email?: string;
+    nextRoute?: 'EmailVerification' | 'MainTabs';
+  };
   EmailVerification: { email: string };
   VerificationComplete: { mode: 'signup' | 'login' };
   ResetPassword: undefined;

@@ -1,0 +1,175 @@
+import React, { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import {
+  AppHeader,
+  OtpInput,
+  PrimaryButton,
+  ScreenContainer,
+} from '@/components';
+import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
+import { validateOtp } from '@/utils/validation';
+
+interface VerificationCodeViewProps {
+  title: string;
+  subtitle: string;
+  onBackPress: () => void;
+  onVerified: (code: string) => void;
+}
+
+/**
+ * Shared 4-digit verification code screen matching Figma `c-mobile verification` and `c-mail verification`.
+ */
+export function VerificationCodeView({
+  title,
+  subtitle,
+  onBackPress,
+  onVerified,
+}: VerificationCodeViewProps) {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState(30);
+  const [resentMessage, setResentMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (secondsLeft <= 0) return;
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [secondsLeft]);
+
+  const handleVerify = () => {
+    const validationError = validateOtp(code, 4);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError(null);
+    onVerified(code);
+  };
+
+  const handleResend = () => {
+    if (secondsLeft > 0) return;
+    setSecondsLeft(30);
+    setResentMessage('A new 4-digit verification code has been requested.');
+  };
+
+  return (
+    <ScreenContainer keyboardAvoiding backgroundColor={COLORS.white}>
+      <AppHeader
+        variant="back"
+        title=""
+        backgroundColor={COLORS.white}
+        onBackPress={onBackPress}
+      />
+
+      <View style={styles.container}>
+        <View style={styles.topSection}>
+          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.subtitle}>{subtitle}</Text>
+
+          <View style={styles.otpWrap}>
+            <OtpInput
+              value={code}
+              onChangeText={(next) => {
+                setCode(next);
+                if (error) setError(null);
+              }}
+              length={4}
+              error={error}
+            />
+          </View>
+        </View>
+
+        <View style={styles.footerActions}>
+          <View style={styles.resendBlock}>
+            <Text style={styles.resendPrompt}>{"Didn't receive the code?"}</Text>
+            <Pressable
+              onPress={handleResend}
+              disabled={secondsLeft > 0}
+              hitSlop={8}
+            >
+              <Text
+                style={[
+                  styles.resendLink,
+                  secondsLeft > 0 && styles.resendDisabled,
+                ]}
+              >
+                {secondsLeft > 0 ? `Resend in ${secondsLeft}s` : 'Resend Code'}
+              </Text>
+            </Pressable>
+            {resentMessage ? (
+              <Text style={styles.resentInfo}>{resentMessage}</Text>
+            ) : null}
+          </View>
+
+          <PrimaryButton
+            label="Verify"
+            onPress={handleVerify}
+            style={styles.verifyButton}
+          />
+        </View>
+      </View>
+    </ScreenContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    paddingHorizontal: SPACING.xxl,
+    paddingTop: SPACING.xl,
+    paddingBottom: SPACING.xxxl,
+    justifyContent: 'space-between',
+  },
+  topSection: {
+    gap: SPACING.md,
+  },
+  title: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 28,
+    lineHeight: 36,
+    color: COLORS.textPrimary,
+  },
+  subtitle: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 15,
+    lineHeight: 22,
+    color: COLORS.textMuted,
+  },
+  otpWrap: {
+    marginTop: SPACING.xxl,
+    paddingHorizontal: SPACING.sm,
+  },
+  footerActions: {
+    gap: SPACING.xl,
+  },
+  resendBlock: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  resendPrompt: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 14,
+    color: COLORS.textMuted,
+  },
+  resendLink: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 14,
+    color: COLORS.brandGoldText,
+  },
+  resendDisabled: {
+    color: COLORS.textPlaceholder,
+  },
+  resentInfo: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    color: COLORS.successGreen,
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  verifyButton: {
+    minHeight: 56,
+  },
+});

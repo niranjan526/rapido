@@ -1,0 +1,135 @@
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import {
+  AppHeader,
+  PrimaryButton,
+  ScreenContainer,
+  TextField,
+} from '@/components';
+import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
+import type { AuthStackParamList } from '@/types';
+import { validatePhoneOrEmail } from '@/utils/validation';
+
+type Props = NativeStackScreenProps<AuthStackParamList, 'ResetPassword'>;
+
+/**
+ * Forgot password screen matching Figma `customer reset` (`71:226`).
+ */
+export function ResetPasswordScreen({ navigation }: Props) {
+  const [target, setTarget] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = () => {
+    const validationError = validatePhoneOrEmail(target);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError(null);
+    navigation.navigate('ResetLinkSent', { target: target.trim() });
+  };
+
+  return (
+    <ScreenContainer scrollable keyboardAvoiding backgroundColor={COLORS.white}>
+      <AppHeader
+        variant="back"
+        title=""
+        backgroundColor={COLORS.white}
+        onBackPress={() => navigation.goBack()}
+      />
+
+      <View style={styles.container}>
+        <Text style={styles.brandTitle}>Ultra Rapido</Text>
+
+        <View style={styles.headerBlock}>
+          <Text style={styles.heading}>Forgot Password</Text>
+          <Text style={styles.description}>
+            {
+              "Enter your email address or phone number and we'll send you a link to reset your password."
+            }
+          </Text>
+        </View>
+
+        <View style={styles.formBlock}>
+          <TextField
+            value={target}
+            onChangeText={(text) => {
+              setTarget(text);
+              if (error) setError(null);
+            }}
+            placeholder="Email or Phone Number"
+            leftIconName="mail-outline"
+            keyboardType="email-address"
+            autoCapitalize="none"
+            error={error}
+          />
+
+          <PrimaryButton
+            label="Send Reset Link"
+            onPress={handleSubmit}
+            style={styles.submitButton}
+          />
+        </View>
+
+        <Pressable
+          onPress={() => navigation.navigate('Login')}
+          hitSlop={8}
+          style={styles.backLoginWrap}
+        >
+          <Text style={styles.backLoginText}>Back to Login</Text>
+        </Pressable>
+      </View>
+    </ScreenContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    paddingHorizontal: SPACING.xl,
+    paddingTop: SPACING.xl,
+    paddingBottom: SPACING.xxxl,
+  },
+  brandTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 30,
+    lineHeight: 38,
+    letterSpacing: -0.6,
+    color: COLORS.textPrimary,
+    textAlign: 'center',
+  },
+  headerBlock: {
+    marginTop: 48,
+    gap: SPACING.sm,
+  },
+  heading: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 24,
+    lineHeight: 32,
+    color: COLORS.textPrimary,
+  },
+  description: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 15,
+    lineHeight: 23,
+    color: COLORS.textMuted,
+  },
+  formBlock: {
+    marginTop: SPACING.xxl,
+    gap: SPACING.xl,
+  },
+  submitButton: {
+    minHeight: 56,
+  },
+  backLoginWrap: {
+    marginTop: SPACING.xxl,
+    alignItems: 'center',
+  },
+  backLoginText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 14,
+    color: COLORS.textPrimary,
+  },
+});
