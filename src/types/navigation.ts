@@ -29,18 +29,76 @@ export type RootStackParamList = {
   MainTabs: NavigatorScreenParams<MainTabParamList>;
 
   // Location & Ride Booking Flow
-  LocationSearch: { focusField?: 'pickup' | 'drop' };
-  SelectOnMap: { field: 'pickup' | 'drop' };
-  SavedPlaces: undefined;
-  RideScheduleOptions: undefined;
-  VehicleSelection: { pickupAddress: string; dropAddress: string };
-  RideBookingDetail: { vehicleId: VehicleId; pickupAddress: string; dropAddress: string };
-  RidePaymentSelection: { vehicleId: VehicleId; fareInr: number };
-  RideSearching: { vehicleId: VehicleId; fareInr: number };
-  RideAccepted: { tripId: string };
-  RideInProgress: { tripId: string };
-  RideCompleted: { tripId: string };
-  RideCancel: { tripId: string };
+  LocationSearch: {
+    focusField?: 'pickup' | 'drop';
+    pickupAddress?: string;
+    dropAddress?: string;
+  };
+  SelectOnMap: {
+    field: 'pickup' | 'drop';
+    initialAddress?: string;
+  };
+  SavedPlaces: {
+    onSelectMode?: boolean;
+  } | undefined;
+  RideScheduleOptions: {
+    initialTime?: string;
+  } | undefined;
+  VehicleSelection: {
+    pickupAddress: string;
+    dropAddress: string;
+    stops?: string[];
+    preselectedVehicleId?: VehicleId;
+  };
+  RideBookingDetail: {
+    vehicleId: VehicleId;
+    pickupAddress: string;
+    dropAddress: string;
+  };
+  RidePaymentSelection: {
+    vehicleId: VehicleId;
+    fareInr: number;
+    pickupAddress: string;
+    dropAddress: string;
+  };
+  RideSearching: {
+    vehicleId: VehicleId;
+    fareInr: number;
+    pickupAddress: string;
+    dropAddress: string;
+    paymentLabel: string;
+  };
+  RideAccepted: {
+    tripId: string;
+    vehicleId: VehicleId;
+    fareInr: number;
+    pickupAddress: string;
+    dropAddress: string;
+    paymentLabel: string;
+  };
+  RideInProgress: {
+    tripId: string;
+    vehicleId: VehicleId;
+    fareInr: number;
+    pickupAddress: string;
+    dropAddress: string;
+    paymentLabel: string;
+  };
+  RideCompleted: {
+    tripId: string;
+    vehicleId: VehicleId;
+    fareInr: number;
+    pickupAddress: string;
+    dropAddress: string;
+    paymentLabel: string;
+  };
+  RideCancel: {
+    tripId: string;
+    pickupAddress: string;
+    dropAddress: string;
+    fareInr: number;
+    vehicleName: string;
+  };
 
   // Passes Flow
   PassVehicleSelection: { tier: PassTier };

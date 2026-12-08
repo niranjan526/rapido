@@ -1,0 +1,372 @@
+import { Ionicons } from '@expo/vector-icons';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import React from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import {
+  AppHeader,
+  PrimaryButton,
+  ScreenContainer,
+  SectionCard,
+  StatusBadge,
+} from '@/components';
+import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
+import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import type { RootStackParamList } from '@/types';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'RideAccepted'>;
+
+/**
+ * Captain accepted screen matching Figma `request accept model` (`3065:4`).
+ */
+export function RideAcceptedScreen({ navigation, route }: Props) {
+  const { tripId, vehicleId, fareInr, pickupAddress, dropAddress, paymentLabel } =
+    route.params;
+  const vehicle =
+    VEHICLE_CATALOG.find((v) => v.id === vehicleId) ?? VEHICLE_CATALOG[2];
+
+  const infoItems = [
+    { label: 'Pickup', value: pickupAddress, icon: 'radio-button-on' as const },
+    { label: 'Drop', value: dropAddress, icon: 'location' as const },
+    { label: 'Vehicle', value: vehicle.name, icon: 'car-outline' as const },
+    { label: 'Fare', value: `₹${fareInr}`, icon: 'cash-outline' as const },
+    { label: 'Payment', value: paymentLabel, icon: 'wallet-outline' as const },
+  ];
+
+  return (
+    <ScreenContainer scrollable backgroundColor={COLORS.canvasLight}>
+      <AppHeader
+        variant="back"
+        title="Ride Confirmed"
+        onBackPress={() => navigation.goBack()}
+        rightElement={
+          <Pressable
+            onPress={() => navigation.navigate('SafetyCenter')}
+            hitSlop={8}
+          >
+            <Ionicons
+              name="shield-checkmark-outline"
+              size={22}
+              color={COLORS.textPrimary}
+            />
+          </Pressable>
+        }
+      />
+
+      <View style={styles.content}>
+        {/* Status Visual Graphic */}
+        <SectionCard variant="cream" style={styles.heroCard}>
+          <View style={styles.visualRow}>
+            <View style={styles.avatarWrap}>
+              <Ionicons name="person" size={34} color={COLORS.textPrimary} />
+              <View style={styles.verifiedBadge}>
+                <Ionicons name="checkmark" size={12} color={COLORS.white} />
+              </View>
+            </View>
+
+            <View style={styles.dottedPath}>
+              <StatusBadge label="Rider Accepted" variant="upcoming" />
+            </View>
+
+            <Image
+              source={vehicle.image}
+              style={styles.vehicleHeroImg}
+              resizeMode="contain"
+            />
+          </View>
+
+          <Text style={styles.headline}>Captain is on the way</Text>
+          <Text style={styles.subheadline}>
+            {`Share PIN 4829 with your captain when your ${vehicle.name} arrives.`}
+          </Text>
+        </SectionCard>
+
+        {/* Rider Captain Details Card */}
+        <SectionCard padded={false}>
+          <View style={styles.captainBanner}>
+            <Text style={styles.captainBannerText}>Rider Captain Details</Text>
+          </View>
+          <View style={styles.captainBody}>
+            <View style={styles.captainLeft}>
+              <View style={styles.captainSmallAvatar}>
+                <Ionicons name="person" size={22} color={COLORS.textSecondary} />
+              </View>
+              <View style={styles.captainInfo}>
+                <Text style={styles.captainName}>Rajesh Kumar</Text>
+                <View style={styles.ratingChip}>
+                  <Ionicons name="star" size={12} color={COLORS.brandYellow} />
+                  <Text style={styles.ratingText}>4.9 • 1,420 rides</Text>
+                </View>
+                <View style={styles.verifiedRow}>
+                  <Ionicons
+                    name="shield-checkmark"
+                    size={13}
+                    color={COLORS.successGreen}
+                  />
+                  <Text style={styles.verifiedText}>Verified Captain</Text>
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.plateCol}>
+              <Text style={styles.plateText}>AP 30 UR 4829</Text>
+              <Text style={styles.modelText}>{vehicle.name}</Text>
+            </View>
+          </View>
+        </SectionCard>
+
+        {/* Ride Information Summary */}
+        <SectionCard style={styles.infoCard}>
+          <Text style={styles.infoHeading}>Ride Information</Text>
+          <View style={styles.infoList}>
+            {infoItems.map((item) => (
+              <View key={item.label} style={styles.infoRow}>
+                <View style={styles.infoIconCircle}>
+                  <Ionicons
+                    name={item.icon}
+                    size={15}
+                    color={COLORS.brandGoldText}
+                  />
+                </View>
+                <View style={styles.infoTextWrap}>
+                  <Text style={styles.infoLabel}>{item.label}</Text>
+                  <Text style={styles.infoValue} numberOfLines={1}>
+                    {item.value}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        </SectionCard>
+      </View>
+
+      <View style={styles.footer}>
+        <PrimaryButton
+          label="Track Live Ride"
+          onPress={() =>
+            navigation.navigate('RideInProgress', {
+              tripId,
+              vehicleId,
+              fareInr,
+              pickupAddress,
+              dropAddress,
+              paymentLabel,
+            })
+          }
+          rightIcon={
+            <Ionicons name="arrow-forward" size={18} color={COLORS.textInk} />
+          }
+        />
+
+        <Pressable
+          onPress={() =>
+            navigation.navigate('RideCancel', {
+              tripId,
+              pickupAddress,
+              dropAddress,
+              fareInr,
+              vehicleName: vehicle.name,
+            })
+          }
+          style={styles.cancelLink}
+        >
+          <Text style={styles.cancelLinkText}>Cancel Request</Text>
+        </Pressable>
+      </View>
+    </ScreenContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {
+    flex: 1,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.xl,
+    gap: SPACING.lg,
+  },
+  heroCard: {
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  visualRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    paddingVertical: SPACING.sm,
+  },
+  avatarWrap: {
+    width: 68,
+    height: 68,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.white,
+    borderWidth: 2,
+    borderColor: COLORS.brandYellow,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  verifiedBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 22,
+    height: 22,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.successGreen,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dottedPath: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  vehicleHeroImg: {
+    width: 72,
+    height: 54,
+  },
+  headline: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 20,
+    color: COLORS.textPrimary,
+    textAlign: 'center',
+  },
+  subheadline: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+  },
+  captainBanner: {
+    backgroundColor: COLORS.creamSurface,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.sm,
+    borderTopLeftRadius: RADII.md,
+    borderTopRightRadius: RADII.md,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderSubtle,
+  },
+  captainBannerText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 14,
+    color: COLORS.textPrimary,
+  },
+  captainBody: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: SPACING.lg,
+    gap: SPACING.md,
+  },
+  captainLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+  },
+  captainSmallAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.surfaceChip,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  captainInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  captainName: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 15,
+    color: COLORS.textPrimary,
+  },
+  ratingChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  ratingText: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  verifiedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  verifiedText: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 11,
+    color: COLORS.successGreen,
+  },
+  plateCol: {
+    alignItems: 'flex-end',
+  },
+  plateText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  modelText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    color: COLORS.textMuted,
+  },
+  infoCard: {
+    gap: SPACING.md,
+  },
+  infoHeading: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 16,
+    color: COLORS.textPrimary,
+  },
+  infoList: {
+    gap: SPACING.sm,
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+  },
+  infoIconCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.creamIconBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoTextWrap: {
+    flex: 1,
+  },
+  infoLabel: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 11,
+    color: COLORS.textMuted,
+  },
+  infoValue: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  footer: {
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.lg,
+    backgroundColor: COLORS.white,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderSubtle,
+    gap: SPACING.md,
+  },
+  cancelLink: {
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  cancelLinkText: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 14,
+    color: COLORS.dangerRed,
+  },
+});
