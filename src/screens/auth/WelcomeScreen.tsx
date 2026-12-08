@@ -4,7 +4,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React from 'react';
 import {
   Image,
-  ImageBackground,
   ScrollView,
   StyleSheet,
   Text,
@@ -24,37 +23,47 @@ const LOGO_IMG = require('../../../assets/images/ultra-rapido-logo.png');
 
 /**
  * Responsive Welcome / landing screen matching Figma `starting point` (`351:652`).
- * Uses a vertical stack on mobile/tablet and a balanced two-column hero on desktop.
+ * Fills compact/mobile viewports edge-to-edge and centers inside a vertical mobile
+ * frame on tablet/desktop screens so the Figma portrait layout stays intact.
  */
 export function WelcomeScreen({ navigation }: Props) {
-  const {
-    width,
-    isVeryCompact,
-    isCompactMobile,
-    isShortScreen,
-    isDesktop,
-    horizontalPadding,
-    heroMaxWidth,
-  } = useResponsiveLayout();
+  const { width, height, isVeryCompact } = useResponsiveLayout();
 
-  const logoSize = isDesktop
-    ? 132
-    : isShortScreen || isVeryCompact
-    ? 78
-    : isCompactMobile
-    ? 96
-    : 118;
+  const showMobileFrame = width >= 520;
+  const frameWidth = showMobileFrame ? Math.min(width - 32, 430) : width;
+  const frameHeight = showMobileFrame ? Math.min(height - 24, 860) : height;
 
-  const headlineFontSize = isDesktop
+  const isCompactWidth = isVeryCompact || frameWidth < 360;
+  const isShortFrame = frameHeight < 700;
+  const isTightHeight = frameHeight < 620;
+  const framePadding = isCompactWidth ? 16 : 22;
+
+  const logoSize = isTightHeight
+    ? 66
+    : isShortFrame || isCompactWidth
+    ? 80
+    : 108;
+
+  const headlineFontSize = Math.min(
+    36,
+    Math.max(23, Math.round(Math.min(frameWidth * 0.082, frameHeight * 0.048)))
+  );
+  const headlineLineHeight = Math.round(headlineFontSize * 1.16);
+
+  const ctaMinHeight = isTightHeight
     ? 46
-    : Math.min(40, Math.max(25, Math.round(width * 0.088)));
-  const headlineLineHeight = Math.round(headlineFontSize * 1.18);
-
-  const ctaMinHeight = isVeryCompact || isShortScreen ? 48 : isDesktop ? 60 : 56;
-  const ctaFontSize = isVeryCompact ? 16 : isCompactMobile ? 18 : 21;
+    : isShortFrame || isCompactWidth
+    ? 48
+    : 56;
+  const ctaFontSize = isTightHeight || isCompactWidth ? 16 : isShortFrame ? 18 : 20;
 
   const heroSection = (
-    <View style={[styles.heroColumn, isDesktop && styles.desktopLeftCol]}>
+    <View
+      style={[
+        styles.heroColumn,
+        (isShortFrame || isCompactWidth) && styles.heroColumnCompact,
+      ]}
+    >
       <View
         style={[
           styles.logoCircle,
@@ -64,19 +73,13 @@ export function WelcomeScreen({ navigation }: Props) {
         <Image source={LOGO_IMG} style={styles.logo} resizeMode="cover" />
       </View>
 
-      <View
-        style={[
-          styles.centerBlock,
-          isDesktop && styles.desktopCenterBlock,
-        ]}
-      >
+      <View style={styles.centerBlock}>
         <Text
           style={[
             styles.headlineWhite,
             {
               fontSize: headlineFontSize,
               lineHeight: headlineLineHeight,
-              textAlign: isDesktop ? 'left' : 'center',
             },
           ]}
         >
@@ -88,7 +91,6 @@ export function WelcomeScreen({ navigation }: Props) {
             {
               fontSize: headlineFontSize,
               lineHeight: headlineLineHeight,
-              textAlign: isDesktop ? 'left' : 'center',
             },
           ]}
         >
@@ -98,15 +100,13 @@ export function WelcomeScreen({ navigation }: Props) {
         <View
           style={[
             styles.taglineCard,
-            isVeryCompact && styles.taglineCardCompact,
-            isDesktop && styles.desktopTaglineCard,
+            (isCompactWidth || isShortFrame) && styles.taglineCardCompact,
           ]}
         >
           <Text
             style={[
               styles.taglineYellow,
-              isVeryCompact && styles.taglineCompactText,
-              isDesktop && styles.desktopTextLeft,
+              (isCompactWidth || isShortFrame) && styles.taglineCompactText,
             ]}
           >
             The Yellow Line of Your City.
@@ -114,8 +114,7 @@ export function WelcomeScreen({ navigation }: Props) {
           <Text
             style={[
               styles.taglineWhite,
-              isVeryCompact && styles.taglineCompactText,
-              isDesktop && styles.desktopTextLeft,
+              (isCompactWidth || isShortFrame) && styles.taglineCompactText,
             ]}
           >
             Fast, energetic, and always on time.
@@ -129,8 +128,7 @@ export function WelcomeScreen({ navigation }: Props) {
     <View
       style={[
         styles.bottomBlock,
-        isVeryCompact && styles.bottomBlockCompact,
-        isDesktop && styles.desktopRightCol,
+        (isCompactWidth || isShortFrame) && styles.bottomBlockCompact,
       ]}
     >
       <View style={styles.statPill}>
@@ -138,7 +136,7 @@ export function WelcomeScreen({ navigation }: Props) {
         <Text
           style={[
             styles.statText,
-            isVeryCompact && styles.statTextCompact,
+            isCompactWidth && styles.statTextCompact,
           ]}
         >
           10M+ Happy Commuters
@@ -153,7 +151,7 @@ export function WelcomeScreen({ navigation }: Props) {
           rightIcon={
             <Ionicons
               name="arrow-forward"
-              size={isVeryCompact ? 18 : 20}
+              size={isCompactWidth ? 18 : 20}
               color={COLORS.brandDarkGoldText}
             />
           }
@@ -169,12 +167,12 @@ export function WelcomeScreen({ navigation }: Props) {
       <View
         style={[
           styles.safetyBanner,
-          isVeryCompact && styles.safetyBannerCompact,
+          (isCompactWidth || isShortFrame) && styles.safetyBannerCompact,
         ]}
       >
         <Ionicons
           name="shield-checkmark"
-          size={isVeryCompact ? 18 : 20}
+          size={isCompactWidth || isShortFrame ? 18 : 20}
           color={COLORS.safetyBlueText}
           style={styles.safetyIcon}
         />
@@ -189,13 +187,17 @@ export function WelcomeScreen({ navigation }: Props) {
   );
 
   return (
-    <View style={styles.root}>
-      <ImageBackground
-        source={WELCOME_BG}
-        style={styles.bgImage}
-        imageStyle={styles.bgImageOpacity}
-        resizeMode="cover"
+    <View style={[styles.viewport, showMobileFrame && styles.viewportFramed]}>
+      <View
+        style={[
+          styles.frameContainer,
+          showMobileFrame && [
+            styles.mobileFrameCard,
+            { width: frameWidth, height: frameHeight },
+          ],
+        ]}
       >
+        <Image source={WELCOME_BG} style={styles.bgImage} resizeMode="cover" />
         <LinearGradient
           colors={['rgba(0,0,0,0.4)', 'rgba(0,0,0,0.2)', 'rgba(0,0,0,0.9)']}
           locations={[0, 0.5, 1]}
@@ -208,9 +210,17 @@ export function WelcomeScreen({ navigation }: Props) {
             contentContainerStyle={[
               styles.scrollContent,
               {
-                paddingHorizontal: horizontalPadding,
-                paddingTop: isShortScreen ? SPACING.sm : SPACING.lg,
-                paddingBottom: isShortScreen ? SPACING.lg : SPACING.xxl,
+                paddingHorizontal: framePadding,
+                paddingTop: isTightHeight
+                  ? SPACING.sm
+                  : isShortFrame
+                  ? SPACING.md
+                  : SPACING.xl,
+                paddingBottom: isTightHeight
+                  ? SPACING.sm
+                  : isShortFrame
+                  ? SPACING.md
+                  : SPACING.xxl,
               },
             ]}
             showsVerticalScrollIndicator={false}
@@ -218,8 +228,7 @@ export function WelcomeScreen({ navigation }: Props) {
             <View
               style={[
                 styles.innerFrame,
-                { maxWidth: heroMaxWidth },
-                isDesktop && styles.desktopGrid,
+                (isShortFrame || isCompactWidth) && styles.innerFrameCompact,
               ]}
             >
               {heroSection}
@@ -227,23 +236,45 @@ export function WelcomeScreen({ navigation }: Props) {
             </View>
           </ScrollView>
         </SafeAreaView>
-      </ImageBackground>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  viewport: {
     flex: 1,
     width: '100%',
+    height: '100%',
     backgroundColor: COLORS.black,
     overflow: 'hidden',
   },
-  bgImage: {
+  viewportFramed: {
+    backgroundColor: '#0A0A0D',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  frameContainer: {
     flex: 1,
     width: '100%',
+    height: '100%',
+    backgroundColor: COLORS.black,
+    overflow: 'hidden',
   },
-  bgImageOpacity: {
+  mobileFrameCard: {
+    flex: 0,
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  bgImage: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    width: '100%',
+    height: '100%',
     opacity: 0.6,
   },
   safeArea: {
@@ -263,26 +294,17 @@ const styles = StyleSheet.create({
     width: '100%',
     flexGrow: 1,
     justifyContent: 'space-between',
-    gap: SPACING.lg,
+    gap: SPACING.md,
   },
-  desktopGrid: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 48,
+  innerFrameCompact: {
+    gap: SPACING.sm,
   },
   heroColumn: {
     alignItems: 'center',
     gap: SPACING.md,
   },
-  desktopLeftCol: {
-    flex: 1.15,
-    alignItems: 'flex-start',
-    gap: SPACING.xl,
-  },
-  desktopRightCol: {
-    flex: 0.85,
-    maxWidth: 440,
+  heroColumnCompact: {
+    gap: SPACING.sm,
   },
   logoCircle: {
     borderRadius: RADII.pill,
@@ -297,13 +319,11 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
   },
-  desktopCenterBlock: {
-    alignItems: 'flex-start',
-  },
   headlineWhite: {
     fontFamily: FONT_FAMILIES.interExtraBold,
     letterSpacing: -1,
     color: COLORS.white,
+    textAlign: 'center',
     textTransform: 'uppercase',
     flexShrink: 1,
   },
@@ -311,6 +331,7 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.interExtraBold,
     letterSpacing: -1,
     color: COLORS.brandHeroYellow,
+    textAlign: 'center',
     textTransform: 'uppercase',
     marginTop: 4,
     flexShrink: 1,
@@ -328,12 +349,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   taglineCardCompact: {
+    marginTop: SPACING.sm,
     paddingVertical: SPACING.sm,
     paddingHorizontal: SPACING.md,
-  },
-  desktopTaglineCard: {
-    maxWidth: 440,
-    alignItems: 'flex-start',
   },
   taglineYellow: {
     fontFamily: FONT_FAMILIES.interRegular,
@@ -353,16 +371,13 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     lineHeight: 19,
   },
-  desktopTextLeft: {
-    textAlign: 'left',
-  },
   bottomBlock: {
     width: '100%',
     alignItems: 'center',
     gap: SPACING.lg,
   },
   bottomBlockCompact: {
-    gap: SPACING.md,
+    gap: SPACING.sm + 2,
   },
   statPill: {
     flexDirection: 'row',
