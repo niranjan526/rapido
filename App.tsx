@@ -30,8 +30,14 @@ export default function App() {
     body.style.margin = '0';
     body.style.padding = '0';
     body.style.width = '100%';
+    body.style.height = '100%';
     body.style.minHeight = '100%';
     body.style.overflowX = 'hidden';
+    const rootEl = document.getElementById('root');
+    if (rootEl) {
+      rootEl.style.width = '100%';
+      rootEl.style.minHeight = '100%';
+    }
   }, []);
 
   if (!fontsLoaded && !fontError) {
