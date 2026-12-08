@@ -190,11 +190,13 @@ export function WelcomeScreen({ navigation }: Props) {
     <View style={[styles.viewport, showMobileFrame && styles.viewportFramed]}>
       <View
         style={[
-          styles.frameContainer,
-          showMobileFrame && [
-            styles.mobileFrameCard,
-            { width: frameWidth, height: frameHeight },
-          ],
+          styles.frameBase,
+          showMobileFrame
+            ? [
+                styles.mobileFrameCard,
+                { width: frameWidth, height: frameHeight },
+              ]
+            : styles.frameFull,
         ]}
       >
         <Image source={WELCOME_BG} style={styles.bgImage} resizeMode="cover" />
@@ -254,15 +256,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  frameContainer: {
-    flex: 1,
-    width: '100%',
-    height: '100%',
+  frameBase: {
     backgroundColor: COLORS.black,
     overflow: 'hidden',
   },
+  frameFull: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
   mobileFrameCard: {
-    flex: 0,
+    flexGrow: 0,
+    flexShrink: 0,
     borderRadius: 28,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
