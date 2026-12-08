@@ -9,6 +9,7 @@ import {
   TextField,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { AuthStackParamList } from '@/types';
 import { validatePhoneOrEmail } from '@/utils/validation';
 
@@ -18,6 +19,8 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'ResetPassword'>;
  * Forgot password screen matching Figma `customer reset` (`71:226`).
  */
 export function ResetPasswordScreen({ navigation }: Props) {
+  const { authMaxWidth, horizontalPadding, isShortScreen } =
+    useResponsiveLayout();
   const [target, setTarget] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -32,7 +35,12 @@ export function ResetPasswordScreen({ navigation }: Props) {
   };
 
   return (
-    <ScreenContainer scrollable keyboardAvoiding backgroundColor={COLORS.white}>
+    <ScreenContainer
+      scrollable
+      keyboardAvoiding
+      maxWidth={authMaxWidth}
+      backgroundColor={COLORS.white}
+    >
       <AppHeader
         variant="back"
         title=""
@@ -40,10 +48,20 @@ export function ResetPasswordScreen({ navigation }: Props) {
         onBackPress={() => navigation.goBack()}
       />
 
-      <View style={styles.container}>
+      <View
+        style={[
+          styles.container,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+      >
         <Text style={styles.brandTitle}>Ultra Rapido</Text>
 
-        <View style={styles.headerBlock}>
+        <View
+          style={[
+            styles.headerBlock,
+            isShortScreen && styles.headerBlockCompact,
+          ]}
+        >
           <Text style={styles.heading}>Forgot Password</Text>
           <Text style={styles.description}>
             {
@@ -103,6 +121,9 @@ const styles = StyleSheet.create({
   headerBlock: {
     marginTop: 48,
     gap: SPACING.sm,
+  },
+  headerBlockCompact: {
+    marginTop: SPACING.xxl,
   },
   heading: {
     fontFamily: FONT_FAMILIES.poppinsBold,

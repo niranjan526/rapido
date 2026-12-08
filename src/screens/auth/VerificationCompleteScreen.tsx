@@ -8,6 +8,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { AppHeader, PrimaryButton, ScreenContainer } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList, RootStackParamList } from '@/types';
 
@@ -17,11 +18,15 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'VerificationComplete'>;
  * Login / Signup completion screen matching Figma `c-lgoin` (`125:443`) and `c-verfication complete` (`250:362`).
  */
 export function VerificationCompleteScreen({ navigation, route }: Props) {
+  const { authMaxWidth, horizontalPadding, isShortScreen, isVeryCompact } =
+    useResponsiveLayout();
   const isLogin = route.params?.mode === 'login';
   const heading = isLogin ? 'Account Logged In' : 'Verification Complete';
   const subtitle = isLogin
     ? 'Welcome back! Your journey continues.'
     : 'Your account is verified and ready for your first ride.';
+
+  const circleSize = isShortScreen || isVeryCompact ? 96 : 120;
 
   const handleContinue = () => {
     const rootNavigation =
@@ -33,8 +38,17 @@ export function VerificationCompleteScreen({ navigation, route }: Props) {
   };
 
   return (
-    <ScreenContainer backgroundColor={COLORS.white}>
-      <View style={styles.container}>
+    <ScreenContainer
+      scrollable
+      maxWidth={authMaxWidth}
+      backgroundColor={COLORS.white}
+    >
+      <View
+        style={[
+          styles.container,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+      >
         <AppHeader
           variant="title"
           title="Ultra Rapido"
@@ -43,15 +57,27 @@ export function VerificationCompleteScreen({ navigation, route }: Props) {
 
         <View style={styles.main}>
           <View style={styles.successCard}>
-            <View style={styles.successCircle}>
+            <View
+              style={[
+                styles.successCircle,
+                { width: circleSize, height: circleSize },
+              ]}
+            >
               <Ionicons
                 name="checkmark"
-                size={52}
+                size={isShortScreen || isVeryCompact ? 42 : 52}
                 color={COLORS.successGreen}
               />
             </View>
             <View style={styles.textContent}>
-              <Text style={styles.heading}>{heading}</Text>
+              <Text
+                style={[
+                  styles.heading,
+                  isVeryCompact && styles.headingCompact,
+                ]}
+              >
+                {heading}
+              </Text>
               <Text style={styles.subtitle}>{subtitle}</Text>
             </View>
           </View>
@@ -79,7 +105,7 @@ const styles = StyleSheet.create({
   main: {
     flex: 1,
     justifyContent: 'center',
-    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.lg,
   },
   successCard: {
     backgroundColor: COLORS.canvasLight,
@@ -88,12 +114,10 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
     padding: SPACING.xxl,
     alignItems: 'center',
-    gap: SPACING.xxl,
+    gap: SPACING.xl,
     ...SHADOWS.cardSoft,
   },
   successCircle: {
-    width: 120,
-    height: 120,
     borderRadius: RADII.pill,
     backgroundColor: COLORS.brandYellow,
     alignItems: 'center',
@@ -111,6 +135,10 @@ const styles = StyleSheet.create({
     letterSpacing: -0.6,
     color: COLORS.textPrimary,
     textAlign: 'center',
+  },
+  headingCompact: {
+    fontSize: 22,
+    lineHeight: 28,
   },
   subtitle: {
     fontFamily: FONT_FAMILIES.poppinsRegular,

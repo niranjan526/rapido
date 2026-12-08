@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 
 interface TabMeta {
@@ -46,61 +47,71 @@ const TAB_CONFIG: Record<string, TabMeta> = {
  */
 export function BottomNavBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const { isVeryCompact, isMobile } = useResponsiveLayout();
 
   return (
     <View
       style={[
-        styles.container,
+        styles.outerBar,
         { paddingBottom: Math.max(insets.bottom, SPACING.sm) },
       ]}
     >
-      {state.routes.map((route, index) => {
-        const isFocused = state.index === index;
-        const { options } = descriptors[route.key];
-        const meta = TAB_CONFIG[route.name] ?? {
-          label: options.title ?? route.name,
-          activeIcon: 'ellipse',
-          inactiveIcon: 'ellipse-outline',
-        };
+      <View style={[styles.container, !isMobile && styles.containerWide]}>
+        {state.routes.map((route, index) => {
+          const isFocused = state.index === index;
+          const { options } = descriptors[route.key];
+          const meta = TAB_CONFIG[route.name] ?? {
+            label: options.title ?? route.name,
+            activeIcon: 'ellipse',
+            inactiveIcon: 'ellipse-outline',
+          };
 
-        const onPress = () => {
-          const event = navigation.emit({
-            type: 'tabPress',
-            target: route.key,
-            canPreventDefault: true,
-          });
-          if (!isFocused && !event.defaultPrevented) {
-            navigation.navigate(route.name);
-          }
-        };
+          const onPress = () => {
+            const event = navigation.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
+            if (!isFocused && !event.defaultPrevented) {
+              navigation.navigate(route.name);
+            }
+          };
 
-        return (
-          <Pressable
-            key={route.key}
-            accessibilityRole="tab"
-            accessibilityState={isFocused ? { selected: true } : {}}
-            accessibilityLabel={options.tabBarAccessibilityLabel ?? meta.label}
-            onPress={onPress}
-            style={({ pressed }) => [styles.tabItem, pressed && styles.pressed]}
-          >
-            <Ionicons
-              name={isFocused ? meta.activeIcon : meta.inactiveIcon}
-              size={20}
-              color={isFocused ? COLORS.black : COLORS.textMuted}
-            />
-            <Text style={[styles.label, isFocused && styles.labelActive]}>
-              {meta.label}
-            </Text>
-          </Pressable>
-        );
-      })}
+          return (
+            <Pressable
+              key={route.key}
+              accessibilityRole="tab"
+              accessibilityState={isFocused ? { selected: true } : {}}
+              accessibilityLabel={options.tabBarAccessibilityLabel ?? meta.label}
+              onPress={onPress}
+              style={({ pressed }) => [styles.tabItem, pressed && styles.pressed]}
+            >
+              <Ionicons
+                name={isFocused ? meta.activeIcon : meta.inactiveIcon}
+                size={isVeryCompact ? 18 : 20}
+                color={isFocused ? COLORS.black : COLORS.textMuted}
+              />
+              <Text
+                style={[
+                  styles.label,
+                  isVeryCompact && styles.labelCompact,
+                  isFocused && styles.labelActive,
+                ]}
+                numberOfLines={1}
+              >
+                {meta.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flexDirection: 'row',
+  outerBar: {
+    width: '100%',
     backgroundColor: COLORS.white,
     borderTopLeftRadius: RADII.md,
     borderTopRightRadius: RADII.md,
@@ -108,7 +119,15 @@ const styles = StyleSheet.create({
     borderTopColor: COLORS.borderSubtle,
     paddingTop: SPACING.sm,
     paddingHorizontal: SPACING.sm,
+    alignItems: 'center',
     ...SHADOWS.bottomBar,
+  },
+  container: {
+    flexDirection: 'row',
+    width: '100%',
+  },
+  containerWide: {
+    maxWidth: 640,
   },
   tabItem: {
     flex: 1,
@@ -123,6 +142,10 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     letterSpacing: 0.3,
     color: COLORS.textMuted,
+  },
+  labelCompact: {
+    fontSize: 10.5,
+    letterSpacing: 0.1,
   },
   labelActive: {
     color: COLORS.black,
