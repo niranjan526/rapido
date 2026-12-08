@@ -8,6 +8,7 @@ import {
   ScreenContainer,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { validateOtp } from '@/utils/validation';
 
 interface VerificationCodeViewProps {
@@ -26,6 +27,7 @@ export function VerificationCodeView({
   onBackPress,
   onVerified,
 }: VerificationCodeViewProps) {
+  const { horizontalPadding, authMaxWidth, isVeryCompact } = useResponsiveLayout();
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(30);
@@ -56,7 +58,12 @@ export function VerificationCodeView({
   };
 
   return (
-    <ScreenContainer keyboardAvoiding backgroundColor={COLORS.white}>
+    <ScreenContainer
+      scrollable
+      keyboardAvoiding
+      maxWidth={authMaxWidth}
+      backgroundColor={COLORS.white}
+    >
       <AppHeader
         variant="back"
         title=""
@@ -64,9 +71,16 @@ export function VerificationCodeView({
         onBackPress={onBackPress}
       />
 
-      <View style={styles.container}>
+      <View
+        style={[
+          styles.container,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+      >
         <View style={styles.topSection}>
-          <Text style={styles.title}>{title}</Text>
+          <Text style={[styles.title, isVeryCompact && styles.titleCompact]}>
+            {title}
+          </Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
 
           <View style={styles.otpWrap}>
@@ -131,6 +145,10 @@ const styles = StyleSheet.create({
     fontSize: 28,
     lineHeight: 36,
     color: COLORS.textPrimary,
+  },
+  titleCompact: {
+    fontSize: 24,
+    lineHeight: 30,
   },
   subtitle: {
     fontFamily: FONT_FAMILIES.poppinsRegular,

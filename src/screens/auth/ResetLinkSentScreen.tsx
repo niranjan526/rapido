@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppHeader, PrimaryButton, ScreenContainer } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { AuthStackParamList } from '@/types';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ResetLinkSent'>;
@@ -13,12 +14,24 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'ResetLinkSent'>;
  * Reset link confirmation screen matching Figma `customer reset link` (`112:243`).
  */
 export function ResetLinkSentScreen({ navigation, route }: Props) {
+  const { authMaxWidth, horizontalPadding, isShortScreen, isVeryCompact } =
+    useResponsiveLayout();
   const { target } = route.params;
   const [resentNote, setResentNote] = useState<string | null>(null);
+  const circleSize = isShortScreen || isVeryCompact ? 96 : 128;
 
   return (
-    <ScreenContainer backgroundColor={COLORS.white}>
-      <View style={styles.container}>
+    <ScreenContainer
+      scrollable
+      maxWidth={authMaxWidth}
+      backgroundColor={COLORS.white}
+    >
+      <View
+        style={[
+          styles.container,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+      >
         <AppHeader
           variant="title"
           title="Ultra Rapido"
@@ -26,10 +39,15 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
         />
 
         <View style={styles.centerContent}>
-          <View style={styles.iconCircle}>
+          <View
+            style={[
+              styles.iconCircle,
+              { width: circleSize, height: circleSize },
+            ]}
+          >
             <Ionicons
               name="mail-unread-outline"
-              size={52}
+              size={isShortScreen || isVeryCompact ? 42 : 52}
               color={COLORS.brandDarkGoldText}
             />
           </View>
@@ -79,8 +97,6 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
   },
   iconCircle: {
-    width: 128,
-    height: 128,
     borderRadius: RADII.pill,
     backgroundColor: COLORS.creamTag,
     alignItems: 'center',

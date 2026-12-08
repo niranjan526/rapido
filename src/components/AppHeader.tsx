@@ -3,6 +3,7 @@ import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 
 type HeaderVariant = 'back' | 'brand' | 'title';
 
@@ -30,12 +31,14 @@ export function AppHeader({
   showBottomBorder = false,
   uppercaseBrand = false,
 }: AppHeaderProps) {
+  const { isVeryCompact, horizontalPadding } = useResponsiveLayout();
+
   if (variant === 'brand') {
     return (
       <View
         style={[
           styles.container,
-          { backgroundColor },
+          { backgroundColor, paddingHorizontal: horizontalPadding },
           showBottomBorder && styles.bottomBorder,
         ]}
       >
@@ -50,6 +53,7 @@ export function AppHeader({
           <Text
             style={[
               styles.brandText,
+              isVeryCompact && styles.brandTextCompact,
               uppercaseBrand && styles.brandTextUppercase,
             ]}
             numberOfLines={1}
@@ -68,11 +72,14 @@ export function AppHeader({
         style={[
           styles.container,
           styles.centeredContainer,
-          { backgroundColor },
+          { backgroundColor, paddingHorizontal: horizontalPadding },
           showBottomBorder && styles.bottomBorder,
         ]}
       >
-        <Text style={styles.brandCenterText} numberOfLines={1}>
+        <Text
+          style={[styles.brandCenterText, isVeryCompact && styles.brandCenterCompact]}
+          numberOfLines={1}
+        >
           {title}
         </Text>
       </View>
@@ -83,7 +90,7 @@ export function AppHeader({
     <View
       style={[
         styles.container,
-        { backgroundColor },
+        { backgroundColor, paddingHorizontal: horizontalPadding },
         showBottomBorder && styles.bottomBorder,
       ]}
     >
@@ -96,7 +103,10 @@ export function AppHeader({
       >
         <Ionicons name="arrow-back" size={20} color={COLORS.textPrimary} />
       </Pressable>
-      <Text style={styles.backTitle} numberOfLines={1}>
+      <Text
+        style={[styles.backTitle, isVeryCompact && styles.backTitleCompact]}
+        numberOfLines={1}
+      >
         {title}
       </Text>
       <View style={styles.rightPlaceholder}>{rightElement}</View>
@@ -147,6 +157,10 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
     color: COLORS.textPrimary,
   },
+  brandTextCompact: {
+    fontSize: 20,
+    lineHeight: 26,
+  },
   brandTextUppercase: {
     fontFamily: FONT_FAMILIES.plusJakartaBold,
     fontSize: 22,
@@ -160,6 +174,10 @@ const styles = StyleSheet.create({
     lineHeight: 32,
     letterSpacing: -0.8,
     color: COLORS.textPrimary,
+  },
+  brandCenterCompact: {
+    fontSize: 22,
+    lineHeight: 28,
   },
   backButton: {
     width: 40,
@@ -176,6 +194,10 @@ const styles = StyleSheet.create({
     color: COLORS.textDark,
     textAlign: 'center',
     marginHorizontal: SPACING.sm,
+  },
+  backTitleCompact: {
+    fontSize: 18,
+    lineHeight: 24,
   },
   rightPlaceholder: {
     minWidth: 40,

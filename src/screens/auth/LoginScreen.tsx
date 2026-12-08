@@ -10,6 +10,7 @@ import {
   TextField,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import { validatePassword, validatePhoneOrEmail } from '@/utils/validation';
@@ -26,6 +27,8 @@ const ROLE_OPTIONS = [
  * Customer login screen matching Figma `layout0.1` (`90:68`) & `layout0.2` (`91:133`).
  */
 export function LoginScreen({ navigation }: Props) {
+  const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
+    useResponsiveLayout();
   const [role, setRole] = useState<RoleMode>('customer');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -63,10 +66,32 @@ export function LoginScreen({ navigation }: Props) {
   };
 
   return (
-    <ScreenContainer scrollable keyboardAvoiding backgroundColor={COLORS.white}>
-      <View style={styles.container}>
-        <View style={styles.brandBlock}>
-          <Text style={styles.brandTitle}>Ultra Rapido</Text>
+    <ScreenContainer
+      scrollable
+      keyboardAvoiding
+      maxWidth={authMaxWidth}
+      backgroundColor={COLORS.white}
+    >
+      <View
+        style={[
+          styles.container,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+      >
+        <View
+          style={[
+            styles.brandBlock,
+            isShortScreen && styles.brandBlockCompact,
+          ]}
+        >
+          <Text
+            style={[
+              styles.brandTitle,
+              isVeryCompact && styles.brandTitleCompact,
+            ]}
+          >
+            Ultra Rapido
+          </Text>
           <Text style={styles.subtitle}>Welcome back</Text>
         </View>
 
@@ -212,8 +237,12 @@ const styles = StyleSheet.create({
   },
   brandBlock: {
     alignItems: 'center',
-    paddingTop: 56,
+    paddingTop: 48,
     paddingBottom: SPACING.xxl,
+  },
+  brandBlockCompact: {
+    paddingTop: SPACING.xl,
+    paddingBottom: SPACING.lg,
   },
   brandTitle: {
     fontFamily: FONT_FAMILIES.poppinsBold,
@@ -221,6 +250,10 @@ const styles = StyleSheet.create({
     lineHeight: 38,
     letterSpacing: -0.8,
     color: COLORS.textPrimary,
+  },
+  brandTitleCompact: {
+    fontSize: 26,
+    lineHeight: 32,
   },
   subtitle: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
@@ -259,8 +292,10 @@ const styles = StyleSheet.create({
   },
   optionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING.sm,
     marginTop: SPACING.lg,
     paddingHorizontal: SPACING.xs,
   },
@@ -347,6 +382,7 @@ const styles = StyleSheet.create({
   },
   footerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
     alignItems: 'center',
     paddingTop: SPACING.xs,
