@@ -59,7 +59,7 @@ export function RootNavigator() {
     <BookingProvider>
       <NavigationContainer>
         <RootStack.Navigator
-          initialRouteName="Auth"
+          initialRouteName="MainTabs"
           screenOptions={{ headerShown: false }}
         >
           <RootStack.Screen name="Auth" component={AuthNavigator} />
