@@ -442,7 +442,7 @@ export function DashboardScreen({ navigation }: Props) {
           <View style={styles.brandBannerWrap}>
             <Image
               source={BRAND_BANNER}
-              style={[styles.brandBanner, { height: brandBannerHeight }]}
+              style={[styles.brandBanner, { width: '100%', height: brandBannerHeight }]}
               resizeMode="contain"
             />
           </View>
