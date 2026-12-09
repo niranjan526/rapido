@@ -40,7 +40,7 @@ const BRAND_BANNER = require('../../../assets/images/dashboard-brand-banner.png'
  * Customer Home Dashboard matching Figma `Dashboard` (`841:4`).
  */
 export function DashboardScreen({ navigation }: Props) {
-  const { isVeryCompact, isShortScreen, isTightHeight, horizontalPadding } =
+  const { width, isVeryCompact, isShortScreen, isTightHeight, horizontalPadding } =
     useResponsiveLayout();
   const {
     pickupAddress,
@@ -90,6 +90,7 @@ export function DashboardScreen({ navigation }: Props) {
   };
 
   const mapHeight = isTightHeight ? 168 : isShortScreen ? 182 : 194;
+  const brandBannerHeight = Math.round(width * (751 / 720));
   const addressCommaIndex = pickupAddress.indexOf(',');
   const addressPrefix =
     addressCommaIndex > 0 ? pickupAddress.slice(0, addressCommaIndex) : pickupAddress;
@@ -441,8 +442,8 @@ export function DashboardScreen({ navigation }: Props) {
           <View style={styles.brandBannerWrap}>
             <Image
               source={BRAND_BANNER}
-              style={styles.brandBanner}
-              resizeMode="cover"
+              style={[styles.brandBanner, { height: brandBannerHeight }]}
+              resizeMode="contain"
             />
           </View>
         </View>
@@ -885,7 +886,6 @@ const styles = StyleSheet.create({
   },
   brandBanner: {
     width: '100%',
-    aspectRatio: 1,
   },
   pressed: {
     opacity: 0.85,
