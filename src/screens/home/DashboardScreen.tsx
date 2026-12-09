@@ -18,7 +18,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { StatusBadge } from '@/components';
 import {
-  DASHBOARD_MAP_LANDMARKS,
   EXPLORE_CATEGORIES,
   POPULAR_PLACES,
   RECENT_LOCATIONS,
@@ -41,7 +40,7 @@ const BRAND_BANNER = require('../../../assets/images/dashboard-brand-banner.png'
  * Customer Home Dashboard matching Figma `Dashboard` (`841:4`).
  */
 export function DashboardScreen({ navigation }: Props) {
-  const { width, isVeryCompact, isShortScreen, isTightHeight, horizontalPadding } =
+  const { isVeryCompact, isShortScreen, isTightHeight, horizontalPadding } =
     useResponsiveLayout();
   const {
     pickupAddress,
@@ -90,7 +89,7 @@ export function DashboardScreen({ navigation }: Props) {
     );
   };
 
-  const mapHeight = isTightHeight ? 186 : isShortScreen ? 202 : 226;
+  const mapHeight = isTightHeight ? 168 : isShortScreen ? 182 : 194;
   const addressCommaIndex = pickupAddress.indexOf(',');
   const addressPrefix =
     addressCommaIndex > 0 ? pickupAddress.slice(0, addressCommaIndex) : pickupAddress;
@@ -104,7 +103,7 @@ export function DashboardScreen({ navigation }: Props) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Top Map Header */}
+        {/* Top Map Header matching Figma 841:6-841:41 */}
         <View style={[styles.mapContainer, { height: mapHeight }]}>
           <ImageBackground
             source={MAP_BG}
@@ -114,49 +113,37 @@ export function DashboardScreen({ navigation }: Props) {
           >
             <View pointerEvents="none" style={styles.mapWash} />
 
-            {/* Scattered Map Landmarks matching Figma 841:11-841:16 */}
-            <View pointerEvents="none" style={[styles.landmarkBadge, styles.landmarkLeft]}>
-              <Text style={styles.landmarkText}>{DASHBOARD_MAP_LANDMARKS[0]}</Text>
-            </View>
-            <View pointerEvents="none" style={[styles.landmarkBadge, styles.landmarkRight]}>
-              <Text style={styles.landmarkText}>{DASHBOARD_MAP_LANDMARKS[1]}</Text>
-            </View>
-            <View pointerEvents="none" style={[styles.landmarkBadge, styles.landmarkLower]}>
-              <Text style={styles.landmarkText}>{DASHBOARD_MAP_LANDMARKS[2]}</Text>
-            </View>
+            <Pressable
+              onPress={() => navigation.navigate('Notifications')}
+              accessibilityLabel="Notifications"
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.bellButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons
+                name="notifications-outline"
+                size={21}
+                color={COLORS.textInk}
+              />
+            </Pressable>
 
-            <View style={styles.mapTopRow}>
-              <Pressable
-                onPress={() => openDestinationSearch('pickup')}
-                style={({ pressed }) => [
-                  styles.pickupPill,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View style={styles.greenDot} />
-                <Text style={styles.pickupText} numberOfLines={1}>
-                  <Text style={styles.pickupTextBold}>{addressPrefix}</Text>
-                  {addressRest}
-                </Text>
-              </Pressable>
+            <Pressable
+              onPress={() => openDestinationSearch('pickup')}
+              style={({ pressed }) => [
+                styles.pickupPill,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={styles.greenDot} />
+              <Text style={styles.pickupText} numberOfLines={2}>
+                <Text style={styles.pickupTextBold}>{addressPrefix}</Text>
+                {addressRest}
+              </Text>
+            </Pressable>
 
-              <Pressable
-                onPress={() => navigation.navigate('Notifications')}
-                accessibilityLabel="Notifications"
-                style={({ pressed }) => [
-                  styles.bellButton,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Ionicons
-                  name="notifications-outline"
-                  size={22}
-                  color={COLORS.textInk}
-                />
-              </Pressable>
-            </View>
-
-            <View style={styles.pickupPinWrap}>
+            <View pointerEvents="none" style={styles.pickupPinWrap}>
               <View style={styles.pinStem} />
               <View style={styles.pinCircle} />
             </View>
@@ -164,10 +151,11 @@ export function DashboardScreen({ navigation }: Props) {
         </View>
 
         {/* Rounded Sheet Body */}
-        <View style={[styles.sheetBody, { paddingHorizontal: horizontalPadding }]}>
-          <View style={styles.dragHandleWrap}>
-            <View style={styles.dragHandle} />
-          </View>
+        <View style={styles.sheetBody}>
+          <View style={[styles.sheetInner, { paddingHorizontal: horizontalPadding }]}>
+            <View style={styles.dragHandleWrap}>
+              <View style={styles.dragHandle} />
+            </View>
 
           {/* Search Bar */}
           <Pressable
@@ -222,8 +210,7 @@ export function DashboardScreen({ navigation }: Props) {
                   <View style={styles.recentTextBlock}>
                     {item.id === 'rec-2' ? (
                       <View style={styles.transitBadge}>
-                        <Ionicons name="bus" size={14} color={COLORS.successGreen} />
-                        <Text style={styles.recentTitle}>{item.title}</Text>
+                        <Ionicons name="bus-outline" size={14} color={COLORS.successGreen} />
                       </View>
                     ) : (
                       <Text style={styles.recentTitle}>{item.title}</Text>
@@ -448,17 +435,13 @@ export function DashboardScreen({ navigation }: Props) {
               </Pressable>
             </View>
           ) : null}
+          </View>
 
           {/* Bottom Brand Banner */}
-          <View
-            style={[
-              styles.brandBannerWrap,
-              { marginHorizontal: -horizontalPadding },
-            ]}
-          >
+          <View style={styles.brandBannerWrap}>
             <Image
               source={BRAND_BANNER}
-              style={[styles.brandBanner, { width }]}
+              style={styles.brandBanner}
               resizeMode="cover"
             />
           </View>
@@ -488,7 +471,8 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     paddingHorizontal: SPACING.md,
-    paddingTop: SPACING.md,
+    paddingTop: SPACING.sm,
+    paddingBottom: 24,
     justifyContent: 'space-between',
   },
   fullSizeImage: {
@@ -501,23 +485,23 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
   },
-  mapTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
+  bellButton: {
+    alignSelf: 'flex-end',
+    padding: 4,
     zIndex: 2,
   },
   pickupPill: {
-    flex: 1,
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.md,
     backgroundColor: COLORS.white,
     borderRadius: RADII.pill,
     paddingHorizontal: SPACING.lg,
-    paddingVertical: 11,
+    paddingVertical: 10,
+    zIndex: 2,
     ...SHADOWS.card,
   },
   greenDot: {
@@ -529,61 +513,28 @@ const styles = StyleSheet.create({
   pickupText: {
     flex: 1,
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 15,
+    fontSize: 14,
+    lineHeight: 20,
     color: COLORS.textInk,
   },
   pickupTextBold: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
   },
-  bellButton: {
-    width: 40,
-    height: 40,
-    borderRadius: RADII.pill,
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...SHADOWS.cardSoft,
-  },
-  landmarkBadge: {
-    position: 'absolute',
-    backgroundColor: 'rgba(255,255,255,0.82)',
-    borderRadius: RADII.xs,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 2,
-    ...SHADOWS.cardSoft,
-  },
-  landmarkLeft: {
-    left: '18%',
-    top: '44%',
-  },
-  landmarkRight: {
-    right: '10%',
-    top: '56%',
-  },
-  landmarkLower: {
-    left: '14%',
-    bottom: '22%',
-  },
-  landmarkText: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 10.5,
-    color: COLORS.textInk,
-  },
   pickupPinWrap: {
     alignItems: 'center',
-    paddingBottom: 28,
+    marginTop: 2,
     zIndex: 2,
   },
   pinStem: {
     width: 4,
-    height: 22,
+    height: 16,
     backgroundColor: COLORS.successGreen,
     borderTopLeftRadius: 2,
     borderTopRightRadius: 2,
   },
   pinCircle: {
-    width: 16,
-    height: 16,
+    width: 14,
+    height: 14,
     borderRadius: RADII.pill,
     backgroundColor: COLORS.white,
     borderWidth: 3,
@@ -596,8 +547,11 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.sheetSurface,
     borderTopLeftRadius: RADII.sheet,
     borderTopRightRadius: RADII.sheet,
-    paddingHorizontal: SPACING.lg,
+    overflow: 'hidden',
     ...SHADOWS.sheet,
+  },
+  sheetInner: {
+    width: '100%',
   },
   dragHandleWrap: {
     alignItems: 'center',
@@ -663,9 +617,13 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   transitBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    alignSelf: 'flex-start',
+    borderWidth: 1.5,
+    borderColor: COLORS.successGreen,
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    marginBottom: 2,
   },
   recentTitle: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
@@ -849,8 +807,10 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 14,
+    backgroundColor: COLORS.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 5,
     overflow: 'hidden',
   },
   exploreTintedBg: {
@@ -870,12 +830,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   promoCard: {
-    marginTop: SPACING.xxl,
+    marginTop: SPACING.xl,
     backgroundColor: COLORS.textInk,
-    borderRadius: RADII.xl,
-    padding: SPACING.lg,
+    borderRadius: 18,
+    paddingVertical: SPACING.lg,
+    paddingHorizontal: SPACING.lg,
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
   promoClose: {
     position: 'absolute',
@@ -885,26 +846,26 @@ const styles = StyleSheet.create({
   },
   promoTitle: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 24,
-    lineHeight: 30,
+    fontSize: 21,
+    lineHeight: 28,
     color: COLORS.brandYellow,
-    marginTop: 4,
+    marginTop: 2,
   },
   promoTitleCompact: {
-    fontSize: 21,
-    lineHeight: 26,
+    fontSize: 19,
+    lineHeight: 24,
   },
   promoSubtitle: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 16,
-    lineHeight: 24,
+    fontSize: 14,
+    lineHeight: 20,
     color: COLORS.white,
     textAlign: 'center',
     marginBottom: 8,
   },
   promoSubtitleCompact: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 18,
   },
   promoCta: {
     backgroundColor: COLORS.brandYellow,
@@ -918,10 +879,12 @@ const styles = StyleSheet.create({
     color: COLORS.textInk,
   },
   brandBannerWrap: {
+    width: '100%',
     marginTop: SPACING.xl,
     alignItems: 'center',
   },
   brandBanner: {
+    width: '100%',
     aspectRatio: 1,
   },
   pressed: {
