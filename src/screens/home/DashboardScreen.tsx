@@ -90,8 +90,12 @@ export function DashboardScreen({ navigation }: Props) {
     );
   };
 
-  const mapHeight = isTightHeight ? 168 : isShortScreen ? 186 : 215;
-  const bannerHeight = Math.round(Math.min(width * 0.65, 290));
+  const mapHeight = isTightHeight ? 186 : isShortScreen ? 202 : 226;
+  const addressCommaIndex = pickupAddress.indexOf(',');
+  const addressPrefix =
+    addressCommaIndex > 0 ? pickupAddress.slice(0, addressCommaIndex) : pickupAddress;
+  const addressRest =
+    addressCommaIndex > 0 ? pickupAddress.slice(addressCommaIndex) : '';
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -108,6 +112,19 @@ export function DashboardScreen({ navigation }: Props) {
             imageStyle={styles.fullSizeImage}
             resizeMode="cover"
           >
+            <View pointerEvents="none" style={styles.mapWash} />
+
+            {/* Scattered Map Landmarks matching Figma 841:11-841:16 */}
+            <View pointerEvents="none" style={[styles.landmarkBadge, styles.landmarkLeft]}>
+              <Text style={styles.landmarkText}>{DASHBOARD_MAP_LANDMARKS[0]}</Text>
+            </View>
+            <View pointerEvents="none" style={[styles.landmarkBadge, styles.landmarkRight]}>
+              <Text style={styles.landmarkText}>{DASHBOARD_MAP_LANDMARKS[1]}</Text>
+            </View>
+            <View pointerEvents="none" style={[styles.landmarkBadge, styles.landmarkLower]}>
+              <Text style={styles.landmarkText}>{DASHBOARD_MAP_LANDMARKS[2]}</Text>
+            </View>
+
             <View style={styles.mapTopRow}>
               <Pressable
                 onPress={() => openDestinationSearch('pickup')}
@@ -118,7 +135,8 @@ export function DashboardScreen({ navigation }: Props) {
               >
                 <View style={styles.greenDot} />
                 <Text style={styles.pickupText} numberOfLines={1}>
-                  {pickupAddress}
+                  <Text style={styles.pickupTextBold}>{addressPrefix}</Text>
+                  {addressRest}
                 </Text>
               </Pressable>
 
@@ -136,14 +154,6 @@ export function DashboardScreen({ navigation }: Props) {
                   color={COLORS.textInk}
                 />
               </Pressable>
-            </View>
-
-            <View style={styles.landmarksRow}>
-              {DASHBOARD_MAP_LANDMARKS.map((landmark) => (
-                <View key={landmark} style={styles.landmarkBadge}>
-                  <Text style={styles.landmarkText}>{landmark}</Text>
-                </View>
-              ))}
             </View>
 
             <View style={styles.pickupPinWrap}>
@@ -410,8 +420,20 @@ export function DashboardScreen({ navigation }: Props) {
               >
                 <Ionicons name="close" size={18} color={COLORS.white} />
               </Pressable>
-              <Text style={styles.promoTitle}>FIRST RIDE FREE</Text>
-              <Text style={styles.promoSubtitle}>
+              <Text
+                style={[
+                  styles.promoTitle,
+                  isVeryCompact && styles.promoTitleCompact,
+                ]}
+              >
+                FIRST RIDE FREE
+              </Text>
+              <Text
+                style={[
+                  styles.promoSubtitle,
+                  isVeryCompact && styles.promoSubtitleCompact,
+                ]}
+              >
                 {promoApplied
                   ? 'Offer FREERIDE applied to your next booking.'
                   : 'Offer has been detected.'}
@@ -428,11 +450,16 @@ export function DashboardScreen({ navigation }: Props) {
           ) : null}
 
           {/* Bottom Brand Banner */}
-          <View style={styles.brandBannerWrap}>
+          <View
+            style={[
+              styles.brandBannerWrap,
+              { marginHorizontal: -horizontalPadding },
+            ]}
+          >
             <Image
               source={BRAND_BANNER}
-              style={[styles.brandBanner, { height: bannerHeight }]}
-              resizeMode="contain"
+              style={[styles.brandBanner, { width }]}
+              resizeMode="cover"
             />
           </View>
         </View>
@@ -460,7 +487,7 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     height: '100%',
-    paddingHorizontal: SPACING.lg,
+    paddingHorizontal: SPACING.md,
     paddingTop: SPACING.md,
     justifyContent: 'space-between',
   },
@@ -468,10 +495,19 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  mapWash: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
   mapTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.sm,
+    zIndex: 2,
   },
   pickupPill: {
     flex: 1,
@@ -492,44 +528,55 @@ const styles = StyleSheet.create({
   },
   pickupText: {
     flex: 1,
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 14,
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 15,
     color: COLORS.textInk,
   },
+  pickupTextBold: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+  },
   bellButton: {
-    width: 42,
-    height: 42,
+    width: 40,
+    height: 40,
     borderRadius: RADII.pill,
     backgroundColor: 'rgba(255,255,255,0.92)',
     alignItems: 'center',
     justifyContent: 'center',
     ...SHADOWS.cardSoft,
   },
-  landmarksRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-    justifyContent: 'center',
-  },
   landmarkBadge: {
-    backgroundColor: 'rgba(255,255,255,0.86)',
+    position: 'absolute',
+    backgroundColor: 'rgba(255,255,255,0.82)',
     borderRadius: RADII.xs,
     paddingHorizontal: SPACING.sm,
     paddingVertical: 2,
     ...SHADOWS.cardSoft,
   },
+  landmarkLeft: {
+    left: '18%',
+    top: '44%',
+  },
+  landmarkRight: {
+    right: '10%',
+    top: '56%',
+  },
+  landmarkLower: {
+    left: '14%',
+    bottom: '22%',
+  },
   landmarkText: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 11,
+    fontSize: 10.5,
     color: COLORS.textInk,
   },
   pickupPinWrap: {
     alignItems: 'center',
-    paddingBottom: 26,
+    paddingBottom: 28,
+    zIndex: 2,
   },
   pinStem: {
     width: 4,
-    height: 18,
+    height: 22,
     backgroundColor: COLORS.successGreen,
     borderTopLeftRadius: 2,
     borderTopRightRadius: 2,
@@ -550,13 +597,12 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: RADII.sheet,
     borderTopRightRadius: RADII.sheet,
     paddingHorizontal: SPACING.lg,
-    paddingBottom: SPACING.xxl,
     ...SHADOWS.sheet,
   },
   dragHandleWrap: {
     alignItems: 'center',
-    paddingTop: SPACING.lg,
-    paddingBottom: SPACING.md,
+    paddingTop: 18,
+    paddingBottom: 10,
   },
   dragHandle: {
     width: 48,
@@ -565,19 +611,19 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(210, 197, 172, 0.45)',
   },
   searchBar: {
-    height: 58,
+    height: 60,
     backgroundColor: COLORS.white,
     borderRadius: RADII.pill,
     borderWidth: 1,
-    borderColor: 'rgba(210, 197, 172, 0.35)',
+    borderColor: 'rgba(210, 197, 172, 0.3)',
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: SPACING.lg,
+    paddingHorizontal: 17,
     overflow: 'hidden',
     ...SHADOWS.cardSoft,
   },
   searchBarCompact: {
-    height: 50,
+    height: 52,
     paddingHorizontal: SPACING.md,
   },
   searchIcon: {
@@ -623,14 +669,14 @@ const styles = StyleSheet.create({
   },
   recentTitle: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 17,
+    lineHeight: 24,
     color: COLORS.textInk,
   },
   recentSubtitle: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 15,
+    lineHeight: 21,
     color: COLORS.textMuted,
   },
   passCard: {
@@ -727,13 +773,13 @@ const styles = StyleSheet.create({
   },
   sectionHeading: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 26,
-    lineHeight: 34,
+    fontSize: 32,
+    lineHeight: 44,
     color: COLORS.textInk,
   },
   sectionHeadingCompact: {
-    fontSize: 22,
-    lineHeight: 28,
+    fontSize: 24,
+    lineHeight: 32,
   },
   popularRow: {
     flexDirection: 'row',
@@ -741,15 +787,17 @@ const styles = StyleSheet.create({
   },
   popularCard: {
     flex: 1,
+    height: 215,
     backgroundColor: COLORS.white,
     borderWidth: 1,
-    borderColor: 'rgba(210, 197, 172, 0.35)',
+    borderColor: 'rgba(210, 197, 172, 0.3)',
     borderRadius: RADII.md,
-    padding: SPACING.md,
-    gap: SPACING.sm,
+    padding: 10,
+    justifyContent: 'space-between',
     ...SHADOWS.cardSoft,
   },
   popularCardCompact: {
+    height: 182,
     padding: SPACING.sm,
   },
   popularHeader: {
@@ -757,7 +805,8 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: SPACING.xs,
-    minHeight: 38,
+    paddingHorizontal: 2,
+    paddingTop: 2,
   },
   popularTitle: {
     flex: 1,
@@ -767,12 +816,12 @@ const styles = StyleSheet.create({
     color: COLORS.textInk,
   },
   popularTitleCompact: {
-    fontSize: 13,
+    fontSize: 13.5,
     lineHeight: 17,
   },
   popularArrow: {
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: RADII.pill,
     backgroundColor: COLORS.brandYellow,
     alignItems: 'center',
@@ -780,12 +829,12 @@ const styles = StyleSheet.create({
   },
   popularImage: {
     width: '100%',
-    height: 112,
+    height: 128,
     borderRadius: RADII.sm,
     backgroundColor: COLORS.borderInput,
   },
   popularImageCompact: {
-    height: 92,
+    height: 106,
   },
   exploreRow: {
     gap: SPACING.md,
@@ -794,19 +843,20 @@ const styles = StyleSheet.create({
   exploreItem: {
     width: 68,
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   exploreThumbWrap: {
     width: 64,
     height: 64,
-    borderRadius: RADII.md,
-    backgroundColor: COLORS.surfaceMuted,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 6,
+    overflow: 'hidden',
   },
   exploreTintedBg: {
     backgroundColor: '#E6EEFF',
+    borderRadius: RADII.md,
+    padding: 4,
   },
   exploreThumb: {
     width: '100%',
@@ -835,18 +885,26 @@ const styles = StyleSheet.create({
   },
   promoTitle: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 22,
-    lineHeight: 28,
+    fontSize: 24,
+    lineHeight: 30,
     color: COLORS.brandYellow,
     marginTop: 4,
   },
+  promoTitleCompact: {
+    fontSize: 21,
+    lineHeight: 26,
+  },
   promoSubtitle: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 24,
     color: COLORS.white,
     textAlign: 'center',
-    marginBottom: 6,
+    marginBottom: 8,
+  },
+  promoSubtitleCompact: {
+    fontSize: 14,
+    lineHeight: 20,
   },
   promoCta: {
     backgroundColor: COLORS.brandYellow,
@@ -864,8 +922,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   brandBanner: {
-    width: '100%',
-    height: 290,
+    aspectRatio: 1,
   },
   pressed: {
     opacity: 0.85,

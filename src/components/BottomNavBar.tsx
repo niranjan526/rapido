@@ -112,11 +112,11 @@ export function BottomNavBar({ state, descriptors, navigation }: BottomTabBarPro
 const styles = StyleSheet.create({
   outerBar: {
     width: '100%',
-    backgroundColor: COLORS.white,
+    backgroundColor: COLORS.sheetSurface,
     borderTopLeftRadius: RADII.md,
     borderTopRightRadius: RADII.md,
     borderTopWidth: 1,
-    borderTopColor: COLORS.borderSubtle,
+    borderTopColor: COLORS.surfaceMuted,
     paddingTop: SPACING.sm,
     paddingHorizontal: SPACING.sm,
     alignItems: 'center',
@@ -137,10 +137,10 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   label: {
-    fontFamily: FONT_FAMILIES.interSemiBold,
+    fontFamily: FONT_FAMILIES.poppinsRegular,
     fontSize: 12,
     lineHeight: 16,
-    letterSpacing: 0.3,
+    letterSpacing: 0.2,
     color: COLORS.textMuted,
   },
   labelCompact: {
@@ -148,7 +148,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.1,
   },
   labelActive: {
-    color: COLORS.black,
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    color: COLORS.textInk,
   },
   pressed: {
     opacity: 0.75,
