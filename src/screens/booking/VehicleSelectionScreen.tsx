@@ -16,6 +16,7 @@ import { PrimaryButton } from '@/components';
 import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useBookingState } from '@/hooks/BookingContext';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { RootStackParamList, VehicleId } from '@/types';
 
@@ -27,6 +28,7 @@ const VEHICLE_MAP = require('../../../assets/images/vehicle-map.png');
  * Vehicle selection screen matching Figma `vehicle selection` (`1162:2417`).
  */
 export function VehicleSelectionScreen({ navigation, route }: Props) {
+  const { isShortScreen, isTightHeight } = useResponsiveLayout();
   const { pickupAddress, dropAddress, preselectedVehicleId } = route.params;
   const { promoApplied, setPromoApplied } = useBookingState();
   const [selectedId, setSelectedId] = useState<VehicleId>(
@@ -41,13 +43,16 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
 
   const finalFare = computeFare(selectedVehicle.fareInr);
 
+  const mapHeight = isTightHeight ? 150 : isShortScreen ? 175 : 220;
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <View style={styles.root}>
         {/* Top Map Section */}
         <ImageBackground
           source={VEHICLE_MAP}
-          style={styles.mapSection}
+          style={[styles.mapSection, { height: mapHeight }]}
+          imageStyle={styles.fullSizeImage}
           resizeMode="cover"
         >
           <View style={styles.headerOverlay}>
@@ -192,6 +197,10 @@ const styles = StyleSheet.create({
   mapSection: {
     height: 220,
     backgroundColor: '#E5E7EB',
+  },
+  fullSizeImage: {
+    width: '100%',
+    height: '100%',
   },
   headerOverlay: {
     backgroundColor: 'rgba(255, 255, 255, 0.92)',

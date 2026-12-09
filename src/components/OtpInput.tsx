@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 
 interface OtpInputProps {
   value: string;
@@ -20,6 +21,7 @@ export function OtpInput({
   error,
 }: OtpInputProps) {
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const { isVeryCompact } = useResponsiveLayout();
   const digits = value.replace(/\D/g, '').slice(0, length);
 
   return (
@@ -37,6 +39,7 @@ export function OtpInput({
               key={index}
               style={[
                 styles.box,
+                isVeryCompact && styles.boxCompact,
                 char ? styles.boxFilled : null,
                 isCurrent ? styles.boxActive : null,
                 Boolean(error) && styles.boxError,
@@ -75,13 +78,17 @@ const styles = StyleSheet.create({
   box: {
     flex: 1,
     height: 54,
-    maxWidth: 52,
+    maxWidth: 58,
     borderRadius: RADII.md,
     borderWidth: 1.5,
     borderColor: COLORS.borderLight,
     backgroundColor: COLORS.canvasLight,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  boxCompact: {
+    height: 46,
+    maxWidth: 46,
   },
   boxFilled: {
     backgroundColor: COLORS.white,

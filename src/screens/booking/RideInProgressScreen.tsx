@@ -19,6 +19,7 @@ import {
 } from '@/components';
 import { LIVE_RIDE_ISSUE_CHIPS, VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { RootStackParamList } from '@/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideInProgress'>;
@@ -29,15 +30,22 @@ const MAP_BG = require('../../../assets/images/dashboard-map.png');
  * Live ride / reaching drop screen matching Figma `reaching drop location` (`1469:541`).
  */
 export function RideInProgressScreen({ navigation, route }: Props) {
+  const { isShortScreen, isTightHeight } = useResponsiveLayout();
   const { tripId, vehicleId, fareInr, pickupAddress, dropAddress, paymentLabel } =
     route.params;
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
 
   const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
+  const mapHeight = isTightHeight ? 120 : isShortScreen ? 136 : 155;
 
   return (
     <ScreenContainer scrollable backgroundColor={COLORS.canvasLight} edges={['bottom']}>
-      <ImageBackground source={MAP_BG} style={styles.mapBackdrop} resizeMode="cover">
+      <ImageBackground
+        source={MAP_BG}
+        style={[styles.mapBackdrop, { height: mapHeight }]}
+        imageStyle={styles.fullSizeImage}
+        resizeMode="cover"
+      >
         <SafeAreaView style={styles.topHeader} edges={['top']}>
           <Pressable
             onPress={() => navigation.goBack()}
@@ -169,6 +177,10 @@ const styles = StyleSheet.create({
   mapBackdrop: {
     height: 155,
     backgroundColor: '#E5E3DF',
+  },
+  fullSizeImage: {
+    width: '100%',
+    height: '100%',
   },
   topHeader: {
     flexDirection: 'row',

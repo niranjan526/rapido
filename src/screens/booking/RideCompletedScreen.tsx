@@ -106,6 +106,7 @@ export function RideCompletedScreen({ navigation, route }: Props) {
           <ImageBackground
             source={MAP_BG}
             style={styles.mapPreviewBg}
+            imageStyle={styles.fullSizeImage}
             resizeMode="cover"
           >
             <View style={styles.mapChip}>
@@ -273,9 +274,15 @@ const styles = StyleSheet.create({
   },
   mapPreviewBg: {
     flex: 1,
+    width: '100%',
+    height: '100%',
     justifyContent: 'flex-end',
     alignItems: 'flex-end',
     padding: SPACING.md,
+  },
+  fullSizeImage: {
+    width: '100%',
+    height: '100%',
   },
   mapChip: {
     flexDirection: 'row',

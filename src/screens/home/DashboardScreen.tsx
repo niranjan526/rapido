@@ -25,6 +25,7 @@ import {
 } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useBookingState } from '@/hooks/BookingContext';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { MainTabParamList, RootStackParamList } from '@/types';
 
@@ -40,6 +41,8 @@ const BRAND_BANNER = require('../../../assets/images/dashboard-brand-banner.png'
  * Customer Home Dashboard matching Figma `Dashboard` (`841:4`).
  */
 export function DashboardScreen({ navigation }: Props) {
+  const { width, isVeryCompact, isShortScreen, isTightHeight, horizontalPadding } =
+    useResponsiveLayout();
   const {
     pickupAddress,
     favoriteIds,
@@ -87,6 +90,9 @@ export function DashboardScreen({ navigation }: Props) {
     );
   };
 
+  const mapHeight = isTightHeight ? 168 : isShortScreen ? 186 : 215;
+  const bannerHeight = Math.round(Math.min(width * 0.65, 290));
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView
@@ -95,8 +101,13 @@ export function DashboardScreen({ navigation }: Props) {
         showsVerticalScrollIndicator={false}
       >
         {/* Top Map Header */}
-        <View style={styles.mapContainer}>
-          <ImageBackground source={MAP_BG} style={styles.mapBg} resizeMode="cover">
+        <View style={[styles.mapContainer, { height: mapHeight }]}>
+          <ImageBackground
+            source={MAP_BG}
+            style={styles.mapBg}
+            imageStyle={styles.fullSizeImage}
+            resizeMode="cover"
+          >
             <View style={styles.mapTopRow}>
               <Pressable
                 onPress={() => openDestinationSearch('pickup')}
@@ -143,7 +154,7 @@ export function DashboardScreen({ navigation }: Props) {
         </View>
 
         {/* Rounded Sheet Body */}
-        <View style={styles.sheetBody}>
+        <View style={[styles.sheetBody, { paddingHorizontal: horizontalPadding }]}>
           <View style={styles.dragHandleWrap}>
             <View style={styles.dragHandle} />
           </View>
@@ -151,15 +162,27 @@ export function DashboardScreen({ navigation }: Props) {
           {/* Search Bar */}
           <Pressable
             onPress={() => openDestinationSearch('drop')}
-            style={({ pressed }) => [styles.searchBar, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.searchBar,
+              isVeryCompact && styles.searchBarCompact,
+              pressed && styles.pressed,
+            ]}
           >
             <Ionicons
               name="search"
-              size={20}
+              size={isVeryCompact ? 18 : 20}
               color={COLORS.textInk}
               style={styles.searchIcon}
             />
-            <Text style={styles.searchPlaceholder}>Where do you want to go?</Text>
+            <Text
+              style={[
+                styles.searchPlaceholder,
+                isVeryCompact && styles.searchPlaceholderCompact,
+              ]}
+              numberOfLines={1}
+            >
+              Where do you want to go?
+            </Text>
             <LinearGradient
               colors={['rgba(253,203,45,0)', COLORS.brandYellow, 'rgba(253,203,45,0)']}
               start={{ x: 0, y: 0 }}
@@ -279,7 +302,14 @@ export function DashboardScreen({ navigation }: Props) {
 
           {/* Popular Places */}
           <View style={styles.sectionBlock}>
-            <Text style={styles.sectionHeading}>Popular Places</Text>
+            <Text
+              style={[
+                styles.sectionHeading,
+                isVeryCompact && styles.sectionHeadingCompact,
+              ]}
+            >
+              Popular Places
+            </Text>
             <View style={styles.popularRow}>
               {POPULAR_PLACES.map((place) => (
                 <Pressable
@@ -287,11 +317,18 @@ export function DashboardScreen({ navigation }: Props) {
                   onPress={() => openVehiclesForDestination(place.address)}
                   style={({ pressed }) => [
                     styles.popularCard,
+                    isVeryCompact && styles.popularCardCompact,
                     pressed && styles.pressed,
                   ]}
                 >
                   <View style={styles.popularHeader}>
-                    <Text style={styles.popularTitle} numberOfLines={2}>
+                    <Text
+                      style={[
+                        styles.popularTitle,
+                        isVeryCompact && styles.popularTitleCompact,
+                      ]}
+                      numberOfLines={2}
+                    >
                       {place.title}
                     </Text>
                     <View style={styles.popularArrow}>
@@ -304,7 +341,10 @@ export function DashboardScreen({ navigation }: Props) {
                   </View>
                   <Image
                     source={place.image}
-                    style={styles.popularImage}
+                    style={[
+                      styles.popularImage,
+                      isVeryCompact && styles.popularImageCompact,
+                    ]}
                     resizeMode="cover"
                   />
                 </Pressable>
@@ -314,7 +354,14 @@ export function DashboardScreen({ navigation }: Props) {
 
           {/* Explore Vehicles */}
           <View style={styles.sectionBlock}>
-            <Text style={styles.sectionHeading}>Explore</Text>
+            <Text
+              style={[
+                styles.sectionHeading,
+                isVeryCompact && styles.sectionHeadingCompact,
+              ]}
+            >
+              Explore
+            </Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -384,7 +431,7 @@ export function DashboardScreen({ navigation }: Props) {
           <View style={styles.brandBannerWrap}>
             <Image
               source={BRAND_BANNER}
-              style={styles.brandBanner}
+              style={[styles.brandBanner, { height: bannerHeight }]}
               resizeMode="contain"
             />
           </View>
@@ -411,9 +458,15 @@ const styles = StyleSheet.create({
   },
   mapBg: {
     flex: 1,
+    width: '100%',
+    height: '100%',
     paddingHorizontal: SPACING.lg,
     paddingTop: SPACING.md,
     justifyContent: 'space-between',
+  },
+  fullSizeImage: {
+    width: '100%',
+    height: '100%',
   },
   mapTopRow: {
     flexDirection: 'row',
@@ -523,13 +576,21 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     ...SHADOWS.cardSoft,
   },
+  searchBarCompact: {
+    height: 50,
+    paddingHorizontal: SPACING.md,
+  },
   searchIcon: {
     marginRight: SPACING.md,
   },
   searchPlaceholder: {
+    flex: 1,
     fontFamily: FONT_FAMILIES.poppinsRegular,
     fontSize: 16,
     color: COLORS.textInk,
+  },
+  searchPlaceholderCompact: {
+    fontSize: 14,
   },
   searchAccent: {
     position: 'absolute',
@@ -584,8 +645,10 @@ const styles = StyleSheet.create({
   },
   passTopBadges: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING.xs,
   },
   passBenefitLabel: {
     fontFamily: FONT_FAMILIES.interMedium,
@@ -668,6 +731,10 @@ const styles = StyleSheet.create({
     lineHeight: 34,
     color: COLORS.textInk,
   },
+  sectionHeadingCompact: {
+    fontSize: 22,
+    lineHeight: 28,
+  },
   popularRow: {
     flexDirection: 'row',
     gap: SPACING.md,
@@ -681,6 +748,9 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     gap: SPACING.sm,
     ...SHADOWS.cardSoft,
+  },
+  popularCardCompact: {
+    padding: SPACING.sm,
   },
   popularHeader: {
     flexDirection: 'row',
@@ -696,6 +766,10 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     color: COLORS.textInk,
   },
+  popularTitleCompact: {
+    fontSize: 13,
+    lineHeight: 17,
+  },
   popularArrow: {
     width: 30,
     height: 30,
@@ -709,6 +783,9 @@ const styles = StyleSheet.create({
     height: 112,
     borderRadius: RADII.sm,
     backgroundColor: COLORS.borderInput,
+  },
+  popularImageCompact: {
+    height: 92,
   },
   exploreRow: {
     gap: SPACING.md,

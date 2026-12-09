@@ -65,7 +65,12 @@ export function SelectOnMapScreen({ navigation, route }: Props) {
 
   return (
     <View style={styles.root}>
-      <ImageBackground source={MAP_BG} style={styles.mapCanvas} resizeMode="cover">
+      <ImageBackground
+        source={MAP_BG}
+        style={styles.mapCanvas}
+        imageStyle={styles.fullSizeImage}
+        resizeMode="cover"
+      >
         <SafeAreaView style={styles.topOverlay} edges={['top']}>
           <Pressable
             onPress={() => navigation.goBack()}
@@ -163,8 +168,14 @@ const styles = StyleSheet.create({
   },
   mapCanvas: {
     flex: 1,
+    width: '100%',
+    height: '100%',
     justifyContent: 'space-between',
     paddingBottom: SPACING.xxl,
+  },
+  fullSizeImage: {
+    width: '100%',
+    height: '100%',
   },
   topOverlay: {
     paddingHorizontal: SPACING.xl,
@@ -200,6 +211,7 @@ const styles = StyleSheet.create({
   },
   pinPresetBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
     gap: SPACING.sm,
     paddingHorizontal: SPACING.lg,
