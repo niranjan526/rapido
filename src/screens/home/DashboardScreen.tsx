@@ -35,13 +35,22 @@ type Props = CompositeScreenProps<
 
 const MAP_BG = require('../../../assets/images/dashboard-map.png');
 const BRAND_BANNER = require('../../../assets/images/dashboard-brand-banner.png');
+const BRAND_BANNER_WIDTH = 720;
+const BRAND_BANNER_HEIGHT = 751;
+const BRAND_BANNER_ASPECT_RATIO = BRAND_BANNER_WIDTH / BRAND_BANNER_HEIGHT;
 
 /**
  * Customer Home Dashboard matching Figma `Dashboard` (`841:4`).
  */
 export function DashboardScreen({ navigation }: Props) {
-  const { width, isVeryCompact, isShortScreen, isTightHeight, horizontalPadding } =
-    useResponsiveLayout();
+  const {
+    width,
+    showMobileFrame,
+    isVeryCompact,
+    isShortScreen,
+    isTightHeight,
+    horizontalPadding,
+  } = useResponsiveLayout();
   const {
     pickupAddress,
     favoriteIds,
@@ -90,7 +99,10 @@ export function DashboardScreen({ navigation }: Props) {
   };
 
   const mapHeight = isTightHeight ? 168 : isShortScreen ? 182 : 194;
-  const brandBannerHeight = Math.round(width * (751 / 720));
+  const bannerContentWidth = showMobileFrame ? Math.max(width - 2, 0) : width;
+  const brandBannerHeight = Math.round(
+    bannerContentWidth / BRAND_BANNER_ASPECT_RATIO
+  );
   const addressCommaIndex = pickupAddress.indexOf(',');
   const addressPrefix =
     addressCommaIndex > 0 ? pickupAddress.slice(0, addressCommaIndex) : pickupAddress;
@@ -442,7 +454,14 @@ export function DashboardScreen({ navigation }: Props) {
           <View style={styles.brandBannerWrap}>
             <Image
               source={BRAND_BANNER}
-              style={[styles.brandBanner, { width: '100%', height: brandBannerHeight }]}
+              style={[
+                styles.brandBanner,
+                {
+                  width: '100%',
+                  height: brandBannerHeight,
+                  aspectRatio: BRAND_BANNER_ASPECT_RATIO,
+                },
+              ]}
               resizeMode="contain"
             />
           </View>
@@ -882,7 +901,9 @@ const styles = StyleSheet.create({
   brandBannerWrap: {
     width: '100%',
     marginTop: SPACING.xl,
+    paddingBottom: SPACING.md,
     alignItems: 'center',
+    overflow: 'hidden',
   },
   brandBanner: {
     width: '100%',
