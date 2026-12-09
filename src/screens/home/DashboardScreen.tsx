@@ -35,9 +35,7 @@ type Props = CompositeScreenProps<
 
 const MAP_BG = require('../../../assets/images/dashboard-map.png');
 const BRAND_BANNER = require('../../../assets/images/dashboard-brand-banner.png');
-const BRAND_BANNER_WIDTH = 720;
-const BRAND_BANNER_HEIGHT = 751;
-const BRAND_BANNER_ASPECT_RATIO = BRAND_BANNER_WIDTH / BRAND_BANNER_HEIGHT;
+const BRAND_BANNER_ASPECT_RATIO = 720 / 751;
 
 /**
  * Customer Home Dashboard matching Figma `Dashboard` (`841:4`).
@@ -99,9 +97,11 @@ export function DashboardScreen({ navigation }: Props) {
   };
 
   const mapHeight = isTightHeight ? 168 : isShortScreen ? 182 : 194;
-  const bannerContentWidth = showMobileFrame ? Math.max(width - 2, 0) : width;
+  const brandBannerWidth = showMobileFrame
+    ? Math.min(width - 32, 390)
+    : Math.min(width - horizontalPadding * 2, 390);
   const brandBannerHeight = Math.round(
-    bannerContentWidth / BRAND_BANNER_ASPECT_RATIO
+    brandBannerWidth / BRAND_BANNER_ASPECT_RATIO
   );
   const addressCommaIndex = pickupAddress.indexOf(',');
   const addressPrefix =
@@ -451,13 +451,18 @@ export function DashboardScreen({ navigation }: Props) {
           </View>
 
           {/* Bottom Brand Banner */}
-          <View style={styles.brandBannerWrap}>
+          <View
+            style={[
+              styles.brandBannerWrap,
+              { maxWidth: brandBannerWidth },
+            ]}
+          >
             <Image
               source={BRAND_BANNER}
               style={[
                 styles.brandBanner,
                 {
-                  width: '100%',
+                  width: brandBannerWidth,
                   height: brandBannerHeight,
                   aspectRatio: BRAND_BANNER_ASPECT_RATIO,
                 },
@@ -903,7 +908,7 @@ const styles = StyleSheet.create({
     marginTop: SPACING.xl,
     paddingBottom: SPACING.md,
     alignItems: 'center',
-    overflow: 'hidden',
+    alignSelf: 'center',
   },
   brandBanner: {
     width: '100%',
