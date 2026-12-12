@@ -25,7 +25,7 @@ import {
   validatePassword,
   validatePhone,
 } from '@/utils/validation';
-import { AuthBrandLockup } from './AuthBrandLockup';
+import { AuthBrandLockup, GoogleIcon } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'SignUp'>;
 
@@ -326,7 +326,7 @@ export function SignUpScreen({ navigation }: Props) {
                 pressed && styles.pressed,
               ]}
             >
-              <Ionicons name="logo-google" size={18} color="#DB4437" />
+              <GoogleIcon size={19} />
               <Text style={styles.socialGoogleText}>Google</Text>
             </Pressable>
             <Pressable

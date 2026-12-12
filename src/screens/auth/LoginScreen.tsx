@@ -14,7 +14,7 @@ import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import { validatePassword, validatePhoneOrEmail } from '@/utils/validation';
-import { AuthBrandLockup } from './AuthBrandLockup';
+import { AuthBrandLockup, GoogleIcon } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
 type RoleMode = 'customer' | 'captain';
@@ -196,7 +196,7 @@ export function LoginScreen({ navigation }: Props) {
                 pressed && styles.pressed,
               ]}
             >
-              <Ionicons name="logo-google" size={20} color="#DB4437" />
+              <GoogleIcon size={20} />
               <Text style={styles.socialGoogleText}>Google</Text>
             </Pressable>
             <Pressable
