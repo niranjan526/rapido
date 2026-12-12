@@ -1,5 +1,6 @@
 export * from './LocationSearchScreen';
 export * from './RideAcceptedScreen';
+export * from './RideBookingDetailScreen';
 export * from './RideCancelScreen';
 export * from './RideCompletedScreen';
 export * from './RideInProgressScreen';

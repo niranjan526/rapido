@@ -18,7 +18,6 @@ export interface ExploreCategoryItem {
   label: string;
   vehicleId: VehicleId;
   image: ImageSourcePropType;
-  tintedBg?: boolean;
 }
 
 export interface PopularPlaceItem {
@@ -85,44 +84,51 @@ export const POPULAR_PLACES: PopularPlaceItem[] = [
   },
 ];
 
+export const VEHICLE_IMAGES: Record<VehicleId, ImageSourcePropType> = {
+  bike: require('../../assets/images/vehicle-bike.png'),
+  bike_lite: require('../../assets/images/vehicle-bike-lite.png'),
+  auto: require('../../assets/images/vehicle-auto.png'),
+  car: require('../../assets/images/vehicle-car.png'),
+  maxi_cab: require('../../assets/images/vehicle-maxi-cab.png'),
+  travels_van: require('../../assets/images/vehicle-travels-van.png'),
+};
+
 export const EXPLORE_CATEGORIES: ExploreCategoryItem[] = [
   {
     id: 'exp-parcel',
     label: 'Parcel on\nBike',
     vehicleId: 'bike',
-    image: require('../../assets/images/vehicle-bike.png'),
+    image: VEHICLE_IMAGES.bike,
   },
   {
     id: 'exp-auto',
     label: 'Auto',
     vehicleId: 'auto',
-    image: require('../../assets/images/vehicle-auto.png'),
+    image: VEHICLE_IMAGES.auto,
   },
   {
     id: 'exp-bike',
     label: 'Bike',
     vehicleId: 'bike',
-    image: require('../../assets/images/vehicle-bike.png'),
+    image: VEHICLE_IMAGES.bike,
   },
   {
     id: 'exp-bikelite',
     label: 'Bike Lite',
     vehicleId: 'bike_lite',
-    image: require('../../assets/images/vehicle-bike-lite.png'),
+    image: VEHICLE_IMAGES.bike_lite,
   },
   {
     id: 'exp-maxicab',
     label: 'Maxi Cab',
     vehicleId: 'maxi_cab',
-    image: require('../../assets/images/vehicle-maxi-cab.png'),
-    tintedBg: true,
+    image: VEHICLE_IMAGES.maxi_cab,
   },
   {
     id: 'exp-van',
     label: 'Travels\nVan',
     vehicleId: 'travels_van',
-    image: require('../../assets/images/vehicle-travels-van.png'),
-    tintedBg: true,
+    image: VEHICLE_IMAGES.travels_van,
   },
 ];
 
@@ -134,7 +140,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     etaMinutes: 3,
     dropTimeLabel: '12:45 PM',
     fareInr: 24,
-    image: require('../../assets/images/vehicle-bike.png'),
+    image: VEHICLE_IMAGES.bike,
   },
   {
     id: 'bike_lite',
@@ -143,7 +149,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     etaMinutes: 4,
     dropTimeLabel: '12:46 PM',
     fareInr: 18,
-    image: require('../../assets/images/vehicle-bike-lite.png'),
+    image: VEHICLE_IMAGES.bike_lite,
   },
   {
     id: 'auto',
@@ -153,7 +159,16 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     dropTimeLabel: '12:47 PM',
     fareInr: 150,
     originalFareInr: 180,
-    image: require('../../assets/images/vehicle-auto.png'),
+    image: VEHICLE_IMAGES.auto,
+  },
+  {
+    id: 'car',
+    name: 'Car',
+    capacity: 4,
+    etaMinutes: 6,
+    dropTimeLabel: '12:48 PM',
+    fareInr: 195,
+    image: VEHICLE_IMAGES.car,
   },
   {
     id: 'maxi_cab',
@@ -162,7 +177,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     etaMinutes: 8,
     dropTimeLabel: '12:50 PM',
     fareInr: 220,
-    image: require('../../assets/images/vehicle-taxi.png'),
+    image: VEHICLE_IMAGES.maxi_cab,
   },
   {
     id: 'travels_van',
@@ -171,7 +186,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     etaMinutes: 12,
     dropTimeLabel: '12:54 PM',
     fareInr: 350,
-    image: require('../../assets/images/vehicle-travels-van.png'),
+    image: VEHICLE_IMAGES.travels_van,
   },
 ];
 

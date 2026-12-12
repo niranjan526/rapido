@@ -1,11 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { SHADOWS } from '@/styles/shadows';
 import type { TripRecord, TripStatus } from '@/types';
-import { StatusBadge, type BadgeVariant } from './StatusBadge';
+import { FigmaIcon, StatusBadge, type BadgeVariant } from '@/components';
 
 interface TripCardProps {
   trip: TripRecord;
@@ -78,7 +77,7 @@ export function TripCard({ trip, onPress }: TripCardProps) {
 
       <View style={[styles.footerRow, isCancelled && styles.mutedContent]}>
         <View style={styles.vehicleRow}>
-          <Ionicons name="car-outline" size={16} color={COLORS.textSecondary} />
+          <FigmaIcon name="wallet-tx-car" width={14} height={12} color={COLORS.textSecondary} />
           <Text style={styles.vehicleText}>{trip.vehicleName}</Text>
         </View>
         <Text style={[styles.fareText, isCancelled && styles.strikeFareText]}>

@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   AppHeader,
+  FigmaIcon,
   PrimaryButton,
   ScreenContainer,
   TextField,
@@ -218,7 +219,7 @@ export function SignUpScreen({ navigation }: Props) {
               }
               style={({ pressed }) => [styles.socialGoogle, pressed && styles.pressed]}
             >
-              <Ionicons name="logo-google" size={18} color="#DB4437" />
+              <FigmaIcon name="auth-google" width={20} height={20} />
               <Text style={styles.socialGoogleText}>Google</Text>
             </Pressable>
             <Pressable
@@ -231,7 +232,7 @@ export function SignUpScreen({ navigation }: Props) {
               }
               style={({ pressed }) => [styles.socialApple, pressed && styles.pressed]}
             >
-              <Ionicons name="logo-apple" size={18} color={COLORS.white} />
+              <FigmaIcon name="auth-apple" width={20} height={20} />
               <Text style={styles.socialAppleText}>Apple</Text>
             </Pressable>
           </View>

@@ -113,12 +113,7 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
                     ]}
                   >
                     <View style={styles.vehicleLeft}>
-                      <View
-                        style={[
-                          styles.thumbBox,
-                          item.id === 'travels_van' && styles.vanThumbBg,
-                        ]}
-                      >
+                      <View style={styles.thumbBox}>
                         <Image
                           source={item.image}
                           style={styles.thumbImage}
@@ -162,7 +157,18 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
           <View style={styles.footer}>
             <View style={styles.footerTopRow}>
               <Text style={styles.footerModeText}>{selectedVehicle.name}</Text>
-              <Text style={styles.footerGoRide}>Go Ride</Text>
+              <Pressable
+                onPress={() =>
+                  navigation.navigate('RideBookingDetail', {
+                    vehicleId: selectedVehicle.id,
+                    pickupAddress,
+                    dropAddress,
+                  })
+                }
+                hitSlop={8}
+              >
+                <Text style={styles.footerGoRide}>View Fare Details</Text>
+              </Pressable>
             </View>
 
             <PrimaryButton
@@ -298,13 +304,10 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: RADII.sm,
-    backgroundColor: '#E5E7EB',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 8,
-  },
-  vanThumbBg: {
-    backgroundColor: '#E6EEFF',
   },
   thumbImage: {
     width: 38,

@@ -30,7 +30,7 @@ const TIME_SLOTS = [
   '07:00 PM',
 ] as const;
 
-const RIDE_COUNTS = ['1 Ride', '2 Rides', '5 Rides'] as const;
+const RIDE_COUNTS = ['1 Ride', '2 Rides'] as const;
 
 /**
  * Schedule, round-trip, and shared ride selector matching Figma `time select` / `round trip` / `shared ride`.
@@ -42,7 +42,7 @@ export function RideScheduleOptionsScreen({ navigation, route }: Props) {
   const [selectedTime, setSelectedTime] = useState(
     route.params?.initialTime ?? scheduledTime
   );
-  const [selectedCount, setSelectedCount] = useState<string>(RIDE_COUNTS[0]);
+  const [selectedCount, setSelectedCount] = useState<string>(RIDE_COUNTS[1]);
 
   const handleApply = () => {
     setScheduledTime(selectedTime);
@@ -86,13 +86,14 @@ export function RideScheduleOptionsScreen({ navigation, route }: Props) {
 
         <SectionCard style={styles.card}>
           <Text style={styles.cardTitle}>Number of Rides</Text>
-          <View style={styles.chipsWrap}>
+          <View style={styles.rideCountsRow}>
             {RIDE_COUNTS.map((count) => (
               <SelectableChip
                 key={count}
                 label={count}
                 selected={selectedCount === count}
                 onPress={() => setSelectedCount(count)}
+                style={styles.rideCountChip}
               />
             ))}
           </View>
@@ -131,6 +132,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: SPACING.sm,
+  },
+  rideCountsRow: {
+    flexDirection: 'row',
+    gap: SPACING.md,
+  },
+  rideCountChip: {
+    flex: 1,
   },
   footer: {
     paddingHorizontal: SPACING.xl,

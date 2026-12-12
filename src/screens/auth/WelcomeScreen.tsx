@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { PrimaryButton } from '@/components';
+import { FigmaIcon, PrimaryButton } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { AuthStackParamList } from '@/types';
@@ -166,10 +166,10 @@ export function WelcomeScreen({ navigation }: Props) {
           (isCompactWidth || isShortFrame) && styles.safetyBannerCompact,
         ]}
       >
-        <Ionicons
-          name="shield-checkmark"
-          size={isCompactWidth || isShortFrame ? 18 : 20}
-          color={COLORS.safetyBlueText}
+        <FigmaIcon
+          name="welcome-shield"
+          width={isCompactWidth || isShortFrame ? 16 : 18}
+          height={isCompactWidth || isShortFrame ? 20 : 22}
           style={styles.safetyIcon}
         />
         <View style={styles.safetyTextBlock}>

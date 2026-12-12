@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
+  FigmaIcon,
   PrimaryButton,
   ScreenContainer,
   SegmentedToggle,
@@ -203,7 +204,7 @@ export function LoginScreen({ navigation }: Props) {
                 pressed && styles.pressed,
               ]}
             >
-              <Ionicons name="logo-google" size={22} color="#DB4437" />
+              <FigmaIcon name="auth-google" width={24} height={24} />
             </Pressable>
             <Pressable
               onPress={() => handleSocialNotice('Apple')}
@@ -212,7 +213,7 @@ export function LoginScreen({ navigation }: Props) {
                 pressed && styles.pressed,
               ]}
             >
-              <Ionicons name="logo-apple" size={24} color={COLORS.white} />
+              <FigmaIcon name="auth-apple" width={24} height={24} />
             </Pressable>
           </View>
 

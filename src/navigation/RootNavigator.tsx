@@ -1,17 +1,13 @@
 import { NavigationContainer } from '@react-navigation/native';
-import {
-  createNativeStackNavigator,
-  type NativeStackScreenProps,
-} from '@react-navigation/native-stack';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
 
-import { AppHeader, ScreenContainer } from '@/components';
-import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
+import { AppStateProvider } from '@/hooks/AppStateContext';
 import { BookingProvider } from '@/hooks/BookingContext';
 import {
   LocationSearchScreen,
   RideAcceptedScreen,
+  RideBookingDetailScreen,
   RideCancelScreen,
   RideCompletedScreen,
   RideInProgressScreen,
@@ -22,95 +18,149 @@ import {
   SelectOnMapScreen,
   VehicleSelectionScreen,
 } from '@/screens/booking';
+import { NotificationsScreen } from '@/screens/notifications';
+import {
+  PassBenefitsUsedScreen,
+  PassConfigScreen,
+  PassDetailsScreen,
+  PassPaymentScreen,
+  PassPaymentSuccessScreen,
+  PassUsageScreen,
+  PassVehicleSelectionScreen,
+} from '@/screens/passes';
+import { EditProfileScreen, MenuDrawerScreen } from '@/screens/profile';
+import {
+  AddTrustedContactScreen,
+  ConfirmSafePlaceScreen,
+  EmergencyAlertScreen,
+  MeetInSafePlaceScreen,
+  SafetyCenterScreen,
+  SafetyTipsScreen,
+  ShareRideDetailsScreen,
+  TrustedContactsScreen,
+  VerifyRideScreen,
+} from '@/screens/safety';
+import {
+  LanguageSettingsScreen,
+  NotificationSettingsScreen,
+} from '@/screens/settings';
+import {
+  AboutScreen,
+  ChatbotSupportScreen,
+  ContactSupportScreen,
+  ReportIssueScreen,
+  SupportIssueDetailScreen,
+  TermsAndConditionsScreen,
+} from '@/screens/support';
+import { ReportSubmittedScreen, TripDetailScreen } from '@/screens/trips';
 import type { RootStackParamList } from '@/types';
 import { AuthNavigator } from './AuthNavigator';
 import { MainTabNavigator } from './MainTabNavigator';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 
-function createPendingModuleStub(title: string, batchLabel: string) {
-  return function PendingModuleScreen({
-    navigation,
-  }: NativeStackScreenProps<RootStackParamList>) {
-    return (
-      <ScreenContainer backgroundColor={COLORS.canvasLight}>
-        <AppHeader
-          variant="back"
-          title={title}
-          onBackPress={() => navigation.goBack()}
-        />
-        <View style={stubStyles.body}>
-          <Text style={stubStyles.title}>{title}</Text>
-          <Text style={stubStyles.subtitle}>
-            {`This screen will be implemented in ${batchLabel}.`}
-          </Text>
-        </View>
-      </ScreenContainer>
-    );
-  };
-}
-
-const NotificationsStub = createPendingModuleStub('Notifications', 'Stage 4 Batch 4');
-const ReportIssueStub = createPendingModuleStub('Report an Issue', 'Stage 4 Batch 4');
-const SafetyCenterStub = createPendingModuleStub('Safety Center', 'Stage 4 Batch 5');
-
 export function RootNavigator() {
   return (
-    <BookingProvider>
-      <NavigationContainer>
-        <RootStack.Navigator
-          initialRouteName="MainTabs"
-          screenOptions={{ headerShown: false }}
-        >
-          <RootStack.Screen name="Auth" component={AuthNavigator} />
-          <RootStack.Screen name="MainTabs" component={MainTabNavigator} />
+    <AppStateProvider>
+      <BookingProvider>
+        <NavigationContainer>
+          <RootStack.Navigator
+            initialRouteName="MainTabs"
+            screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
+          >
+            <RootStack.Screen name="Auth" component={AuthNavigator} />
+            <RootStack.Screen name="MainTabs" component={MainTabNavigator} />
 
-          {/* Batch 2: Location & Ride Booking Flow */}
-          <RootStack.Screen name="LocationSearch" component={LocationSearchScreen} />
-          <RootStack.Screen name="SelectOnMap" component={SelectOnMapScreen} />
-          <RootStack.Screen name="SavedPlaces" component={SavedPlacesScreen} />
-          <RootStack.Screen
-            name="RideScheduleOptions"
-            component={RideScheduleOptionsScreen}
-          />
-          <RootStack.Screen name="VehicleSelection" component={VehicleSelectionScreen} />
-          <RootStack.Screen
-            name="RidePaymentSelection"
-            component={RidePaymentSelectionScreen}
-          />
-          <RootStack.Screen name="RideSearching" component={RideSearchingScreen} />
-          <RootStack.Screen name="RideAccepted" component={RideAcceptedScreen} />
-          <RootStack.Screen name="RideInProgress" component={RideInProgressScreen} />
-          <RootStack.Screen name="RideCompleted" component={RideCompletedScreen} />
-          <RootStack.Screen name="RideCancel" component={RideCancelScreen} />
+            {/* Batch 2 & 3: Location & Ride Booking Flow */}
+            <RootStack.Screen name="LocationSearch" component={LocationSearchScreen} />
+            <RootStack.Screen name="SelectOnMap" component={SelectOnMapScreen} />
+            <RootStack.Screen name="SavedPlaces" component={SavedPlacesScreen} />
+            <RootStack.Screen
+              name="RideScheduleOptions"
+              component={RideScheduleOptionsScreen}
+            />
+            <RootStack.Screen name="VehicleSelection" component={VehicleSelectionScreen} />
+            <RootStack.Screen name="RideBookingDetail" component={RideBookingDetailScreen} />
+            <RootStack.Screen
+              name="RidePaymentSelection"
+              component={RidePaymentSelectionScreen}
+            />
+            <RootStack.Screen name="RideSearching" component={RideSearchingScreen} />
+            <RootStack.Screen name="RideAccepted" component={RideAcceptedScreen} />
+            <RootStack.Screen name="RideInProgress" component={RideInProgressScreen} />
+            <RootStack.Screen name="RideCompleted" component={RideCompletedScreen} />
+            <RootStack.Screen name="RideCancel" component={RideCancelScreen} />
 
-          {/* Temporary stubs for Batch 4-5 cross-links */}
-          <RootStack.Screen name="Notifications" component={NotificationsStub} />
-          <RootStack.Screen name="ReportIssue" component={ReportIssueStub} />
-          <RootStack.Screen name="SafetyCenter" component={SafetyCenterStub} />
-        </RootStack.Navigator>
-      </NavigationContainer>
-    </BookingProvider>
+            {/* Batch 3: Passes Flow */}
+            <RootStack.Screen
+              name="PassVehicleSelection"
+              component={PassVehicleSelectionScreen}
+            />
+            <RootStack.Screen name="PassConfig" component={PassConfigScreen} />
+            <RootStack.Screen name="PassDetails" component={PassDetailsScreen} />
+            <RootStack.Screen name="PassPayment" component={PassPaymentScreen} />
+            <RootStack.Screen
+              name="PassPaymentSuccess"
+              component={PassPaymentSuccessScreen}
+            />
+            <RootStack.Screen name="PassUsage" component={PassUsageScreen} />
+            <RootStack.Screen
+              name="PassBenefitsUsed"
+              component={PassBenefitsUsedScreen}
+            />
+
+            {/* Batch 4: Trips, Profile, Settings & Support */}
+            <RootStack.Screen name="TripDetail" component={TripDetailScreen} />
+            <RootStack.Screen name="ReportIssue" component={ReportIssueScreen} />
+            <RootStack.Screen name="ReportSubmitted" component={ReportSubmittedScreen} />
+            <RootStack.Screen name="EditProfile" component={EditProfileScreen} />
+            <RootStack.Screen name="MenuDrawer" component={MenuDrawerScreen} />
+            <RootStack.Screen name="Notifications" component={NotificationsScreen} />
+            <RootStack.Screen
+              name="NotificationSettings"
+              component={NotificationSettingsScreen}
+            />
+            <RootStack.Screen
+              name="LanguageSettings"
+              component={LanguageSettingsScreen}
+            />
+            <RootStack.Screen name="About" component={AboutScreen} />
+            <RootStack.Screen
+              name="TermsAndConditions"
+              component={TermsAndConditionsScreen}
+            />
+            <RootStack.Screen name="ChatbotSupport" component={ChatbotSupportScreen} />
+
+            {/* Batch 5: Safety Center, Contacts & Emergency */}
+            <RootStack.Screen name="SafetyCenter" component={SafetyCenterScreen} />
+            <RootStack.Screen name="VerifyRide" component={VerifyRideScreen} />
+            <RootStack.Screen name="SafetyTips" component={SafetyTipsScreen} />
+            <RootStack.Screen name="TrustedContacts" component={TrustedContactsScreen} />
+            <RootStack.Screen
+              name="AddTrustedContact"
+              component={AddTrustedContactScreen}
+            />
+            <RootStack.Screen
+              name="ShareRideDetails"
+              component={ShareRideDetailsScreen}
+            />
+            <RootStack.Screen
+              name="MeetInSafePlace"
+              component={MeetInSafePlaceScreen}
+            />
+            <RootStack.Screen
+              name="ConfirmSafePlace"
+              component={ConfirmSafePlaceScreen}
+            />
+            <RootStack.Screen name="ContactSupport" component={ContactSupportScreen} />
+            <RootStack.Screen
+              name="SupportIssueDetail"
+              component={SupportIssueDetailScreen}
+            />
+            <RootStack.Screen name="EmergencyAlert" component={EmergencyAlertScreen} />
+          </RootStack.Navigator>
+        </NavigationContainer>
+      </BookingProvider>
+    </AppStateProvider>
   );
 }
-
-const stubStyles = StyleSheet.create({
-  body: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.xxl,
-    gap: SPACING.sm,
-  },
-  title: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 22,
-    color: COLORS.textPrimary,
-  },
-  subtitle: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 14,
-    color: COLORS.textMuted,
-    textAlign: 'center',
-  },
-});

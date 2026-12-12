@@ -16,6 +16,8 @@ import type { RootStackParamList } from '@/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideAccepted'>;
 
+const CAPTAIN_IMG = require('../../../assets/images/captain-lalith.png');
+
 /**
  * Captain accepted screen matching Figma `request accept model` (`3065:4`).
  */
@@ -58,7 +60,7 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
         <SectionCard variant="cream" style={styles.heroCard}>
           <View style={styles.visualRow}>
             <View style={styles.avatarWrap}>
-              <Ionicons name="person" size={34} color={COLORS.textPrimary} />
+              <Image source={CAPTAIN_IMG} style={styles.avatarImg} resizeMode="cover" />
               <View style={styles.verifiedBadge}>
                 <Ionicons name="checkmark" size={12} color={COLORS.white} />
               </View>
@@ -89,7 +91,7 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
           <View style={styles.captainBody}>
             <View style={styles.captainLeft}>
               <View style={styles.captainSmallAvatar}>
-                <Ionicons name="person" size={22} color={COLORS.textSecondary} />
+                <Image source={CAPTAIN_IMG} style={styles.captainSmallImg} resizeMode="cover" />
               </View>
               <View style={styles.captainInfo}>
                 <Text style={styles.captainName}>Rajesh Kumar</Text>
@@ -270,8 +272,18 @@ const styles = StyleSheet.create({
     height: 48,
     borderRadius: RADII.pill,
     backgroundColor: COLORS.surfaceChip,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  avatarImg: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+  },
+  captainSmallImg: {
+    width: 48,
+    height: 48,
   },
   captainInfo: {
     flex: 1,

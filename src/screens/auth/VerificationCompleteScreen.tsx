@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import type {
   NativeStackNavigationProp,
   NativeStackScreenProps,
@@ -6,7 +5,7 @@ import type {
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { AppHeader, PrimaryButton, ScreenContainer } from '@/components';
+import { AppHeader, FigmaIcon, PrimaryButton, ScreenContainer } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
@@ -63,10 +62,10 @@ export function VerificationCompleteScreen({ navigation, route }: Props) {
                 { width: circleSize, height: circleSize },
               ]}
             >
-              <Ionicons
-                name="checkmark"
-                size={isShortScreen || isVeryCompact ? 42 : 52}
-                color={COLORS.successGreen}
+              <FigmaIcon
+                name="auth-check"
+                width={isShortScreen || isVeryCompact ? 42 : 54}
+                height={isShortScreen || isVeryCompact ? 42 : 54}
               />
             </View>
             <View style={styles.textContent}>

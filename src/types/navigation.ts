@@ -101,9 +101,27 @@ export type RootStackParamList = {
   };
 
   // Passes Flow
-  PassVehicleSelection: { tier: PassTier };
-  PassConfig: { tier: PassTier; vehicleId: VehicleId };
-  PassDetails: { tier: PassTier; vehicleId: VehicleId; planId: string };
+  PassVehicleSelection: {
+    tier: PassTier;
+    passType?: 'route' | 'distance';
+    ridePref?: 'self' | 'shared';
+    kmLimit?: number;
+    rideCount?: 1 | 2;
+  };
+  PassConfig: {
+    tier: PassTier;
+    vehicleId: VehicleId;
+    passType?: 'route' | 'distance';
+    ridePref?: 'self' | 'shared';
+  };
+  PassDetails: {
+    tier: PassTier;
+    vehicleId: VehicleId;
+    planId: string;
+    passType?: 'route' | 'distance';
+    ridePref?: 'self' | 'shared';
+    kmLimit?: number;
+  };
   PassPayment: { planId: string; amountInr: number };
   PassPaymentSuccess: { planId: string; tier: PassTier };
   PassUsage: undefined;

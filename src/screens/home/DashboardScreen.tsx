@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { StatusBadge } from '@/components';
+import { FigmaIcon, StatusBadge } from '@/components';
 import {
   EXPLORE_CATEGORIES,
   POPULAR_PLACES,
@@ -135,9 +135,10 @@ export function DashboardScreen({ navigation }: Props) {
                 pressed && styles.pressed,
               ]}
             >
-              <Ionicons
-                name="notifications-outline"
-                size={21}
+              <FigmaIcon
+                name="prof-bell"
+                width={18}
+                height={22}
                 color={COLORS.textInk}
               />
             </Pressable>
@@ -179,12 +180,9 @@ export function DashboardScreen({ navigation }: Props) {
               pressed && styles.pressed,
             ]}
           >
-            <Ionicons
-              name="search"
-              size={isVeryCompact ? 18 : 20}
-              color={COLORS.textInk}
-              style={styles.searchIcon}
-            />
+            <View style={styles.searchIcon}>
+              <FigmaIcon name="dash-search" width={20} height={20} />
+            </View>
             <Text
               style={[
                 styles.searchPlaceholder,
@@ -215,19 +213,14 @@ export function DashboardScreen({ navigation }: Props) {
                     pressed && styles.pressed,
                   ]}
                 >
-                  <Ionicons
-                    name="time-outline"
-                    size={19}
-                    color={COLORS.textMuted}
+                  <FigmaIcon
+                    name={item.id === 'rec-2' ? 'dash-transit' : 'dash-clock'}
+                    width={19}
+                    height={19}
+                    color={item.id === 'rec-2' ? undefined : COLORS.textMuted}
                   />
                   <View style={styles.recentTextBlock}>
-                    {item.id === 'rec-2' ? (
-                      <View style={styles.transitBadge}>
-                        <Ionicons name="bus-outline" size={14} color={COLORS.successGreen} />
-                      </View>
-                    ) : (
-                      <Text style={styles.recentTitle}>{item.title}</Text>
-                    )}
+                    <Text style={styles.recentTitle}>{item.title}</Text>
                     <Text style={styles.recentSubtitle} numberOfLines={1}>
                       {item.address}
                     </Text>
@@ -237,10 +230,10 @@ export function DashboardScreen({ navigation }: Props) {
                     hitSlop={10}
                     accessibilityLabel={`Favorite ${item.title}`}
                   >
-                    <Ionicons
-                      name={isFav ? 'heart' : 'heart-outline'}
-                      size={20}
-                      color={isFav ? COLORS.dangerRed : COLORS.textMuted}
+                    <FigmaIcon
+                      name={isFav ? 'dash-heart-filled' : 'dash-heart'}
+                      width={20}
+                      height={19}
                     />
                   </Pressable>
                 </Pressable>
@@ -258,7 +251,7 @@ export function DashboardScreen({ navigation }: Props) {
 
               <View style={styles.passContentRow}>
                 <View style={styles.passClockBadge}>
-                  <Ionicons name="time-outline" size={20} color="#17233C" />
+                  <FigmaIcon name="dash-clock" width={20} height={20} color="#17233C" />
                 </View>
                 <View style={styles.passTextWrap}>
                   <View style={styles.passTitleRow}>
@@ -295,7 +288,7 @@ export function DashboardScreen({ navigation }: Props) {
                   }
                   style={styles.passActionBtn}
                 >
-                  <Ionicons name="time-outline" size={14} color="#17233C" />
+                  <FigmaIcon name="dash-clock" width={14} height={14} color="#17233C" />
                   <Text style={styles.passActionBold}>Change Time</Text>
                 </Pressable>
                 <View style={styles.passVerticalDivider} />
@@ -303,7 +296,7 @@ export function DashboardScreen({ navigation }: Props) {
                   onPress={handleCancelScheduled}
                   style={styles.passActionBtn}
                 >
-                  <Ionicons name="close-circle-outline" size={14} color="#374151" />
+                  <FigmaIcon name="dash-cancel" width={14} height={14} />
                   <Text style={styles.passActionMuted}>Cancel Ride</Text>
                 </Pressable>
               </View>
@@ -391,12 +384,7 @@ export function DashboardScreen({ navigation }: Props) {
                     pressed && styles.pressed,
                   ]}
                 >
-                  <View
-                    style={[
-                      styles.exploreThumbWrap,
-                      item.tintedBg && styles.exploreTintedBg,
-                    ]}
-                  >
+                  <View style={styles.exploreThumbWrap}>
                     <Image
                       source={item.image}
                       style={styles.exploreThumb}
@@ -832,16 +820,11 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 14,
-    backgroundColor: COLORS.surfaceMuted,
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 5,
+    padding: 2,
     overflow: 'hidden',
-  },
-  exploreTintedBg: {
-    backgroundColor: '#E6EEFF',
-    borderRadius: RADII.md,
-    padding: 4,
   },
   exploreThumb: {
     width: '100%',
@@ -857,7 +840,7 @@ const styles = StyleSheet.create({
   promoCard: {
     marginTop: SPACING.xl,
     backgroundColor: COLORS.textInk,
-    borderRadius: 18,
+    borderRadius: 20,
     paddingVertical: SPACING.lg,
     paddingHorizontal: SPACING.lg,
     alignItems: 'center',
@@ -871,19 +854,19 @@ const styles = StyleSheet.create({
   },
   promoTitle: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 21,
-    lineHeight: 28,
+    fontSize: 24,
+    lineHeight: 30,
     color: COLORS.brandYellow,
     marginTop: 2,
   },
   promoTitleCompact: {
-    fontSize: 19,
-    lineHeight: 24,
+    fontSize: 20,
+    lineHeight: 26,
   },
   promoSubtitle: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 24,
     color: COLORS.white,
     textAlign: 'center',
     marginBottom: 8,
@@ -906,7 +889,7 @@ const styles = StyleSheet.create({
   brandBannerWrap: {
     width: '100%',
     marginTop: SPACING.xl,
-    paddingBottom: SPACING.md,
+    paddingBottom: SPACING.xxl,
     alignItems: 'center',
     alignSelf: 'center',
   },
