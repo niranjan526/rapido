@@ -2,22 +2,181 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React from 'react';
 
+import { AppStateProvider, useAppState } from '@/hooks/AppStateContext';
+import { BookingProvider } from '@/hooks/BookingContext';
+import {
+  LocationSearchScreen,
+  RideAcceptedScreen,
+  RideBookingDetailScreen,
+  RideCancelScreen,
+  RideCompletedScreen,
+  RideInProgressScreen,
+  RidePaymentSelectionScreen,
+  RideScheduleOptionsScreen,
+  RideSearchingScreen,
+  SavedPlacesScreen,
+  SelectOnMapScreen,
+  VehicleSelectionScreen,
+} from '@/screens/booking';
+import { NotificationsScreen } from '@/screens/notifications';
+import {
+  PassBenefitsUsedScreen,
+  PassConfigScreen,
+  PassDetailsScreen,
+  PassPaymentScreen,
+  PassPaymentSuccessScreen,
+  PassUsageScreen,
+  PassVehicleSelectionScreen,
+} from '@/screens/passes';
+import { EditProfileScreen, MenuDrawerScreen } from '@/screens/profile';
+import {
+  AddTrustedContactScreen,
+  ConfirmSafePlaceScreen,
+  EmergencyAlertScreen,
+  MeetInSafePlaceScreen,
+  SafetyCenterScreen,
+  SafetyTipsScreen,
+  ShareRideDetailsScreen,
+  TrustedContactsScreen,
+  VerifyRideScreen,
+} from '@/screens/safety';
+import {
+  LanguageSettingsScreen,
+  NotificationSettingsScreen,
+} from '@/screens/settings';
+import {
+  AboutScreen,
+  ChatbotSupportScreen,
+  ContactSupportScreen,
+  ReportIssueScreen,
+  SupportIssueDetailScreen,
+  TermsAndConditionsScreen,
+} from '@/screens/support';
+import { ReportSubmittedScreen, TripDetailScreen } from '@/screens/trips';
 import type { RootStackParamList } from '@/types';
 import { AuthNavigator } from './AuthNavigator';
 import { MainTabNavigator } from './MainTabNavigator';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 
-export function RootNavigator() {
+function RootRoutes() {
+  const { isAuthReady, isAuthenticated } = useAppState();
+
+  if (!isAuthReady) {
+    return null;
+  }
+
   return (
     <NavigationContainer>
       <RootStack.Navigator
-        initialRouteName="Auth"
-        screenOptions={{ headerShown: false }}
+        screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
       >
-        <RootStack.Screen name="Auth" component={AuthNavigator} />
-        <RootStack.Screen name="MainTabs" component={MainTabNavigator} />
+        {isAuthenticated ? (
+          <>
+            <RootStack.Screen name="MainTabs" component={MainTabNavigator} />
+
+            {/* Batch 2 & 3: Location & Ride Booking Flow */}
+            <RootStack.Screen name="LocationSearch" component={LocationSearchScreen} />
+            <RootStack.Screen name="SelectOnMap" component={SelectOnMapScreen} />
+            <RootStack.Screen name="SavedPlaces" component={SavedPlacesScreen} />
+            <RootStack.Screen
+              name="RideScheduleOptions"
+              component={RideScheduleOptionsScreen}
+            />
+            <RootStack.Screen name="VehicleSelection" component={VehicleSelectionScreen} />
+            <RootStack.Screen name="RideBookingDetail" component={RideBookingDetailScreen} />
+            <RootStack.Screen
+              name="RidePaymentSelection"
+              component={RidePaymentSelectionScreen}
+            />
+            <RootStack.Screen name="RideSearching" component={RideSearchingScreen} />
+            <RootStack.Screen name="RideAccepted" component={RideAcceptedScreen} />
+            <RootStack.Screen name="RideInProgress" component={RideInProgressScreen} />
+            <RootStack.Screen name="RideCompleted" component={RideCompletedScreen} />
+            <RootStack.Screen name="RideCancel" component={RideCancelScreen} />
+
+            {/* Batch 3: Passes Flow */}
+            <RootStack.Screen
+              name="PassVehicleSelection"
+              component={PassVehicleSelectionScreen}
+            />
+            <RootStack.Screen name="PassConfig" component={PassConfigScreen} />
+            <RootStack.Screen name="PassDetails" component={PassDetailsScreen} />
+            <RootStack.Screen name="PassPayment" component={PassPaymentScreen} />
+            <RootStack.Screen
+              name="PassPaymentSuccess"
+              component={PassPaymentSuccessScreen}
+            />
+            <RootStack.Screen name="PassUsage" component={PassUsageScreen} />
+            <RootStack.Screen
+              name="PassBenefitsUsed"
+              component={PassBenefitsUsedScreen}
+            />
+
+            {/* Batch 4: Trips, Profile, Settings & Support */}
+            <RootStack.Screen name="TripDetail" component={TripDetailScreen} />
+            <RootStack.Screen name="ReportIssue" component={ReportIssueScreen} />
+            <RootStack.Screen name="ReportSubmitted" component={ReportSubmittedScreen} />
+            <RootStack.Screen name="EditProfile" component={EditProfileScreen} />
+            <RootStack.Screen name="MenuDrawer" component={MenuDrawerScreen} />
+            <RootStack.Screen name="Notifications" component={NotificationsScreen} />
+            <RootStack.Screen
+              name="NotificationSettings"
+              component={NotificationSettingsScreen}
+            />
+            <RootStack.Screen
+              name="LanguageSettings"
+              component={LanguageSettingsScreen}
+            />
+            <RootStack.Screen name="About" component={AboutScreen} />
+            <RootStack.Screen
+              name="TermsAndConditions"
+              component={TermsAndConditionsScreen}
+            />
+            <RootStack.Screen name="ChatbotSupport" component={ChatbotSupportScreen} />
+
+            {/* Batch 5: Safety Center, Contacts & Emergency */}
+            <RootStack.Screen name="SafetyCenter" component={SafetyCenterScreen} />
+            <RootStack.Screen name="VerifyRide" component={VerifyRideScreen} />
+            <RootStack.Screen name="SafetyTips" component={SafetyTipsScreen} />
+            <RootStack.Screen name="TrustedContacts" component={TrustedContactsScreen} />
+            <RootStack.Screen
+              name="AddTrustedContact"
+              component={AddTrustedContactScreen}
+            />
+            <RootStack.Screen
+              name="ShareRideDetails"
+              component={ShareRideDetailsScreen}
+            />
+            <RootStack.Screen
+              name="MeetInSafePlace"
+              component={MeetInSafePlaceScreen}
+            />
+            <RootStack.Screen
+              name="ConfirmSafePlace"
+              component={ConfirmSafePlaceScreen}
+            />
+            <RootStack.Screen name="ContactSupport" component={ContactSupportScreen} />
+            <RootStack.Screen
+              name="SupportIssueDetail"
+              component={SupportIssueDetailScreen}
+            />
+            <RootStack.Screen name="EmergencyAlert" component={EmergencyAlertScreen} />
+          </>
+        ) : (
+          <RootStack.Screen name="Auth" component={AuthNavigator} />
+        )}
       </RootStack.Navigator>
     </NavigationContainer>
+  );
+}
+
+export function RootNavigator() {
+  return (
+    <AppStateProvider>
+      <BookingProvider>
+        <RootRoutes />
+      </BookingProvider>
+    </AppStateProvider>
   );
 }

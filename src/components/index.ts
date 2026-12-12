@@ -1,6 +1,7 @@
 export * from './AppHeader';
 export * from './BottomNavBar';
 export * from './BottomSheetModal';
+export * from './FigmaIcon';
 export * from './ListMenuRow';
 export * from './OtpInput';
 export * from './PassCard';

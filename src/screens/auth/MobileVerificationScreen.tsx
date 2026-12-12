@@ -1,6 +1,7 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React from 'react';
 
+import { useAppState } from '@/hooks/AppStateContext';
 import type { AuthStackParamList } from '@/types';
 import { VerificationCodeView } from './VerificationCodeView';
 
@@ -20,7 +21,8 @@ function maskPhone(phone: string): string {
  * Mobile OTP verification screen matching Figma `c-mobile verification` (`119:299`).
  */
 export function MobileVerificationScreen({ navigation, route }: Props) {
-  const { phone, email, nextRoute } = route.params;
+  const { phone, email, fullName, nextRoute } = route.params;
+  const { completeCustomerSignUp } = useAppState();
 
   return (
     <VerificationCodeView
@@ -31,10 +33,12 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
         if (nextRoute === 'EmailVerification') {
           navigation.navigate('EmailVerification', {
             email: email ?? 'your email address',
+            fullName,
+            phone,
           });
           return;
         }
-        navigation.navigate('VerificationComplete', { mode: 'signup' });
+        void completeCustomerSignUp({ fullName, email, phone });
       }}
     />
   );

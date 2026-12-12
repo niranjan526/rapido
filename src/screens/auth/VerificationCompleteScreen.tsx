@@ -1,16 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
-import type {
-  NativeStackNavigationProp,
-  NativeStackScreenProps,
-} from '@react-navigation/native-stack';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PrimaryButton, ScreenContainer } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
-import type { AuthStackParamList, RootStackParamList } from '@/types';
+import type { AuthStackParamList } from '@/types';
 import { AuthBrandLockup } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'VerificationComplete'>;
@@ -75,9 +73,10 @@ const SIGNUP_PERKS: MobilityPerk[] = [
  * Login / Sign Up completion screen matching Figma `c-lgoin` (`125:443`) and
  * `c-verfication complete` (`250:362`).
  */
-export function VerificationCompleteScreen({ navigation, route }: Props) {
+export function VerificationCompleteScreen({ route }: Props) {
   const { authMaxWidth, horizontalPadding, isShortScreen, isVeryCompact } =
     useResponsiveLayout();
+  const { completeCustomerSignUp, signInCustomer, user } = useAppState();
   const isLogin = route.params?.mode === 'login';
 
   const heading = isLogin ? 'Account Logged In' : 'Account Created Successfully';
@@ -96,12 +95,11 @@ export function VerificationCompleteScreen({ navigation, route }: Props) {
   const innerSize = compact ? 48 : 56;
 
   const handleContinue = () => {
-    const rootNavigation =
-      navigation.getParent<NativeStackNavigationProp<RootStackParamList>>();
-    rootNavigation?.reset({
-      index: 0,
-      routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }],
-    });
+    if (isLogin) {
+      void signInCustomer({ identifier: user.phone || user.email, rememberMe: true });
+      return;
+    }
+    void completeCustomerSignUp();
   };
 
   return (

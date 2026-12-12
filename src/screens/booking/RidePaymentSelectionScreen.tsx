@@ -1,0 +1,171 @@
+import { Ionicons } from '@expo/vector-icons';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import {
+  AppHeader,
+  PrimaryButton,
+  RadioOptionRow,
+  ScreenContainer,
+  SectionCard,
+} from '@/components';
+import { RIDE_PAYMENT_METHODS, VEHICLE_CATALOG } from '@/constants/rideCatalog';
+import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import type { PaymentMethodType, RootStackParamList } from '@/types';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'RidePaymentSelection'>;
+
+const ICON_BY_TYPE: Record<PaymentMethodType, keyof typeof Ionicons.glyphMap> = {
+  cash: 'cash-outline',
+  wallet: 'wallet-outline',
+  card: 'card-outline',
+  upi: 'phone-portrait-outline',
+  pass: 'ticket-outline',
+};
+
+/**
+ * Ride payment picker matching Figma `choose ride payment option` (`665:110`).
+ */
+export function RidePaymentSelectionScreen({ navigation, route }: Props) {
+  const { vehicleId, fareInr, pickupAddress, dropAddress } = route.params;
+  const [selectedMethodId, setSelectedMethodId] = useState(
+    RIDE_PAYMENT_METHODS[0].id
+  );
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const selectedMethod =
+    RIDE_PAYMENT_METHODS.find((m) => m.id === selectedMethodId) ??
+    RIDE_PAYMENT_METHODS[0];
+  const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
+
+  return (
+    <ScreenContainer scrollable backgroundColor={COLORS.canvasLight}>
+      <AppHeader
+        variant="back"
+        title="Payment Method"
+        onBackPress={() => navigation.goBack()}
+      />
+
+      <View style={styles.content}>
+        <SectionCard variant="cream" style={styles.summaryCard}>
+          <Text style={styles.summaryTitle}>
+            {`${vehicle?.name ?? 'Ride'} • ₹${fareInr}`}
+          </Text>
+          <Text style={styles.summaryRoute} numberOfLines={2}>
+            {`${pickupAddress} → ${dropAddress}`}
+          </Text>
+        </SectionCard>
+
+        <Text style={styles.sectionHeading}>SELECT PAYMENT METHOD</Text>
+
+        <View style={styles.optionsList}>
+          {RIDE_PAYMENT_METHODS.map((method) => (
+            <RadioOptionRow
+              key={method.id}
+              title={method.label}
+              subtitle={method.subtitle}
+              iconName={ICON_BY_TYPE[method.type]}
+              selected={method.id === selectedMethodId}
+              onPress={() => {
+                setSelectedMethodId(method.id);
+                setNotice(null);
+              }}
+            />
+          ))}
+        </View>
+
+        <Pressable
+          onPress={() =>
+            setNotice(
+              'Adding new cards/UPI IDs will be enabled with Stage 6 payment gateway integration.'
+            )
+          }
+          style={styles.addMethodBtn}
+        >
+          <Ionicons name="add" size={18} color={COLORS.textPrimary} />
+          <Text style={styles.addMethodText}>Add New Payment Method</Text>
+        </Pressable>
+
+        {notice ? <Text style={styles.noticeText}>{notice}</Text> : null}
+      </View>
+
+      <View style={styles.footer}>
+        <PrimaryButton
+          label={`Confirm & Book • ₹${fareInr}`}
+          onPress={() =>
+            navigation.navigate('RideSearching', {
+              vehicleId,
+              fareInr,
+              pickupAddress,
+              dropAddress,
+              paymentLabel: selectedMethod.label,
+            })
+          }
+        />
+      </View>
+    </ScreenContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {
+    flex: 1,
+    paddingHorizontal: SPACING.xl,
+    paddingTop: SPACING.md,
+    gap: SPACING.lg,
+  },
+  summaryCard: {
+    gap: 4,
+  },
+  summaryTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 17,
+    color: COLORS.textPrimary,
+  },
+  summaryRoute: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.textSecondary,
+  },
+  sectionHeading: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 13,
+    letterSpacing: 0.6,
+    color: COLORS.textSecondary,
+  },
+  optionsList: {
+    gap: SPACING.md,
+  },
+  addMethodBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.sm,
+    height: 52,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: COLORS.borderWarm,
+    backgroundColor: COLORS.white,
+  },
+  addMethodText: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 14,
+    color: COLORS.textPrimary,
+  },
+  noticeText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    color: COLORS.brandGoldText,
+    textAlign: 'center',
+  },
+  footer: {
+    paddingHorizontal: SPACING.xl,
+    paddingVertical: SPACING.lg,
+    backgroundColor: COLORS.white,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderSubtle,
+  },
+});
