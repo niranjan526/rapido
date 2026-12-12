@@ -8,6 +8,8 @@ export type RiderDocKey =
   | 'panCard'
   | 'profilePhoto';
 
+export type RiderVehicleImageKey = 'frontView' | 'sideView' | 'rearView';
+
 export interface UploadedRiderAsset {
   uri: string;
   name: string;
@@ -33,6 +35,7 @@ export interface RiderVehicleDraft {
   registrationNumber: string;
   vehicleColor: string;
   manufacturingYear: string;
+  vehicleImages: Record<RiderVehicleImageKey, UploadedRiderAsset | null>;
 }
 
 export type RiderApplicationStatus = 'draft' | 'pending_verification';
@@ -51,6 +54,10 @@ interface RiderSignupContextValue {
   updateProfile: (patch: Partial<RiderProfileDraft>) => void;
   setDocument: (key: RiderDocKey, asset: UploadedRiderAsset | null) => void;
   updateVehicle: (patch: Partial<RiderVehicleDraft>) => void;
+  setVehicleImage: (
+    key: RiderVehicleImageKey,
+    asset: UploadedRiderAsset | null
+  ) => void;
   submitApplication: () => void;
   resetDraft: () => void;
 }
@@ -79,6 +86,11 @@ const INITIAL_DRAFT: RiderSignupState = {
     registrationNumber: '',
     vehicleColor: '',
     manufacturingYear: '2024',
+    vehicleImages: {
+      frontView: null,
+      sideView: null,
+      rearView: null,
+    },
   },
   applicationId: null,
   submittedAt: null,
@@ -157,6 +169,22 @@ export function RiderSignupProvider({ children }: { children: React.ReactNode })
     }));
   }, []);
 
+  const setVehicleImage = useCallback(
+    (key: RiderVehicleImageKey, asset: UploadedRiderAsset | null) => {
+      setDraft((prev) => ({
+        ...prev,
+        vehicle: {
+          ...prev.vehicle,
+          vehicleImages: {
+            ...prev.vehicle.vehicleImages,
+            [key]: asset,
+          },
+        },
+      }));
+    },
+    []
+  );
+
   const submitApplication = useCallback(() => {
     setDraft((prev) => ({
       ...prev,
@@ -185,6 +213,7 @@ export function RiderSignupProvider({ children }: { children: React.ReactNode })
         updateProfile,
         setDocument,
         updateVehicle,
+        setVehicleImage,
         submitApplication,
         resetDraft,
       }}

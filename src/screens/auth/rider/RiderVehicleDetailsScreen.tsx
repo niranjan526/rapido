@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import * as ImagePicker from 'expo-image-picker';
 import React, { useMemo, useState } from 'react';
 import {
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -19,7 +21,11 @@ import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList, VehicleId } from '@/types';
-import { useRiderSignup } from './RiderSignupContext';
+import {
+  formatFileSize,
+  type RiderVehicleImageKey,
+  useRiderSignup,
+} from './RiderSignupContext';
 import { RiderStepHeader } from './RiderStepHeader';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'RiderVehicleDetails'>;
@@ -51,6 +57,20 @@ const RIDER_VEHICLE_CATEGORIES: RiderVehicleCategory[] = [
   },
 ];
 
+interface VehicleImageSlotSpec {
+  key: RiderVehicleImageKey;
+  label: string;
+  hint: string;
+}
+
+const VEHICLE_IMAGE_SLOTS: VehicleImageSlotSpec[] = [
+  { key: 'frontView', label: 'Front View', hint: 'With plate' },
+  { key: 'sideView', label: 'Side View', hint: 'Full body' },
+  { key: 'rearView', label: 'Rear View', hint: 'Back plate' },
+];
+
+const MAX_VEHICLE_IMAGE_BYTES = 10 * 1024 * 1024;
+
 interface Step3Errors {
   vehicleType?: string | null;
   vehicleMake?: string | null;
@@ -58,6 +78,7 @@ interface Step3Errors {
   registrationNumber?: string | null;
   vehicleColor?: string | null;
   manufacturingYear?: string | null;
+  vehicleImages?: string | null;
 }
 
 /**
@@ -65,12 +86,57 @@ interface Step3Errors {
  */
 export function RiderVehicleDetailsScreen({ navigation }: Props) {
   const { authMaxWidth, horizontalPadding } = useResponsiveLayout();
-  const { draft, updateVehicle, submitApplication } = useRiderSignup();
+  const { draft, updateVehicle, setVehicleImage, submitApplication } =
+    useRiderSignup();
   const { vehicle } = draft;
 
   const [typeModalOpen, setTypeModalOpen] = useState(false);
   const [yearModalOpen, setYearModalOpen] = useState(false);
   const [errors, setErrors] = useState<Step3Errors>({});
+
+  const uploadedVehiclePhotoCount = VEHICLE_IMAGE_SLOTS.filter(
+    (slot) => Boolean(vehicle.vehicleImages[slot.key])
+  ).length;
+  const allVehiclePhotosUploaded =
+    uploadedVehiclePhotoCount === VEHICLE_IMAGE_SLOTS.length;
+
+  const handlePickVehicleImage = async (slot: VehicleImageSlotSpec) => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.85,
+      });
+
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+        if (asset.fileSize && asset.fileSize > MAX_VEHICLE_IMAGE_BYTES) {
+          setErrors((p) => ({
+            ...p,
+            vehicleImages: `${slot.label} photo must be 10 MB or smaller.`,
+          }));
+          return;
+        }
+        setVehicleImage(slot.key, {
+          uri: asset.uri,
+          name: asset.fileName || `vehicle-${slot.key}.jpg`,
+          sizeBytes: asset.fileSize,
+          mimeType: asset.mimeType,
+          uploadedAt: new Date().toLocaleTimeString(),
+        });
+        if (errors.vehicleImages) {
+          setErrors((p) => ({ ...p, vehicleImages: null }));
+        }
+      }
+    } catch {
+      setErrors((p) => ({
+        ...p,
+        vehicleImages:
+          'Unable to open photo library. Check permissions and try again.',
+      }));
+    }
+  };
 
   const years = useMemo(() => {
     const current = new Date().getFullYear();
@@ -106,6 +172,9 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
       manufacturingYear: vehicle.manufacturingYear
         ? null
         : 'Select manufacturing year.',
+      vehicleImages: allVehiclePhotosUploaded
+        ? null
+        : `Upload all ${VEHICLE_IMAGE_SLOTS.length} vehicle photos (${VEHICLE_IMAGE_SLOTS.length - uploadedVehiclePhotoCount} remaining).`,
     };
 
     if (Object.values(nextErrors).some(Boolean)) {
@@ -267,6 +336,160 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
                 <Text style={styles.errorText}>{errors.manufacturingYear}</Text>
               ) : null}
             </View>
+          </View>
+
+          {/* Vehicle Images Upload Section */}
+          <View style={styles.fieldGroup}>
+            <View style={styles.vehicleImagesHeader}>
+              <Text style={styles.fieldLabel}>Vehicle Images</Text>
+              <View
+                style={[
+                  styles.imagesCountPill,
+                  allVehiclePhotosUploaded && styles.imagesCountPillDone,
+                ]}
+              >
+                <Ionicons
+                  name={
+                    allVehiclePhotosUploaded
+                      ? 'checkmark-circle'
+                      : 'images-outline'
+                  }
+                  size={13}
+                  color={
+                    allVehiclePhotosUploaded
+                      ? COLORS.successGreen
+                      : COLORS.brandGoldText
+                  }
+                />
+                <Text
+                  style={[
+                    styles.imagesCountText,
+                    allVehiclePhotosUploaded && styles.imagesCountTextDone,
+                  ]}
+                >
+                  {`${uploadedVehiclePhotoCount}/${VEHICLE_IMAGE_SLOTS.length} Uploaded`}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.vehicleImagesSub}>
+              Upload clear photos of Front, Side, and Rear views (JPG / PNG, max 10 MB).
+            </Text>
+
+            <View style={styles.vehicleImagesGrid}>
+              {VEHICLE_IMAGE_SLOTS.map((slot) => {
+                const uploaded = vehicle.vehicleImages[slot.key];
+                const showMissing = Boolean(errors.vehicleImages) && !uploaded;
+                return (
+                  <View
+                    key={slot.key}
+                    style={[
+                      styles.vehiclePhotoTile,
+                      uploaded && styles.vehiclePhotoTileUploaded,
+                      showMissing && styles.vehiclePhotoTileError,
+                    ]}
+                  >
+                    <Pressable
+                      onPress={() => handlePickVehicleImage(slot)}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        uploaded
+                          ? `Replace ${slot.label} vehicle image`
+                          : `Upload ${slot.label} vehicle image`
+                      }
+                      style={({ pressed }) => [
+                        styles.vehiclePhotoTilePress,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      {uploaded ? (
+                        <View style={styles.vehiclePreviewWrap}>
+                          <Image
+                            source={{ uri: uploaded.uri }}
+                            style={styles.vehiclePreviewImage}
+                            resizeMode="cover"
+                          />
+                          <View style={styles.vehicleDoneBadge}>
+                            <Ionicons
+                              name="checkmark"
+                              size={11}
+                              color={COLORS.white}
+                            />
+                          </View>
+                        </View>
+                      ) : (
+                        <View
+                          style={[
+                            styles.vehicleCameraBox,
+                            showMissing && styles.vehicleCameraBoxError,
+                          ]}
+                        >
+                          <Ionicons
+                            name="camera-outline"
+                            size={20}
+                            color={
+                              showMissing
+                                ? COLORS.dangerRed
+                                : COLORS.brandGoldText
+                            }
+                          />
+                        </View>
+                      )}
+
+                      <Text style={styles.vehiclePhotoLabel} numberOfLines={1}>
+                        {slot.label}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.vehiclePhotoHint,
+                          uploaded && styles.vehiclePhotoHintUploaded,
+                          showMissing && styles.vehiclePhotoHintError,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {uploaded
+                          ? formatFileSize(uploaded.sizeBytes)
+                          : slot.hint}
+                      </Text>
+                      <View
+                        style={[
+                          styles.vehicleActionChip,
+                          uploaded && styles.vehicleActionChipReplace,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.vehicleActionChipText,
+                            uploaded && styles.vehicleActionChipReplaceText,
+                          ]}
+                        >
+                          {uploaded ? 'Replace' : 'Upload'}
+                        </Text>
+                      </View>
+                    </Pressable>
+
+                    {uploaded ? (
+                      <Pressable
+                        onPress={() => setVehicleImage(slot.key, null)}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${slot.label} vehicle image`}
+                        style={styles.removePhotoBtn}
+                      >
+                        <Ionicons
+                          name="close"
+                          size={12}
+                          color={COLORS.textMuted}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+
+            {errors.vehicleImages ? (
+              <Text style={styles.errorText}>{errors.vehicleImages}</Text>
+            ) : null}
           </View>
         </View>
 
@@ -497,6 +720,157 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.poppinsRegular,
     fontSize: 15,
     color: COLORS.textPrimary,
+  },
+  vehicleImagesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  imagesCountPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: RADII.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  imagesCountPillDone: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#BBF7D0',
+  },
+  imagesCountText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11,
+    color: COLORS.brandGoldText,
+  },
+  imagesCountTextDone: {
+    color: COLORS.successGreen,
+  },
+  vehicleImagesSub: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.textMuted,
+  },
+  vehicleImagesGrid: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+    marginTop: 4,
+  },
+  vehiclePhotoTile: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: '#FFFDF5',
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#E5D399',
+    borderRadius: 14,
+  },
+  vehiclePhotoTileUploaded: {
+    backgroundColor: '#F0FDF4',
+    borderStyle: 'solid',
+    borderColor: '#86EFAC',
+  },
+  vehiclePhotoTileError: {
+    backgroundColor: '#FEF2F2',
+    borderColor: COLORS.dangerRed,
+  },
+  vehiclePhotoTilePress: {
+    alignItems: 'center',
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.xs,
+    gap: 5,
+  },
+  vehiclePreviewWrap: {
+    width: 56,
+    height: 44,
+    borderRadius: 10,
+    overflow: 'hidden',
+    position: 'relative',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+    backgroundColor: COLORS.white,
+  },
+  vehiclePreviewImage: {
+    width: '100%',
+    height: '100%',
+  },
+  vehicleDoneBadge: {
+    position: 'absolute',
+    right: 3,
+    bottom: 3,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: COLORS.successGreen,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  vehicleCameraBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#FEF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  vehicleCameraBoxError: {
+    backgroundColor: '#FEE2E2',
+  },
+  vehiclePhotoLabel: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11.5,
+    color: COLORS.textPrimary,
+    textAlign: 'center',
+  },
+  vehiclePhotoHint: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 10,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+  },
+  vehiclePhotoHintUploaded: {
+    color: '#166534',
+  },
+  vehiclePhotoHintError: {
+    color: COLORS.dangerRed,
+  },
+  vehicleActionChip: {
+    backgroundColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginTop: 2,
+  },
+  vehicleActionChipReplace: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+  },
+  vehicleActionChipText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 10.5,
+    color: COLORS.textPrimary,
+  },
+  vehicleActionChipReplaceText: {
+    color: '#166534',
+  },
+  removePhotoBtn: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   errorText: {
     marginTop: 4,

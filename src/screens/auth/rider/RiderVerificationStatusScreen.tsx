@@ -122,6 +122,12 @@ export function RiderVerificationStatusScreen({ navigation }: Props) {
               {`${maskedPlate} • 5/5 Docs Submitted`}
             </Text>
           </View>
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryKey}>Vehicle Photos</Text>
+            <Text style={styles.summaryValue}>
+              {`${Object.values(draft.vehicle.vehicleImages).filter(Boolean).length}/3 Views Uploaded`}
+            </Text>
+          </View>
         </View>
 
         {/* Verification Progress Timeline (Honest Pending State) */}
