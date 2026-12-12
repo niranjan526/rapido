@@ -7,6 +7,12 @@ import {
   MobileVerificationScreen,
   ResetLinkSentScreen,
   ResetPasswordScreen,
+  RiderDocumentUploadScreen,
+  RiderProfileSetupScreen,
+  RiderSignupProvider,
+  RiderVehicleDetailsScreen,
+  RiderVerificationStatusScreen,
+  RiderWelcomeScreen,
   SignUpScreen,
   VerificationCompleteScreen,
   WelcomeScreen,
@@ -17,27 +23,46 @@ const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 
 export function AuthNavigator() {
   return (
-    <AuthStack.Navigator
-      initialRouteName="Welcome"
-      screenOptions={{ headerShown: false }}
-    >
-      <AuthStack.Screen name="Welcome" component={WelcomeScreen} />
-      <AuthStack.Screen name="Login" component={LoginScreen} />
-      <AuthStack.Screen name="SignUp" component={SignUpScreen} />
-      <AuthStack.Screen
-        name="MobileVerification"
-        component={MobileVerificationScreen}
-      />
-      <AuthStack.Screen
-        name="EmailVerification"
-        component={EmailVerificationScreen}
-      />
-      <AuthStack.Screen
-        name="VerificationComplete"
-        component={VerificationCompleteScreen}
-      />
-      <AuthStack.Screen name="ResetPassword" component={ResetPasswordScreen} />
-      <AuthStack.Screen name="ResetLinkSent" component={ResetLinkSentScreen} />
-    </AuthStack.Navigator>
+    <RiderSignupProvider>
+      <AuthStack.Navigator
+        initialRouteName="Welcome"
+        screenOptions={{ headerShown: false }}
+      >
+        <AuthStack.Screen name="Welcome" component={WelcomeScreen} />
+        <AuthStack.Screen name="Login" component={LoginScreen} />
+        <AuthStack.Screen name="SignUp" component={SignUpScreen} />
+        <AuthStack.Screen
+          name="MobileVerification"
+          component={MobileVerificationScreen}
+        />
+        <AuthStack.Screen
+          name="EmailVerification"
+          component={EmailVerificationScreen}
+        />
+        <AuthStack.Screen
+          name="VerificationComplete"
+          component={VerificationCompleteScreen}
+        />
+        <AuthStack.Screen name="ResetPassword" component={ResetPasswordScreen} />
+        <AuthStack.Screen name="ResetLinkSent" component={ResetLinkSentScreen} />
+        <AuthStack.Screen name="RiderWelcome" component={RiderWelcomeScreen} />
+        <AuthStack.Screen
+          name="RiderProfileSetup"
+          component={RiderProfileSetupScreen}
+        />
+        <AuthStack.Screen
+          name="RiderDocumentUpload"
+          component={RiderDocumentUploadScreen}
+        />
+        <AuthStack.Screen
+          name="RiderVehicleDetails"
+          component={RiderVehicleDetailsScreen}
+        />
+        <AuthStack.Screen
+          name="RiderVerificationStatus"
+          component={RiderVerificationStatusScreen}
+        />
+      </AuthStack.Navigator>
+    </RiderSignupProvider>
   );
 }

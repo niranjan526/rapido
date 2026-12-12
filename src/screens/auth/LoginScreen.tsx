@@ -14,6 +14,7 @@ import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import { validatePassword, validatePhoneOrEmail } from '@/utils/validation';
+import { AuthBrandLockup, GoogleIcon } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
 type RoleMode = 'customer' | 'captain';
@@ -42,7 +43,8 @@ export function LoginScreen({ navigation }: Props) {
   const handleLogin = () => {
     if (role === 'captain') {
       setErrors({
-        notice: 'This app is built for Customer bookings. Switch to Customer to sign in.',
+        notice:
+          'New Captains can register now using Rider Signup, or switch to Customer to sign in.',
       });
       return;
     }
@@ -78,22 +80,12 @@ export function LoginScreen({ navigation }: Props) {
           { paddingHorizontal: horizontalPadding },
         ]}
       >
-        <View
-          style={[
-            styles.brandBlock,
-            isShortScreen && styles.brandBlockCompact,
-          ]}
-        >
-          <Text
-            style={[
-              styles.brandTitle,
-              isVeryCompact && styles.brandTitleCompact,
-            ]}
-          >
-            Ultra Rapido
-          </Text>
-          <Text style={styles.subtitle}>Welcome back</Text>
-        </View>
+        <AuthBrandLockup
+          centered
+          variant={isVeryCompact ? 'compact' : 'hero'}
+          subtitle="Welcome back • Fast, safe city commutes"
+          style={isShortScreen ? styles.brandBlockCompact : styles.brandBlock}
+        />
 
         <View style={styles.formArea}>
           <SegmentedToggle
@@ -105,14 +97,42 @@ export function LoginScreen({ navigation }: Props) {
                 ...prev,
                 notice:
                   nextRole === 'captain'
-                    ? 'Rider Captain portal is outside the Customer flow.'
+                    ? 'New to Ultra Rapido? Complete Rider Signup to start earning.'
                     : null,
               }));
             }}
             style={styles.roleToggle}
           />
 
-          {errors.notice ? (
+          {role === 'captain' ? (
+            <View style={styles.captainCard}>
+              <View style={styles.captainCardBody}>
+                <Text style={styles.captainCardTitle}>
+                  Become a Rider Captain
+                </Text>
+                <Text style={styles.captainCardSubtitle}>
+                  {errors.notice ??
+                    'Register your profile, documents, and vehicle in 3 quick steps.'}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => navigation.navigate('RiderWelcome')}
+                style={({ pressed }) => [
+                  styles.captainSignupPill,
+                  pressed && { opacity: 0.88 },
+                ]}
+                accessibilityRole="button"
+                testID="login-rider-signup-btn"
+              >
+                <Text style={styles.captainSignupPillText}>Rider Signup</Text>
+                <Ionicons
+                  name="arrow-forward"
+                  size={14}
+                  color={COLORS.brandDarkOnYellow}
+                />
+              </Pressable>
+            </View>
+          ) : errors.notice ? (
             <View style={styles.noticeBanner}>
               <Ionicons
                 name="information-circle-outline"
@@ -125,6 +145,7 @@ export function LoginScreen({ navigation }: Props) {
 
           <View style={styles.inputsStack}>
             <TextField
+              label="Phone or Email"
               value={identifier}
               onChangeText={(text) => {
                 setIdentifier(text);
@@ -140,6 +161,7 @@ export function LoginScreen({ navigation }: Props) {
             />
 
             <TextField
+              label="Password"
               value={password}
               onChangeText={(text) => {
                 setPassword(text);
@@ -147,7 +169,7 @@ export function LoginScreen({ navigation }: Props) {
                   setErrors((prev) => ({ ...prev, password: null }));
                 }
               }}
-              placeholder="Password"
+              placeholder="Enter password"
               leftIconName="lock-closed-outline"
               isPassword
               error={errors.password}
@@ -181,7 +203,7 @@ export function LoginScreen({ navigation }: Props) {
             label="Login"
             onPress={handleLogin}
             rightIcon={
-              <Ionicons name="arrow-forward" size={16} color={COLORS.textPrimary} />
+              <Ionicons name="arrow-forward" size={17} color={COLORS.textPrimary} />
             }
             style={styles.loginButton}
             textStyle={styles.loginButtonText}
@@ -191,7 +213,7 @@ export function LoginScreen({ navigation }: Props) {
         <View style={styles.bottomArea}>
           <View style={styles.dividerRow}>
             <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>Or login with</Text>
+            <Text style={styles.dividerText}>OR LOGIN WITH</Text>
             <View style={styles.dividerLine} />
           </View>
 
@@ -203,7 +225,8 @@ export function LoginScreen({ navigation }: Props) {
                 pressed && styles.pressed,
               ]}
             >
-              <Ionicons name="logo-google" size={22} color="#DB4437" />
+              <GoogleIcon size={20} />
+              <Text style={styles.socialGoogleText}>Google</Text>
             </Pressable>
             <Pressable
               onPress={() => handleSocialNotice('Apple')}
@@ -212,14 +235,28 @@ export function LoginScreen({ navigation }: Props) {
                 pressed && styles.pressed,
               ]}
             >
-              <Ionicons name="logo-apple" size={24} color={COLORS.white} />
+              <Ionicons name="logo-apple" size={20} color={COLORS.white} />
+              <Text style={styles.socialAppleText}>Apple</Text>
             </Pressable>
           </View>
 
           <View style={styles.footerRow}>
-            <Text style={styles.footerText}>{"Don't have an account? "}</Text>
-            <Pressable onPress={() => navigation.navigate('SignUp')} hitSlop={8}>
-              <Text style={styles.footerLink}>Sign Up</Text>
+            <Text style={styles.footerText}>
+              {role === 'captain'
+                ? 'Want to drive with us? '
+                : "Don't have an account? "}
+            </Text>
+            <Pressable
+              onPress={() =>
+                navigation.navigate(
+                  role === 'captain' ? 'RiderWelcome' : 'SignUp',
+                )
+              }
+              hitSlop={8}
+            >
+              <Text style={styles.footerLink}>
+                {role === 'captain' ? 'Rider Signup' : 'Sign Up'}
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -236,37 +273,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   brandBlock: {
-    alignItems: 'center',
-    paddingTop: 48,
-    paddingBottom: SPACING.xxl,
+    paddingTop: 36,
+    paddingBottom: SPACING.xl,
   },
   brandBlockCompact: {
-    paddingTop: SPACING.xl,
-    paddingBottom: SPACING.lg,
-  },
-  brandTitle: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 32,
-    lineHeight: 38,
-    letterSpacing: -0.8,
-    color: COLORS.textPrimary,
-  },
-  brandTitleCompact: {
-    fontSize: 26,
-    lineHeight: 32,
-  },
-  subtitle: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 16,
-    lineHeight: 24,
-    color: COLORS.textMuted,
-    marginTop: 4,
+    paddingTop: SPACING.lg,
+    paddingBottom: SPACING.md,
   },
   formArea: {
     flex: 1,
   },
   roleToggle: {
-    marginBottom: SPACING.xxl,
+    marginBottom: SPACING.xl,
   },
   noticeBanner: {
     flexDirection: 'row',
@@ -287,8 +305,50 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     color: COLORS.brandGoldText,
   },
+  captainCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.creamTag,
+    borderWidth: 1,
+    borderColor: COLORS.borderYellowSoft,
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  captainCardBody: {
+    flex: 1,
+  },
+  captainCardTitle: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13,
+    color: COLORS.brandDarkOnYellow,
+    marginBottom: 2,
+  },
+  captainCardSubtitle: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: COLORS.brandGoldText,
+  },
+  captainSignupPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 9,
+  },
+  captainSignupPillText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12,
+    color: COLORS.brandDarkOnYellow,
+  },
   inputsStack: {
-    gap: SPACING.lg,
+    gap: SPACING.md,
   },
   optionsRow: {
     flexDirection: 'row',
@@ -308,9 +368,9 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: RADII.xs,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    backgroundColor: COLORS.canvasLight,
+    borderWidth: 1.5,
+    borderColor: COLORS.borderInput,
+    backgroundColor: COLORS.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -324,27 +384,28 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   forgotText: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
     fontSize: 14,
-    color: COLORS.textPrimary,
+    color: COLORS.brandGoldText,
   },
   loginButton: {
-    marginTop: SPACING.xxl,
+    marginTop: SPACING.xl,
     minHeight: 56,
+    borderRadius: 14,
   },
   loginButtonText: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 15,
     color: COLORS.textPrimary,
   },
   bottomArea: {
     gap: SPACING.lg,
-    paddingTop: SPACING.xxl,
+    paddingTop: SPACING.xl,
   },
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.lg,
+    gap: SPACING.md,
   },
   dividerLine: {
     flex: 1,
@@ -352,33 +413,48 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.borderLight,
   },
   dividerText: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 14,
-    color: COLORS.textMuted,
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 11.5,
+    letterSpacing: 0.6,
+    color: COLORS.textPlaceholder,
   },
   socialRow: {
     flexDirection: 'row',
-    gap: SPACING.lg,
+    gap: SPACING.md,
   },
   socialGoogle: {
     flex: 1,
-    height: 54,
+    height: 52,
     borderRadius: RADII.md,
-    backgroundColor: COLORS.canvasLight,
+    backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: SPACING.sm,
     ...SHADOWS.cardSoft,
+  },
+  socialGoogleText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 14,
+    color: COLORS.textPrimary,
   },
   socialApple: {
     flex: 1,
-    height: 54,
+    height: 52,
     borderRadius: RADII.md,
     backgroundColor: COLORS.textPrimary,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: SPACING.sm,
     ...SHADOWS.cardSoft,
+  },
+  socialAppleText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 14,
+    color: COLORS.white,
   },
   footerRow: {
     flexDirection: 'row',
@@ -389,13 +465,14 @@ const styles = StyleSheet.create({
   },
   footerText: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 15,
+    fontSize: 14.5,
     color: COLORS.textMuted,
   },
   footerLink: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 15,
-    color: COLORS.textPrimary,
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 14.5,
+    color: COLORS.brandGoldText,
+    textDecorationLine: 'underline',
   },
   pressed: {
     opacity: 0.8,

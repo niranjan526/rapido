@@ -12,6 +12,7 @@ import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { AuthStackParamList } from '@/types';
 import { validatePhoneOrEmail } from '@/utils/validation';
+import { AuthBrandLockup } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ResetPassword'>;
 
@@ -54,7 +55,7 @@ export function ResetPasswordScreen({ navigation }: Props) {
           { paddingHorizontal: horizontalPadding },
         ]}
       >
-        <Text style={styles.brandTitle}>Ultra Rapido</Text>
+        <AuthBrandLockup centered variant="compact" />
 
         <View
           style={[
@@ -88,6 +89,7 @@ export function ResetPasswordScreen({ navigation }: Props) {
             label="Send Reset Link"
             onPress={handleSubmit}
             style={styles.submitButton}
+            textStyle={styles.submitButtonText}
           />
         </View>
 
@@ -109,14 +111,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.xl,
     paddingTop: SPACING.xl,
     paddingBottom: SPACING.xxxl,
-  },
-  brandTitle: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 30,
-    lineHeight: 38,
-    letterSpacing: -0.6,
-    color: COLORS.textPrimary,
-    textAlign: 'center',
   },
   headerBlock: {
     marginTop: 48,
@@ -142,7 +136,13 @@ const styles = StyleSheet.create({
     gap: SPACING.xl,
   },
   submitButton: {
-    minHeight: 56,
+    minHeight: 54,
+    borderRadius: 14,
+  },
+  submitButtonText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 15,
+    color: COLORS.textPrimary,
   },
   backLoginWrap: {
     marginTop: SPACING.xxl,

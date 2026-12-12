@@ -5,6 +5,11 @@ export type AuthStackParamList = {
   Welcome: undefined;
   Login: undefined;
   SignUp: undefined;
+  RiderWelcome: undefined;
+  RiderProfileSetup: undefined;
+  RiderDocumentUpload: undefined;
+  RiderVehicleDetails: undefined;
+  RiderVerificationStatus: undefined;
   MobileVerification: {
     phone: string;
     email?: string;
