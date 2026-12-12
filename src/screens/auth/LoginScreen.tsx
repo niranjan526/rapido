@@ -43,7 +43,8 @@ export function LoginScreen({ navigation }: Props) {
   const handleLogin = () => {
     if (role === 'captain') {
       setErrors({
-        notice: 'This app is built for Customer bookings. Switch to Customer to sign in.',
+        notice:
+          'New Captains can register now using Rider Signup, or switch to Customer to sign in.',
       });
       return;
     }
@@ -96,14 +97,42 @@ export function LoginScreen({ navigation }: Props) {
                 ...prev,
                 notice:
                   nextRole === 'captain'
-                    ? 'Rider Captain portal is outside the Customer flow.'
+                    ? 'New to Ultra Rapido? Complete Rider Signup to start earning.'
                     : null,
               }));
             }}
             style={styles.roleToggle}
           />
 
-          {errors.notice ? (
+          {role === 'captain' ? (
+            <View style={styles.captainCard}>
+              <View style={styles.captainCardBody}>
+                <Text style={styles.captainCardTitle}>
+                  Become a Rider Captain
+                </Text>
+                <Text style={styles.captainCardSubtitle}>
+                  {errors.notice ??
+                    'Register your profile, documents, and vehicle in 3 quick steps.'}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => navigation.navigate('RiderWelcome')}
+                style={({ pressed }) => [
+                  styles.captainSignupPill,
+                  pressed && { opacity: 0.88 },
+                ]}
+                accessibilityRole="button"
+                testID="login-rider-signup-btn"
+              >
+                <Text style={styles.captainSignupPillText}>Rider Signup</Text>
+                <Ionicons
+                  name="arrow-forward"
+                  size={14}
+                  color={COLORS.brandDarkOnYellow}
+                />
+              </Pressable>
+            </View>
+          ) : errors.notice ? (
             <View style={styles.noticeBanner}>
               <Ionicons
                 name="information-circle-outline"
@@ -212,9 +241,22 @@ export function LoginScreen({ navigation }: Props) {
           </View>
 
           <View style={styles.footerRow}>
-            <Text style={styles.footerText}>{"Don't have an account? "}</Text>
-            <Pressable onPress={() => navigation.navigate('SignUp')} hitSlop={8}>
-              <Text style={styles.footerLink}>Sign Up</Text>
+            <Text style={styles.footerText}>
+              {role === 'captain'
+                ? 'Want to drive with us? '
+                : "Don't have an account? "}
+            </Text>
+            <Pressable
+              onPress={() =>
+                navigation.navigate(
+                  role === 'captain' ? 'RiderWelcome' : 'SignUp',
+                )
+              }
+              hitSlop={8}
+            >
+              <Text style={styles.footerLink}>
+                {role === 'captain' ? 'Rider Signup' : 'Sign Up'}
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -262,6 +304,48 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     color: COLORS.brandGoldText,
+  },
+  captainCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.creamTag,
+    borderWidth: 1,
+    borderColor: COLORS.borderYellowSoft,
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  captainCardBody: {
+    flex: 1,
+  },
+  captainCardTitle: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13,
+    color: COLORS.brandDarkOnYellow,
+    marginBottom: 2,
+  },
+  captainCardSubtitle: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: COLORS.brandGoldText,
+  },
+  captainSignupPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 9,
+  },
+  captainSignupPillText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12,
+    color: COLORS.brandDarkOnYellow,
   },
   inputsStack: {
     gap: SPACING.md,

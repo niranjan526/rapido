@@ -6,3 +6,4 @@ export * from './ResetPasswordScreen';
 export * from './SignUpScreen';
 export * from './VerificationCompleteScreen';
 export * from './WelcomeScreen';
+export * from './rider';
