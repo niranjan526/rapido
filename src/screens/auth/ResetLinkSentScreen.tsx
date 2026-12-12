@@ -3,10 +3,11 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { AppHeader, PrimaryButton, ScreenContainer } from '@/components';
+import { PrimaryButton, ScreenContainer } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { AuthStackParamList } from '@/types';
+import { AuthBrandLockup } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ResetLinkSent'>;
 
@@ -32,11 +33,7 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
           { paddingHorizontal: horizontalPadding },
         ]}
       >
-        <AppHeader
-          variant="title"
-          title="Ultra Rapido"
-          backgroundColor={COLORS.white}
-        />
+        <AuthBrandLockup variant="header" />
 
         <View style={styles.centerContent}>
           <View
@@ -63,6 +60,7 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
             label="Back to Login"
             onPress={() => navigation.navigate('Login')}
             style={styles.primaryBtn}
+            textStyle={styles.primaryBtnText}
           />
 
           <Pressable
@@ -123,7 +121,13 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     width: '100%',
-    minHeight: 56,
+    minHeight: 54,
+    borderRadius: 14,
+  },
+  primaryBtnText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 15,
+    color: COLORS.textPrimary,
   },
   secondaryAction: {
     paddingVertical: SPACING.xs,

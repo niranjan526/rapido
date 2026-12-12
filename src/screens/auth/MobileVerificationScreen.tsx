@@ -7,10 +7,13 @@ import { VerificationCodeView } from './VerificationCodeView';
 type Props = NativeStackScreenProps<AuthStackParamList, 'MobileVerification'>;
 
 function maskPhone(phone: string): string {
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 4) return phone || '+91 ******7890';
+  const trimmed = phone.trim();
+  const codeMatch = trimmed.match(/^(\+\d{1,3})\s*(.*)$/);
+  const dialCode = codeMatch ? codeMatch[1] : '+91';
+  const digits = (codeMatch ? codeMatch[2] : trimmed).replace(/\D/g, '');
+  if (digits.length < 4) return trimmed || '+91 ******7890';
   const tail = digits.slice(-4);
-  return `+91 ******${tail}`;
+  return `${dialCode} ******${tail}`;
 }
 
 /**

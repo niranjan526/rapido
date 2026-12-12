@@ -122,6 +122,7 @@ export function VerificationCodeView({
             label="Verify"
             onPress={handleVerify}
             style={styles.verifyButton}
+            textStyle={styles.verifyButtonText}
           />
         </View>
       </View>
@@ -188,6 +189,12 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   verifyButton: {
-    minHeight: 56,
+    minHeight: 54,
+    borderRadius: 14,
+  },
+  verifyButtonText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 15,
+    color: COLORS.textPrimary,
   },
 });
