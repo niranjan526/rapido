@@ -5,9 +5,29 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useAppFonts } from '@/hooks/useAppFonts';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { RootNavigator } from '@/navigation/RootNavigator';
 
 void SplashScreen.preventAutoHideAsync();
+
+function MobileFrameShell({ children }: { children: React.ReactNode }) {
+  const { width, height, showMobileFrame } = useResponsiveLayout();
+
+  return (
+    <View style={[styles.viewport, showMobileFrame && styles.viewportFramed]}>
+      <View
+        style={[
+          styles.frameBase,
+          showMobileFrame
+            ? [styles.mobileFrameCard, { width, height }]
+            : styles.frameFull,
+        ]}
+      >
+        {children}
+      </View>
+    </View>
+  );
+}
 
 export default function App() {
   const { fontsLoaded, fontError } = useAppFonts();
@@ -45,19 +65,47 @@ export default function App() {
   }
 
   return (
-    <SafeAreaProvider>
-      <View style={styles.root}>
+    <MobileFrameShell>
+      <SafeAreaProvider style={styles.safeProvider}>
         <StatusBar style="dark" />
         <RootNavigator />
-      </View>
-    </SafeAreaProvider>
+      </SafeAreaProvider>
+    </MobileFrameShell>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  viewport: {
     flex: 1,
     width: '100%',
+    height: '100%',
+    backgroundColor: '#000000',
     overflow: 'hidden',
+  },
+  viewportFramed: {
+    backgroundColor: '#0A0A0D',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  frameBase: {
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
+  },
+  frameFull: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
+  mobileFrameCard: {
+    flexGrow: 0,
+    flexShrink: 0,
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  safeProvider: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
   },
 });

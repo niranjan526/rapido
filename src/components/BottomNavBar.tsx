@@ -1,44 +1,48 @@
-import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import type { FigmaIconName } from '@/constants/figmaIcons';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
+import { FigmaIcon } from './FigmaIcon';
 
 interface TabMeta {
   label: string;
-  activeIcon: keyof typeof Ionicons.glyphMap;
-  inactiveIcon: keyof typeof Ionicons.glyphMap;
+  activeIcon: FigmaIconName;
+  inactiveIcon: FigmaIconName;
 }
+
+/** Uniform icon box dimension applied identically to all five navigation items. */
+const NAV_ICON_SIZE = 20;
 
 const TAB_CONFIG: Record<string, TabMeta> = {
   HomeTab: {
     label: 'Home',
-    activeIcon: 'home',
-    inactiveIcon: 'home-outline',
+    activeIcon: 'nav-home',
+    inactiveIcon: 'nav-home-inactive',
   },
   TripsTab: {
     label: 'Trips',
-    activeIcon: 'car',
-    inactiveIcon: 'car-outline',
+    activeIcon: 'nav-trips-active',
+    inactiveIcon: 'nav-trips',
   },
   PassesTab: {
     label: 'Passes',
-    activeIcon: 'ticket',
-    inactiveIcon: 'ticket-outline',
+    activeIcon: 'nav-passes-active',
+    inactiveIcon: 'nav-passes',
   },
   WalletTab: {
     label: 'Wallet',
-    activeIcon: 'wallet',
-    inactiveIcon: 'wallet-outline',
+    activeIcon: 'nav-wallet-active',
+    inactiveIcon: 'nav-wallet',
   },
   ProfileTab: {
     label: 'Profile',
-    activeIcon: 'person',
-    inactiveIcon: 'person-outline',
+    activeIcon: 'nav-profile-active',
+    inactiveIcon: 'nav-profile',
   },
 };
 
@@ -47,7 +51,7 @@ const TAB_CONFIG: Record<string, TabMeta> = {
  */
 export function BottomNavBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
-  const { isVeryCompact, isMobile } = useResponsiveLayout();
+  const { isMobile } = useResponsiveLayout();
 
   return (
     <View
@@ -62,8 +66,8 @@ export function BottomNavBar({ state, descriptors, navigation }: BottomTabBarPro
           const { options } = descriptors[route.key];
           const meta = TAB_CONFIG[route.name] ?? {
             label: options.title ?? route.name,
-            activeIcon: 'ellipse',
-            inactiveIcon: 'ellipse-outline',
+            activeIcon: 'nav-home' as FigmaIconName,
+            inactiveIcon: 'nav-home-inactive' as FigmaIconName,
           };
 
           const onPress = () => {
@@ -86,17 +90,16 @@ export function BottomNavBar({ state, descriptors, navigation }: BottomTabBarPro
               onPress={onPress}
               style={({ pressed }) => [styles.tabItem, pressed && styles.pressed]}
             >
-              <Ionicons
-                name={isFocused ? meta.activeIcon : meta.inactiveIcon}
-                size={isVeryCompact ? 18 : 20}
-                color={isFocused ? COLORS.black : COLORS.textMuted}
-              />
+              <View style={styles.iconSlot}>
+                <FigmaIcon
+                  name={isFocused ? meta.activeIcon : meta.inactiveIcon}
+                  width={NAV_ICON_SIZE}
+                  height={NAV_ICON_SIZE}
+                  color={isFocused ? COLORS.black : COLORS.textMuted}
+                />
+              </View>
               <Text
-                style={[
-                  styles.label,
-                  isVeryCompact && styles.labelCompact,
-                  isFocused && styles.labelActive,
-                ]}
+                style={[styles.label, isFocused && styles.labelActive]}
                 numberOfLines={1}
               >
                 {meta.label}
@@ -116,7 +119,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: RADII.md,
     borderTopRightRadius: RADII.md,
     borderTopWidth: 1,
-    borderTopColor: COLORS.borderSubtle,
+    borderTopColor: COLORS.surfaceMuted,
     paddingTop: SPACING.sm,
     paddingHorizontal: SPACING.sm,
     alignItems: 'center',
@@ -136,16 +139,19 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.xs,
     gap: 3,
   },
+  iconSlot: {
+    width: NAV_ICON_SIZE,
+    height: NAV_ICON_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   label: {
-    fontFamily: FONT_FAMILIES.interSemiBold,
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
     fontSize: 12,
     lineHeight: 16,
     letterSpacing: 0.3,
+    textAlign: 'center',
     color: COLORS.textMuted,
-  },
-  labelCompact: {
-    fontSize: 10.5,
-    letterSpacing: 0.1,
   },
   labelActive: {
     color: COLORS.black,

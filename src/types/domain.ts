@@ -126,7 +126,8 @@ export interface AppNotification {
   body: string;
   timestampLabel: string;
   read: boolean;
-  category: 'ride' | 'pass' | 'promo' | 'safety';
+  category: 'ride' | 'pass' | 'promo' | 'safety' | 'payment';
+  groupLabel?: 'TODAY' | 'YESTERDAY' | 'EARLIER';
 }
 
 export interface ChatMessage {
