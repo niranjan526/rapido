@@ -5,12 +5,22 @@ export type AuthStackParamList = {
   Welcome: undefined;
   Login: undefined;
   SignUp: undefined;
+  RiderWelcome: undefined;
+  RiderProfileSetup: undefined;
+  RiderDocumentUpload: undefined;
+  RiderVehicleDetails: undefined;
+  RiderVerificationStatus: undefined;
   MobileVerification: {
     phone: string;
     email?: string;
+    fullName?: string;
     nextRoute?: 'EmailVerification' | 'MainTabs';
   };
-  EmailVerification: { email: string };
+  EmailVerification: {
+    email: string;
+    fullName?: string;
+    phone?: string;
+  };
   VerificationComplete: { mode: 'signup' | 'login' };
   ResetPassword: undefined;
   ResetLinkSent: { target: string };

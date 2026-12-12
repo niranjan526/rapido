@@ -16,6 +16,7 @@ import {
   TextField,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
@@ -59,6 +60,7 @@ interface FormErrors {
 export function SignUpScreen({ navigation }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
     useResponsiveLayout();
+  const { setPendingCustomerSignUp } = useAppState();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [countryCode, setCountryCode] = useState<CountryOption>(
@@ -93,9 +95,20 @@ export function SignUpScreen({ navigation }: Props) {
     }
 
     setErrors({});
+    const formattedPhone = `${countryCode.code} ${phone.trim()}`;
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim();
+
+    setPendingCustomerSignUp({
+      fullName: trimmedName,
+      email: trimmedEmail,
+      phone: formattedPhone,
+    });
+
     navigation.navigate('MobileVerification', {
-      phone: `${countryCode.code} ${phone.trim()}`,
-      email: email.trim(),
+      phone: formattedPhone,
+      email: trimmedEmail,
+      fullName: trimmedName,
       nextRoute: 'EmailVerification',
     });
   };

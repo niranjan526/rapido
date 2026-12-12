@@ -2,7 +2,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React from 'react';
 
-import { AppStateProvider } from '@/hooks/AppStateContext';
+import { AppStateProvider, useAppState } from '@/hooks/AppStateContext';
 import { BookingProvider } from '@/hooks/BookingContext';
 import {
   LocationSearchScreen,
@@ -59,16 +59,20 @@ import { MainTabNavigator } from './MainTabNavigator';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 
-export function RootNavigator() {
+function RootRoutes() {
+  const { isAuthReady, isAuthenticated } = useAppState();
+
+  if (!isAuthReady) {
+    return null;
+  }
+
   return (
-    <AppStateProvider>
-      <BookingProvider>
-        <NavigationContainer>
-          <RootStack.Navigator
-            initialRouteName="MainTabs"
-            screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
-          >
-            <RootStack.Screen name="Auth" component={AuthNavigator} />
+    <NavigationContainer>
+      <RootStack.Navigator
+        screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
+      >
+        {isAuthenticated ? (
+          <>
             <RootStack.Screen name="MainTabs" component={MainTabNavigator} />
 
             {/* Batch 2 & 3: Location & Ride Booking Flow */}
@@ -158,8 +162,20 @@ export function RootNavigator() {
               component={SupportIssueDetailScreen}
             />
             <RootStack.Screen name="EmergencyAlert" component={EmergencyAlertScreen} />
-          </RootStack.Navigator>
-        </NavigationContainer>
+          </>
+        ) : (
+          <RootStack.Screen name="Auth" component={AuthNavigator} />
+        )}
+      </RootStack.Navigator>
+    </NavigationContainer>
+  );
+}
+
+export function RootNavigator() {
+  return (
+    <AppStateProvider>
+      <BookingProvider>
+        <RootRoutes />
       </BookingProvider>
     </AppStateProvider>
   );

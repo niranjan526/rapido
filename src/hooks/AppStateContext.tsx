@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 
 import {
   INITIAL_ACTIVE_PASSES,
@@ -46,7 +47,33 @@ export interface SubmittedIssueTicket {
   createdAtLabel: string;
 }
 
+export interface PendingCustomerSignUp {
+  fullName: string;
+  email: string;
+  phone: string;
+}
+
+const CUSTOMER_SESSION_STORAGE_KEY = 'ultra_rapido_customer_session_v1';
+
+interface PersistedCustomerSession {
+  isAuthenticated: boolean;
+  user: CustomerUser;
+}
+
 interface AppStateValue {
+  isAuthReady: boolean;
+  isAuthenticated: boolean;
+  pendingCustomerSignUp: PendingCustomerSignUp | null;
+  setPendingCustomerSignUp: (draft: PendingCustomerSignUp | null) => void;
+  signInCustomer: (payload: {
+    identifier: string;
+    rememberMe?: boolean;
+  }) => Promise<void>;
+  completeCustomerSignUp: (
+    overrides?: Partial<PendingCustomerSignUp>
+  ) => Promise<void>;
+  signOutCustomer: () => Promise<void>;
+
   user: CustomerUser;
   updateUserProfile: (updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'>) => void;
 
@@ -107,7 +134,118 @@ function buildAssistantReply(input: string): string {
 }
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [pendingCustomerSignUp, setPendingCustomerSignUp] =
+    useState<PendingCustomerSignUp | null>(null);
   const [user, setUser] = useState<CustomerUser>(INITIAL_CUSTOMER_USER);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY);
+        if (!active || !raw) {
+          return;
+        }
+        const parsed = JSON.parse(raw) as Partial<PersistedCustomerSession>;
+        if (parsed.isAuthenticated && parsed.user) {
+          setUser(parsed.user);
+          setIsAuthenticated(true);
+        }
+      } catch {
+        // Corrupted or unavailable local session leaves user unauthenticated safely.
+      } finally {
+        if (active) {
+          setIsAuthReady(true);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const persistSession = async (nextUser: CustomerUser) => {
+    try {
+      const payload: PersistedCustomerSession = {
+        isAuthenticated: true,
+        user: nextUser,
+      };
+      await AsyncStorage.setItem(
+        CUSTOMER_SESSION_STORAGE_KEY,
+        JSON.stringify(payload)
+      );
+    } catch {
+      // Ignore non-fatal storage failures while preserving in-memory session state.
+    }
+  };
+
+  const signInCustomer: AppStateValue['signInCustomer'] = async ({
+    identifier,
+  }) => {
+    const cleanIdentifier = identifier.trim();
+    const isEmail = cleanIdentifier.includes('@');
+    const derivedName = isEmail
+      ? cleanIdentifier
+          .split('@')[0]
+          .replace(/[._-]+/g, ' ')
+          .replace(/\b\w/g, (ch) => ch.toUpperCase())
+      : user.fullName;
+
+    const nextUser: CustomerUser = {
+      ...user,
+      fullName: derivedName || INITIAL_CUSTOMER_USER.fullName,
+      email: isEmail ? cleanIdentifier : user.email,
+      phone: isEmail ? user.phone : cleanIdentifier,
+    };
+
+    setUser(nextUser);
+    setPendingCustomerSignUp(null);
+    setIsAuthenticated(true);
+    await persistSession(nextUser);
+  };
+
+  const completeCustomerSignUp: AppStateValue['completeCustomerSignUp'] = async (
+    overrides
+  ) => {
+    const mergedName =
+      overrides?.fullName?.trim() ||
+      pendingCustomerSignUp?.fullName?.trim() ||
+      user.fullName;
+    const mergedEmail =
+      overrides?.email?.trim() ||
+      pendingCustomerSignUp?.email?.trim() ||
+      user.email;
+    const mergedPhone =
+      overrides?.phone?.trim() ||
+      pendingCustomerSignUp?.phone?.trim() ||
+      user.phone;
+
+    const nextUser: CustomerUser = {
+      id: `usr-${Date.now()}`,
+      fullName: mergedName || INITIAL_CUSTOMER_USER.fullName,
+      email: mergedEmail || INITIAL_CUSTOMER_USER.email,
+      phone: mergedPhone || INITIAL_CUSTOMER_USER.phone,
+    };
+
+    setUser(nextUser);
+    setPendingCustomerSignUp(null);
+    setIsAuthenticated(true);
+    await persistSession(nextUser);
+  };
+
+  const signOutCustomer: AppStateValue['signOutCustomer'] = async () => {
+    setIsAuthenticated(false);
+    setPendingCustomerSignUp(null);
+    setUser(INITIAL_CUSTOMER_USER);
+    try {
+      await AsyncStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
+    } catch {
+      // Ignore storage cleanup errors after clearing in-memory auth state.
+    }
+  };
   const [trips] = useState<TripRecord[]>(INITIAL_TRIPS);
   const [activePasses] = useState<ActivePass[]>(INITIAL_ACTIVE_PASSES);
   const [walletBalanceInr] = useState<number>(1250);
@@ -144,7 +282,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const updateUserProfile = (
     updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'>
   ) => {
-    setUser((prev) => ({ ...prev, ...updates }));
+    setUser((prev) => {
+      const next = { ...prev, ...updates };
+      if (isAuthenticated) {
+        void persistSession(next);
+      }
+      return next;
+    });
   };
 
   const markNotificationRead = (id: string) => {
@@ -212,6 +356,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppStateContext.Provider
       value={{
+        isAuthReady,
+        isAuthenticated,
+        pendingCustomerSignUp,
+        setPendingCustomerSignUp,
+        signInCustomer,
+        completeCustomerSignUp,
+        signOutCustomer,
         user,
         updateUserProfile,
         trips,

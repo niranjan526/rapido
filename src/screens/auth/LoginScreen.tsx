@@ -10,6 +10,7 @@ import {
   TextField,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
@@ -30,6 +31,7 @@ const ROLE_OPTIONS = [
 export function LoginScreen({ navigation }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
     useResponsiveLayout();
+  const { signInCustomer } = useAppState();
   const [role, setRole] = useState<RoleMode>('customer');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -40,7 +42,7 @@ export function LoginScreen({ navigation }: Props) {
     notice?: string | null;
   }>({});
 
-  const handleLogin = () => {
+  const handleLogin = async () => {
     if (role === 'captain') {
       setErrors({
         notice:
@@ -58,7 +60,10 @@ export function LoginScreen({ navigation }: Props) {
     }
 
     setErrors({});
-    navigation.navigate('VerificationComplete', { mode: 'login' });
+    await signInCustomer({
+      identifier: identifier.trim(),
+      rememberMe,
+    });
   };
 
   const handleSocialNotice = (provider: 'Google' | 'Apple') => {

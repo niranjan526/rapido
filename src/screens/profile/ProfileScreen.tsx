@@ -1,10 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
-import type {
-  NativeStackNavigationProp,
-  NativeStackScreenProps,
-} from '@react-navigation/native-stack';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -93,7 +90,8 @@ function ProfileMenuGroupRow({
  */
 export function ProfileScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { user, activePasses, selectedLanguageCode } = useAppState();
+  const { user, activePasses, selectedLanguageCode, signOutCustomer } =
+    useAppState();
   const [signOutModalVisible, setSignOutModalVisible] = useState(false);
 
   const activePass = activePasses[0];
@@ -103,12 +101,7 @@ export function ProfileScreen({ navigation }: Props) {
 
   const confirmSignOut = () => {
     setSignOutModalVisible(false);
-    navigation
-      .getParent<NativeStackNavigationProp<RootStackParamList>>()
-      ?.reset({
-        index: 0,
-        routes: [{ name: 'Auth' }],
-      });
+    void signOutCustomer();
   };
 
   return (
