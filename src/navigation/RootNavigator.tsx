@@ -54,7 +54,8 @@ import {
   TermsAndConditionsScreen,
 } from '@/screens/support';
 import { ReportSubmittedScreen, TripDetailScreen } from '@/screens/trips';
-import { RiderRideDetailScreen } from '@/screens/rider';
+import { RiderNotificationsScreen } from '@/screens/rider/RiderNotificationsScreen';
+import { RiderRideDetailScreen } from '@/screens/rider/RiderRideDetailScreen';
 import type { RootStackParamList } from '@/types';
 import { AuthNavigator } from './AuthNavigator';
 import { MainTabNavigator } from './MainTabNavigator';
@@ -118,6 +119,10 @@ function RootRoutes() {
             {/* Batch 4: Trips, Profile, Settings & Support */}
             <RootStack.Screen name="TripDetail" component={TripDetailScreen} />
             <RootStack.Screen name="RiderRideDetail" component={RiderRideDetailScreen} />
+            <RootStack.Screen
+              name="RiderNotifications"
+              component={RiderNotificationsScreen}
+            />
             <RootStack.Screen name="ReportIssue" component={ReportIssueScreen} />
             <RootStack.Screen name="ReportSubmitted" component={ReportSubmittedScreen} />
             <RootStack.Screen name="EditProfile" component={EditProfileScreen} />

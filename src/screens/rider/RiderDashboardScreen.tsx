@@ -34,7 +34,7 @@ const RIDER_AVATAR = require('../../../assets/images/captain-lalith.png');
  */
 export function RiderDashboardScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { user, notifications } = useAppState();
+  const { user } = useAppState();
   const {
     isOnline,
     toggleOnline,
@@ -53,7 +53,6 @@ export function RiderDashboardScreen({ navigation }: Props) {
     refreshRequests,
   } = useRiderState();
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
   const avgTripInr =
     completedCount > 0 ? Math.round(todayEarningsInr / completedCount) : 0;
 
@@ -97,7 +96,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
 
         <View style={styles.headerRight}>
           <Pressable
-            onPress={() => navigation.navigate('Notifications')}
+            onPress={() => navigation.navigate('RiderNotifications')}
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Notifications"
@@ -109,7 +108,6 @@ export function RiderDashboardScreen({ navigation }: Props) {
               height={20}
               color={COLORS.textInk}
             />
-            {unreadCount > 0 ? <View style={styles.bellBadge} /> : null}
           </Pressable>
 
           <Pressable
@@ -132,6 +130,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
               {isOnline ? 'ONLINE' : 'OFFLINE'}
             </Text>
           </Pressable>
+
         </View>
       </View>
 
@@ -140,7 +139,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
         <View style={styles.earningsCard}>
           <View style={styles.earningsTop}>
             <View>
-              <Text style={styles.earningsLabel}>Today&apos;s earnings</Text>
+              <Text style={styles.earningsLabel}>Today&apos;s earnings · sample</Text>
               <Text style={styles.earningsAmount}>
                 {`₹${todayEarningsInr.toLocaleString('en-IN')}`}
               </Text>
@@ -198,6 +197,29 @@ export function RiderDashboardScreen({ navigation }: Props) {
           </View>
         </Pressable>
 
+        <View style={styles.passStatsCard}>
+          <Text style={styles.passStatsTitle}>Pass acceptance statistics</Text>
+          <View style={styles.passStatsRow}>
+            <View style={styles.passStat}>
+              <Text style={styles.passStatValue}>{passesAcceptedToday}</Text>
+              <Text style={styles.passStatLabel}>Today · sample</Text>
+            </View>
+            <View style={styles.passStatDivider} />
+            <View style={styles.passStat}>
+              <Text style={styles.passStatUnavailable}>—</Text>
+              <Text style={styles.passStatLabel}>This month</Text>
+            </View>
+            <View style={styles.passStatDivider} />
+            <View style={styles.passStat}>
+              <Text style={styles.passStatUnavailable}>—</Text>
+              <Text style={styles.passStatLabel}>All time</Text>
+            </View>
+          </View>
+          <Text style={styles.passStatsNote}>
+            Monthly and lifetime counts need rider backend history.
+          </Text>
+        </View>
+
         {/* Map & Current Location Card */}
         <View style={styles.mapCard}>
           <ImageBackground
@@ -221,7 +243,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
                 />
                 <Text style={styles.availabilityText}>
                   {isOnline
-                    ? `${incomingRequests.length} nearby request${incomingRequests.length === 1 ? '' : 's'}`
+                    ? `${incomingRequests.length} sample request${incomingRequests.length === 1 ? '' : 's'}`
                     : 'Requests paused'}
                 </Text>
               </View>
@@ -256,7 +278,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
             <Pressable
               onPress={cycleZone}
               accessibilityRole="button"
-              accessibilityLabel="Switch active zone location"
+              accessibilityLabel="Switch active sample zone"
               style={({ pressed }) => [
                 styles.locationBar,
                 pressed && styles.pressed,
@@ -266,7 +288,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
               <Text style={styles.locationText} numberOfLines={1}>
                 {currentZone}
               </Text>
-              <Text style={styles.switchZoneText}>Switch zone</Text>
+              <Text style={styles.switchZoneText}>Switch sample zone</Text>
             </Pressable>
           </ImageBackground>
         </View>
@@ -340,14 +362,14 @@ export function RiderDashboardScreen({ navigation }: Props) {
           </>
         ) : null}
 
-        {rides.some((ride) => ride.isPassRide && (ride.scheduleChanges?.length ?? 0) > 0) ? (
+        {rides.some((ride) => (ride.scheduleChanges?.length ?? 0) > 0) ? (
           <>
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Schedule updates</Text>
-              <Text style={styles.updatedSectionTag}>PASS RIDE</Text>
+              <Text style={styles.updatedSectionTag}>UPDATED RIDES</Text>
             </View>
             {rides
-              .filter((ride) => ride.isPassRide && (ride.scheduleChanges?.length ?? 0) > 0)
+              .filter((ride) => (ride.scheduleChanges?.length ?? 0) > 0)
               .map((ride) => {
                 const latestChange = ride.scheduleChanges?.[ride.scheduleChanges.length - 1];
                 return (
@@ -357,7 +379,9 @@ export function RiderDashboardScreen({ navigation }: Props) {
                     style={({ pressed }) => [styles.passUpdateCard, styles.scheduleUpdateCard, pressed && styles.pressed]}
                   >
                     <View style={styles.passUpdateHeader}>
-                      <Text style={styles.passUpdateTitle}>PASS RIDE – SCHEDULE UPDATED</Text>
+                      <Text style={styles.passUpdateTitle}>
+                        {ride.isPassRide ? 'PASS RIDE – SCHEDULE UPDATED' : 'RIDE – SCHEDULE UPDATED'}
+                      </Text>
                       <Text style={styles.updatedBadge}>UPDATED</Text>
                     </View>
                     <Text style={styles.passUpdateCustomer}>{`${ride.customerName} • ${ride.id}`}</Text>
@@ -367,9 +391,11 @@ export function RiderDashboardScreen({ navigation }: Props) {
                     <Text style={styles.passUpdateCustomer}>
                       {`${ride.pickupAddress} → ${ride.dropAddress} • ${ride.status.toUpperCase()}`}
                     </Text>
-                    <Text style={styles.passUpdateCustomer}>
-                      {`Pass expires: ${ride.passValidUntilIso || 'Not provided'}`}
-                    </Text>
+                    {ride.isPassRide ? (
+                      <Text style={styles.passUpdateCustomer}>
+                        {`Pass expires: ${ride.passValidUntilIso || 'Not provided'}`}
+                      </Text>
+                    ) : null}
                   </Pressable>
                 );
               })}
@@ -413,7 +439,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
 
         {/* Available Ride Requests */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Available ride requests</Text>
+          <Text style={styles.sectionTitle}>Available ride requests · sample</Text>
           <Pressable onPress={() => navigation.navigate('MyRidesTab')}>
             <Text style={styles.viewAll}>My Rides</Text>
           </Pressable>
@@ -799,6 +825,52 @@ const styles = StyleSheet.create({
     borderColor: '#FDE68A',
     borderRadius: 16,
     padding: 14,
+  },
+  passStatsCard: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: 16,
+    padding: 14,
+    gap: 10,
+  },
+  passStatsTitle: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
+  },
+  passStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  passStat: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  passStatValue: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 18,
+    color: COLORS.textPrimary,
+  },
+  passStatUnavailable: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 18,
+    color: COLORS.textMuted,
+  },
+  passStatLabel: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 9.5,
+    color: COLORS.textMuted,
+  },
+  passStatDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: COLORS.borderSubtle,
+  },
+  passStatsNote: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 9.5,
+    color: COLORS.textMuted,
   },
   passSummaryIcon: {
     width: 38,

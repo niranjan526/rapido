@@ -213,23 +213,33 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                         <Ionicons name="ticket" size={11} color={COLORS.brandGoldText} />
                         <Text style={styles.passBookingBadgeText}>PASS BOOKING</Text>
                       </View>
-                      {ride.scheduleChanges?.length ? (
-                        <View style={styles.updatedBadge}>
-                          <Text style={styles.updatedBadgeText}>UPDATED</Text>
-                        </View>
-                      ) : null}
                     </View>
                     <Text style={styles.passBookingMeta}>
                       {`${getRiderPassValidity(ride).toUpperCase()} • ${ride.passActivatedAtIso ?? 'Activation date not provided'} → ${ride.passValidUntilIso ?? 'Expiry not provided'} • ${ride.passRidesRemaining ?? 'Balance not provided'} rides left`}
-                    </Text>
-                    <Text style={styles.passScheduleText}>
-                      {`Scheduled: ${ride.scheduledAtLabel || ride.dateLabel}`}
                     </Text>
                     {ride.assignmentStatus ? (
                       <Text style={styles.passBookingMeta}>
                         {`Assignment: ${ride.assignmentStatus.replace(/_/g, ' ').toUpperCase()}${ride.assignedRiderName ? ` • ${ride.assignedRiderName}` : ''}`}
                       </Text>
                     ) : null}
+                  </View>
+                ) : null}
+
+                {ride.status === 'upcoming' ||
+                ride.scheduledAtLabel ||
+                ride.scheduleChanges?.length ? (
+                  <View style={styles.scheduleInfo}>
+                    <View style={styles.passBookingHeader}>
+                      <Text style={styles.scheduleInfoTitle}>CURRENT SCHEDULE</Text>
+                      {ride.scheduleChanges?.length ? (
+                        <View style={styles.updatedBadge}>
+                          <Text style={styles.updatedBadgeText}>UPDATED</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text style={styles.passScheduleText}>
+                      {ride.scheduledAtLabel || ride.dateLabel}
+                    </Text>
                   </View>
                 ) : null}
 
@@ -478,6 +488,17 @@ const styles = StyleSheet.create({
     borderRadius: RADII.sm,
     padding: SPACING.sm,
     gap: 5,
+  },
+  scheduleInfo: {
+    backgroundColor: '#F9F9FA',
+    borderRadius: RADII.sm,
+    padding: SPACING.sm,
+    gap: 5,
+  },
+  scheduleInfoTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9,
+    color: COLORS.textMuted,
   },
   passBookingHeader: {
     flexDirection: 'row',

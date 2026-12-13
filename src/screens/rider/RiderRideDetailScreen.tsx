@@ -189,7 +189,9 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
           </View>
         ) : null}
 
-        {ride.isPassRide ? (
+        {ride.status === 'upcoming' ||
+        ride.scheduledAtLabel ||
+        ride.scheduleChanges?.length ? (
           <>
             <View style={styles.card}>
               <Text style={styles.cardLabel}>CURRENT SCHEDULE</Text>
@@ -215,6 +217,11 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
                 ))}
               </View>
             ) : null}
+          </>
+        ) : null}
+
+        {ride.isPassRide ? (
+          <>
             <View style={styles.card}>
               <Text style={styles.cardLabel}>DRIVER ASSIGNMENT</Text>
               <Text style={styles.currentScheduleText}>

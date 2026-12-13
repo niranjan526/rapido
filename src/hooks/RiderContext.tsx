@@ -88,7 +88,7 @@ const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
     distanceKm: '5.6 km',
     etaMinutes: '14 min',
     pickupDistanceKm: '2.4 km away',
-    dateLabel: 'Live Request • Just now',
+    dateLabel: 'Sample request • Just now',
     fareInr: 248,
     bonusInr: 25,
     paymentMode: 'UPI',
@@ -109,7 +109,7 @@ const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
     distanceKm: '3.8 km',
     etaMinutes: '11 min',
     pickupDistanceKm: '1.3 km away',
-    dateLabel: 'Live Pass Request • 1m ago',
+    dateLabel: 'Sample pass request • 1m ago',
     fareInr: 175,
     bonusInr: 30,
     paymentMode: 'Ultra Pass',
@@ -355,7 +355,7 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
         {
           ...SAMPLE_INCOMING_REQUESTS[0],
           id: `URR-${Math.floor(9100 + Math.random() * 800)}`,
-          dateLabel: 'Live Request • Just now',
+          dateLabel: 'Sample request • Just now',
         },
       ];
     });
