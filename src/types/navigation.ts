@@ -29,6 +29,7 @@ export type AuthStackParamList = {
 export type MainTabParamList = {
   HomeTab: undefined;
   TripsTab: undefined;
+  MyRidesTab: undefined;
   PassesTab: undefined;
   WalletTab: undefined;
   EarningsTab: undefined;
@@ -140,6 +141,7 @@ export type RootStackParamList = {
 
   // Trips & Issue Reporting
   TripDetail: { tripId: string };
+  RiderRideDetail: { rideId: string };
   ReportIssue: { tripId?: string; vehicleId?: VehicleId };
   ReportSubmitted: undefined;
 

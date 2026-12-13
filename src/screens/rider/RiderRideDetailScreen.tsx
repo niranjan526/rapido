@@ -1,0 +1,587 @@
+import { Ionicons } from '@expo/vector-icons';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import React, { useState } from 'react';
+import { Image, ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import {
+  BottomSheetModal,
+  PrimaryButton,
+  ScreenContainer,
+  StatusBadge,
+  type BadgeVariant,
+} from '@/components';
+import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { type RiderRideStatus, useRiderState } from '@/hooks/RiderContext';
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { SHADOWS } from '@/styles/shadows';
+import type { RootStackParamList } from '@/types';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'RiderRideDetail'>;
+
+const MAP_PREVIEW = require('../../../assets/images/vehicle-map.png');
+
+const STATUS_META: Record<
+  RiderRideStatus,
+  { label: string; variant: BadgeVariant; helper: string }
+> = {
+  requested: {
+    label: 'Requested',
+    variant: 'pending',
+    helper: 'Accept this ride to start pickup navigation.',
+  },
+  active: {
+    label: 'Active • Accepted',
+    variant: 'upcoming',
+    helper: 'Head to pickup and tap Start Trip once customer boards.',
+  },
+  in_progress: {
+    label: 'In Progress',
+    variant: 'upcoming',
+    helper: 'Trip is live. Tap Complete Ride upon reaching drop-off.',
+  },
+  upcoming: {
+    label: 'Upcoming',
+    variant: 'upcoming',
+    helper: 'Scheduled ride — prepare to head towards pickup on time.',
+  },
+  completed: {
+    label: 'Completed',
+    variant: 'completed',
+    helper: 'Trip completed and earnings added to your today summary.',
+  },
+  cancelled: {
+    label: 'Cancelled',
+    variant: 'cancelled',
+    helper: 'This ride was cancelled.',
+  },
+};
+
+/**
+ * Rider Ride Details screen showing route, customer info, earnings breakdown, and status-driven actions.
+ */
+export function RiderRideDetailScreen({ navigation, route }: Props) {
+  const { horizontalPadding } = useResponsiveLayout();
+  const { rides, incomingRequests, startRide, completeRide, cancelRide, acceptRequest } =
+    useRiderState();
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+
+  const ride =
+    rides.find((item) => item.id === route.params.rideId) ??
+    incomingRequests.find((item) => item.id === route.params.rideId) ??
+    rides[0];
+
+  const meta = STATUS_META[ride.status];
+  const netEarnings = ride.fareInr + ride.bonusInr;
+
+  return (
+    <ScreenContainer scrollable backgroundColor="#F9F9F9" edges={['top', 'bottom']}>
+      {/* Header */}
+      <View style={[styles.header, { paddingHorizontal: horizontalPadding }]}>
+        <Pressable
+          onPress={() => navigation.goBack()}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+        >
+          <Ionicons name="arrow-back" size={18} color={COLORS.textPrimary} />
+        </Pressable>
+        <View style={styles.headerCenter}>
+          <Text style={styles.headerTitle}>Ride Details</Text>
+          <Text style={styles.headerSub}>{ride.id}</Text>
+        </View>
+        <View style={styles.headerSpacer} />
+      </View>
+
+      <View style={[styles.body, { paddingHorizontal: horizontalPadding }]}>
+        {/* Status Summary Banner */}
+        <View style={styles.statusBannerCard}>
+          <View style={styles.statusTopRow}>
+            <StatusBadge label={meta.label} variant={meta.variant} />
+            <Text style={styles.dateText}>{ride.dateLabel}</Text>
+          </View>
+          <Text style={styles.helperText}>{meta.helper}</Text>
+        </View>
+
+        {/* Map Route Snapshot */}
+        <View style={styles.mapCard}>
+          <ImageBackground
+            source={MAP_PREVIEW}
+            style={styles.mapPreview}
+            resizeMode="cover"
+          >
+            <View style={styles.mapTag}>
+              <Ionicons name="navigate" size={13} color={COLORS.textPrimary} />
+              <Text style={styles.mapTagText}>
+                {`${ride.distanceKm} • ${ride.etaMinutes}`}
+              </Text>
+            </View>
+          </ImageBackground>
+
+          <View style={styles.routeBody}>
+            <View style={styles.timelineCol}>
+              <View style={styles.pickupDot} />
+              <View style={styles.timelineLine} />
+              <View style={styles.dropDot} />
+            </View>
+            <View style={styles.routeTexts}>
+              <View style={styles.stopBlock}>
+                <Text style={styles.stopKind}>PICKUP</Text>
+                <Text style={styles.stopAddress}>{ride.pickupAddress}</Text>
+              </View>
+              <View style={styles.stopBlock}>
+                <Text style={styles.stopKind}>DROP-OFF</Text>
+                <Text style={styles.stopAddress}>{ride.dropAddress}</Text>
+              </View>
+            </View>
+          </View>
+
+          {ride.notes ? (
+            <View style={styles.noteBox}>
+              <Ionicons
+                name="information-circle-outline"
+                size={16}
+                color={COLORS.brandGoldText}
+              />
+              <Text style={styles.noteText}>{ride.notes}</Text>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Customer Info Card */}
+        <View style={styles.card}>
+          <Text style={styles.cardLabel}>CUSTOMER DETAILS</Text>
+          <View style={styles.customerRow}>
+            <Image
+              source={require('../../../assets/images/user-photo.png')}
+              style={styles.customerImg}
+              resizeMode="cover"
+            />
+            <View style={styles.customerCopy}>
+              <Text style={styles.customerName}>{ride.customerName}</Text>
+              <Text style={styles.customerSub}>
+                {`${ride.customerRating} ★ rating • ${ride.maskedPhone}`}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.paymentChip,
+                ride.isPassRide && styles.paymentChipPass,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.paymentChipText,
+                  ride.isPassRide && styles.paymentChipPassText,
+                ]}
+              >
+                {ride.paymentMode}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Earnings Breakdown Card */}
+        <View style={styles.earningsCard}>
+          <Text style={styles.cardLabel}>EARNINGS BREAKDOWN</Text>
+          <View style={styles.fareRow}>
+            <Text style={styles.fareKey}>Trip Fare ({ride.vehicleLabel})</Text>
+            <Text style={styles.fareVal}>{`₹${ride.fareInr}`}</Text>
+          </View>
+          <View style={styles.fareRow}>
+            <Text style={styles.fareKey}>
+              {ride.isPassRide ? 'Ultra Pass Incentive Bonus' : 'Peak / Zone Bonus'}
+            </Text>
+            <Text style={styles.fareBonus}>{`+₹${ride.bonusInr}`}</Text>
+          </View>
+          <View style={styles.fareDivider} />
+          <View style={styles.fareRow}>
+            <Text style={styles.totalKey}>Estimated Rider Earnings</Text>
+            <Text style={styles.totalVal}>{`₹${netEarnings}`}</Text>
+          </View>
+        </View>
+
+        {/* Status-driven Action Buttons */}
+        <View style={styles.actionsStack}>
+          {ride.status === 'requested' ? (
+            <PrimaryButton
+              label="Accept Ride Request"
+              onPress={() => acceptRequest(ride.id)}
+              style={styles.primaryActionBtn}
+            />
+          ) : null}
+
+          {ride.status === 'active' || ride.status === 'upcoming' ? (
+            <>
+              <PrimaryButton
+                label="Start Trip"
+                onPress={() => startRide(ride.id)}
+                rightIcon={
+                  <Ionicons name="play" size={16} color={COLORS.textPrimary} />
+                }
+                style={styles.primaryActionBtn}
+              />
+              <PrimaryButton
+                label="Cancel Ride"
+                variant="secondary"
+                onPress={() => setCancelConfirmOpen(true)}
+                style={styles.secondaryActionBtn}
+              />
+            </>
+          ) : null}
+
+          {ride.status === 'in_progress' ? (
+            <>
+              <PrimaryButton
+                label={`Complete Ride • Earn ₹${netEarnings}`}
+                onPress={() => completeRide(ride.id)}
+                rightIcon={
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={18}
+                    color={COLORS.textPrimary}
+                  />
+                }
+                style={styles.primaryActionBtn}
+              />
+              <PrimaryButton
+                label="Cancel Ride"
+                variant="secondary"
+                onPress={() => setCancelConfirmOpen(true)}
+                style={styles.secondaryActionBtn}
+              />
+            </>
+          ) : null}
+
+          {ride.status === 'completed' || ride.status === 'cancelled' ? (
+            <PrimaryButton
+              label="Back to My Rides"
+              onPress={() => navigation.goBack()}
+              style={styles.primaryActionBtn}
+            />
+          ) : null}
+        </View>
+      </View>
+
+      <BottomSheetModal
+        visible={cancelConfirmOpen}
+        onClose={() => setCancelConfirmOpen(false)}
+        title="Cancel Ride?"
+      >
+        <Text style={styles.modalText}>
+          Cancelling an accepted or upcoming ride affects your rider completion rate. Continue?
+        </Text>
+        <View style={styles.modalActions}>
+          <PrimaryButton
+            label="Keep Ride"
+            variant="secondary"
+            onPress={() => setCancelConfirmOpen(false)}
+            style={styles.modalBtn}
+          />
+          <PrimaryButton
+            label="Confirm Cancel"
+            variant="danger"
+            onPress={() => {
+              setCancelConfirmOpen(false);
+              cancelRide(ride.id);
+            }}
+            style={styles.modalBtn}
+          />
+        </View>
+      </BottomSheetModal>
+    </ScreenContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: SPACING.md,
+    backgroundColor: COLORS.white,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderSubtle,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#F4F4F5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerCenter: {
+    alignItems: 'center',
+  },
+  headerTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 17,
+    color: COLORS.textPrimary,
+  },
+  headerSub: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 11,
+    color: COLORS.brandGoldText,
+  },
+  headerSpacer: {
+    width: 38,
+  },
+  body: {
+    paddingVertical: SPACING.lg,
+    gap: SPACING.md,
+    paddingBottom: SPACING.xxl,
+  },
+  statusBannerCard: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.md,
+    padding: SPACING.lg,
+    gap: 8,
+    ...SHADOWS.card,
+  },
+  statusTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  dateText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    color: COLORS.textMuted,
+  },
+  helperText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: COLORS.textSecondary,
+  },
+  mapCard: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.md,
+    overflow: 'hidden',
+    ...SHADOWS.card,
+  },
+  mapPreview: {
+    height: 120,
+    width: '100%',
+    justifyContent: 'flex-end',
+    padding: SPACING.sm,
+  },
+  mapTag: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.white,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    ...SHADOWS.card,
+  },
+  mapTagText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11.5,
+    color: COLORS.textPrimary,
+  },
+  routeBody: {
+    flexDirection: 'row',
+    padding: SPACING.lg,
+    gap: SPACING.md,
+  },
+  timelineCol: {
+    width: 14,
+    alignItems: 'center',
+    paddingTop: 4,
+  },
+  pickupDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: COLORS.successGreen,
+  },
+  timelineLine: {
+    width: 2,
+    flex: 1,
+    minHeight: 28,
+    backgroundColor: COLORS.borderLight,
+    marginVertical: 4,
+  },
+  dropDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: COLORS.brandYellow,
+  },
+  routeTexts: {
+    flex: 1,
+    gap: SPACING.md,
+  },
+  stopBlock: {
+    gap: 2,
+  },
+  stopKind: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9.5,
+    letterSpacing: 0.5,
+    color: COLORS.textPlaceholder,
+  },
+  stopAddress: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  noteBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.creamTag,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: '#FDE68A',
+  },
+  noteText: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    color: COLORS.brandGoldText,
+  },
+  card: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.md,
+    padding: SPACING.lg,
+    gap: SPACING.sm,
+    ...SHADOWS.card,
+  },
+  cardLabel: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 11,
+    letterSpacing: 0.5,
+    color: COLORS.brandGoldText,
+  },
+  customerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+  },
+  customerImg: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1.5,
+    borderColor: COLORS.brandYellow,
+  },
+  customerCopy: {
+    flex: 1,
+  },
+  customerName: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
+  },
+  customerSub: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    color: COLORS.textMuted,
+  },
+  paymentChip: {
+    backgroundColor: COLORS.surfaceMuted,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  paymentChipPass: {
+    backgroundColor: COLORS.creamTag,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  paymentChipText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11,
+    color: COLORS.textSecondary,
+  },
+  paymentChipPassText: {
+    color: COLORS.brandGoldText,
+  },
+  earningsCard: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.md,
+    padding: SPACING.lg,
+    gap: 8,
+    ...SHADOWS.card,
+  },
+  fareRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  fareKey: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 13,
+    color: COLORS.textMuted,
+  },
+  fareVal: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  fareBonus: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13.5,
+    color: COLORS.successGreen,
+  },
+  fareDivider: {
+    height: 1,
+    backgroundColor: COLORS.borderSubtle,
+    marginVertical: 4,
+  },
+  totalKey: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 14,
+    color: COLORS.textPrimary,
+  },
+  totalVal: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 18,
+    color: COLORS.textPrimary,
+  },
+  actionsStack: {
+    gap: SPACING.sm,
+    marginTop: 4,
+  },
+  primaryActionBtn: {
+    minHeight: 52,
+    borderRadius: 14,
+  },
+  secondaryActionBtn: {
+    minHeight: 48,
+    borderRadius: 14,
+  },
+  modalText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 13,
+    color: COLORS.textMuted,
+    marginBottom: 16,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  modalBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 12,
+  },
+  pressed: {
+    opacity: 0.84,
+  },
+});

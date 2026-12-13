@@ -1,0 +1,345 @@
+import React, { createContext, useCallback, useContext, useState } from 'react';
+import type { VehicleId } from '@/types';
+
+export type RiderRideStatus =
+  | 'requested'
+  | 'active'
+  | 'in_progress'
+  | 'upcoming'
+  | 'completed'
+  | 'cancelled';
+
+export type RiderPaymentMode = 'Cash' | 'UPI' | 'Ultra Pass';
+
+export interface RiderRideItem {
+  id: string;
+  customerName: string;
+  customerRating: number;
+  maskedPhone: string;
+  pickupAddress: string;
+  dropAddress: string;
+  distanceKm: string;
+  etaMinutes: string;
+  pickupDistanceKm?: string;
+  dateLabel: string;
+  fareInr: number;
+  bonusInr: number;
+  paymentMode: RiderPaymentMode;
+  isPassRide: boolean;
+  vehicleId: VehicleId;
+  vehicleLabel: string;
+  status: RiderRideStatus;
+  notes?: string;
+}
+
+export const RIDER_ZONE_HUBS = [
+  'Hitech City, Madhapur • Hyderabad',
+  '215, A.P.H.B. Colony • Srikakulam',
+  'RTC Complex Junction • Balaga',
+] as const;
+
+const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
+  {
+    id: 'URR-9041',
+    customerName: 'Sneha Reddy',
+    customerRating: 4.9,
+    maskedPhone: '+91 ••••••4218',
+    pickupAddress: 'Hitech City Metro Station',
+    dropAddress: 'Inorbit Mall Road, Mindspace',
+    distanceKm: '5.6 km',
+    etaMinutes: '14 min',
+    pickupDistanceKm: '2.4 km away',
+    dateLabel: 'Live Request • Just now',
+    fareInr: 248,
+    bonusInr: 25,
+    paymentMode: 'UPI',
+    isPassRide: false,
+    vehicleId: 'bike',
+    vehicleLabel: 'Bike',
+    status: 'requested',
+    notes: 'Gate 2 pickup near metro escalator',
+  },
+  {
+    id: 'URR-9042',
+    customerName: 'Kiran Verma',
+    customerRating: 4.8,
+    maskedPhone: '+91 ••••••7731',
+    pickupAddress: 'Durgam Cheruvu Metro',
+    dropAddress: 'Cyber Towers Junction',
+    distanceKm: '3.8 km',
+    etaMinutes: '11 min',
+    pickupDistanceKm: '1.3 km away',
+    dateLabel: 'Live Pass Request • 1m ago',
+    fareInr: 175,
+    bonusInr: 30,
+    paymentMode: 'Ultra Pass',
+    isPassRide: true,
+    vehicleId: 'bike_lite',
+    vehicleLabel: 'Bike Lite',
+    status: 'requested',
+    notes: 'Monthly Route Pass commute trip',
+  },
+];
+
+const INITIAL_RIDER_RIDES: RiderRideItem[] = [
+  {
+    id: 'URT-5018',
+    customerName: 'Ananya Rao',
+    customerRating: 4.9,
+    maskedPhone: '+91 ••••••8104',
+    pickupAddress: 'Madhapur Image Hospital',
+    dropAddress: 'Mindspace IT Park Gate 4',
+    distanceKm: '4.1 km',
+    etaMinutes: '12 min',
+    dateLabel: 'Today • Scheduled 05:30 PM',
+    fareInr: 164,
+    bonusInr: 20,
+    paymentMode: 'Ultra Pass',
+    isPassRide: true,
+    vehicleId: 'bike',
+    vehicleLabel: 'Bike',
+    status: 'upcoming',
+    notes: 'Scheduled pass commute — arrive 5 min early',
+  },
+  {
+    id: 'URT-4821',
+    customerName: 'Vikram Nair',
+    customerRating: 4.8,
+    maskedPhone: '+91 ••••••5520',
+    pickupAddress: 'Hitech City Junction',
+    dropAddress: 'Gachibowli Circle',
+    distanceKm: '6.4 km',
+    etaMinutes: '18 min',
+    dateLabel: 'Today • 10:42 AM',
+    fareInr: 248,
+    bonusInr: 0,
+    paymentMode: 'UPI',
+    isPassRide: false,
+    vehicleId: 'bike',
+    vehicleLabel: 'Bike',
+    status: 'completed',
+  },
+  {
+    id: 'URT-4819',
+    customerName: 'Priya Sharma',
+    customerRating: 4.7,
+    maskedPhone: '+91 ••••••3912',
+    pickupAddress: 'Kondapur Botanical Garden',
+    dropAddress: 'Madhapur Police Station',
+    distanceKm: '4.9 km',
+    etaMinutes: '15 min',
+    dateLabel: 'Today • 09:58 AM',
+    fareInr: 186,
+    bonusInr: 15,
+    paymentMode: 'Ultra Pass',
+    isPassRide: true,
+    vehicleId: 'bike',
+    vehicleLabel: 'Bike',
+    status: 'completed',
+  },
+  {
+    id: 'URT-4805',
+    customerName: 'Manoj K.',
+    customerRating: 4.5,
+    maskedPhone: '+91 ••••••1980',
+    pickupAddress: 'Jubilee Hills Checkpost',
+    dropAddress: 'Banjara Hills Road No. 12',
+    distanceKm: '5.2 km',
+    etaMinutes: '16 min',
+    dateLabel: 'Yesterday • 06:15 PM',
+    fareInr: 195,
+    bonusInr: 0,
+    paymentMode: 'Cash',
+    isPassRide: false,
+    vehicleId: 'bike',
+    vehicleLabel: 'Bike',
+    status: 'cancelled',
+    notes: 'Cancelled by customer prior to pickup',
+  },
+];
+
+interface RiderContextValue {
+  isOnline: boolean;
+  setIsOnline: (online: boolean) => void;
+  toggleOnline: () => void;
+  zoneIndex: number;
+  currentZone: string;
+  cycleZone: () => void;
+  todayEarningsInr: number;
+  completedCount: number;
+  totalDistanceKm: number;
+  riderRating: number;
+  passesAcceptedToday: number;
+  incomingRequests: RiderRideItem[];
+  rides: RiderRideItem[];
+  activeRide: RiderRideItem | undefined;
+  acceptRequest: (requestId: string) => RiderRideItem | null;
+  declineRequest: (requestId: string) => void;
+  refreshRequests: () => void;
+  startRide: (rideId: string) => void;
+  completeRide: (rideId: string) => void;
+  cancelRide: (rideId: string) => void;
+}
+
+const RiderContext = createContext<RiderContextValue | null>(null);
+
+/**
+ * Local sample state provider for Rider Dashboard, incoming ride queue, My Rides, and Ride Details.
+ * Backend live dispatch & telemetry remain pending Stage 6 integration.
+ */
+export function RiderProvider({ children }: { children: React.ReactNode }) {
+  const [isOnline, setIsOnline] = useState(true);
+  const [zoneIndex, setZoneIndex] = useState(0);
+  const [todayEarningsInr, setTodayEarningsInr] = useState(1248);
+  const [completedCount, setCompletedCount] = useState(12);
+  const [totalDistanceKm, setTotalDistanceKm] = useState(42);
+  const [passesAcceptedToday, setPassesAcceptedToday] = useState(3);
+  const [incomingRequests, setIncomingRequests] = useState<RiderRideItem[]>(
+    SAMPLE_INCOMING_REQUESTS
+  );
+  const [rides, setRides] = useState<RiderRideItem[]>(INITIAL_RIDER_RIDES);
+
+  const toggleOnline = useCallback(() => {
+    setIsOnline((prev) => !prev);
+  }, []);
+
+  const cycleZone = useCallback(() => {
+    setZoneIndex((prev) => (prev + 1) % RIDER_ZONE_HUBS.length);
+  }, []);
+
+  const acceptRequest = useCallback(
+    (requestId: string): RiderRideItem | null => {
+      const target = incomingRequests.find((r) => r.id === requestId);
+      if (!target) return null;
+
+      const acceptedRide: RiderRideItem = {
+        ...target,
+        status: 'active',
+        dateLabel: 'Active • Accepted just now',
+      };
+
+      setIncomingRequests((prev) => prev.filter((r) => r.id !== requestId));
+      setRides((prev) => [acceptedRide, ...prev]);
+      if (target.isPassRide) {
+        setPassesAcceptedToday((c) => c + 1);
+      }
+      return acceptedRide;
+    },
+    [incomingRequests]
+  );
+
+  const declineRequest = useCallback((requestId: string) => {
+    setIncomingRequests((prev) => prev.filter((r) => r.id !== requestId));
+  }, []);
+
+  const refreshRequests = useCallback(() => {
+    setIncomingRequests((prev) => {
+      const activeIds = new Set(rides.map((r) => r.id));
+      const existingIds = new Set(prev.map((r) => r.id));
+      const candidates = SAMPLE_INCOMING_REQUESTS.filter(
+        (item) => !activeIds.has(item.id) && !existingIds.has(item.id)
+      );
+      if (candidates.length > 0) {
+        return [...prev, ...candidates];
+      }
+      return [
+        {
+          ...SAMPLE_INCOMING_REQUESTS[0],
+          id: `URR-${Math.floor(9100 + Math.random() * 800)}`,
+          dateLabel: 'Live Request • Just now',
+        },
+      ];
+    });
+  }, [rides]);
+
+  const startRide = useCallback((rideId: string) => {
+    setRides((prev) =>
+      prev.map((item) =>
+        item.id === rideId
+          ? {
+              ...item,
+              status: 'in_progress',
+              dateLabel: 'In Progress • Heading to drop-off',
+            }
+          : item
+      )
+    );
+  }, []);
+
+  const completeRide = useCallback((rideId: string) => {
+    setRides((prev) => {
+      const target = prev.find((r) => r.id === rideId);
+      if (target && target.status !== 'completed') {
+        const netEarn = target.fareInr + target.bonusInr;
+        const kmNum = Math.max(1, Math.round(parseFloat(target.distanceKm) || 4));
+        setTodayEarningsInr((e) => e + netEarn);
+        setCompletedCount((c) => c + 1);
+        setTotalDistanceKm((d) => d + kmNum);
+      }
+      return prev.map((item) =>
+        item.id === rideId
+          ? {
+              ...item,
+              status: 'completed',
+              dateLabel: 'Completed • Just now',
+            }
+          : item
+      );
+    });
+  }, []);
+
+  const cancelRide = useCallback((rideId: string) => {
+    setRides((prev) =>
+      prev.map((item) =>
+        item.id === rideId
+          ? {
+              ...item,
+              status: 'cancelled',
+              dateLabel: 'Cancelled • Rider updated',
+            }
+          : item
+      )
+    );
+  }, []);
+
+  const activeRide = rides.find(
+    (r) => r.status === 'active' || r.status === 'in_progress'
+  );
+
+  return (
+    <RiderContext.Provider
+      value={{
+        isOnline,
+        setIsOnline,
+        toggleOnline,
+        zoneIndex,
+        currentZone: RIDER_ZONE_HUBS[zoneIndex],
+        cycleZone,
+        todayEarningsInr,
+        completedCount,
+        totalDistanceKm,
+        riderRating: 4.9,
+        passesAcceptedToday,
+        incomingRequests,
+        rides,
+        activeRide,
+        acceptRequest,
+        declineRequest,
+        refreshRequests,
+        startRide,
+        completeRide,
+        cancelRide,
+      }}
+    >
+      {children}
+    </RiderContext.Provider>
+  );
+}
+
+export function useRiderState(): RiderContextValue {
+  const ctx = useContext(RiderContext);
+  if (!ctx) {
+    throw new Error('useRiderState must be used within RiderProvider');
+  }
+  return ctx;
+}

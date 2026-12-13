@@ -29,6 +29,11 @@ const TAB_CONFIG: Record<string, TabMeta> = {
     activeIcon: 'nav-trips-active',
     inactiveIcon: 'nav-trips',
   },
+  MyRidesTab: {
+    label: 'My Rides',
+    activeIcon: 'nav-trips-active',
+    inactiveIcon: 'nav-trips',
+  },
   PassesTab: {
     label: 'Passes',
     activeIcon: 'nav-passes-active',
