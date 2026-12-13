@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
-import type { VehicleId } from '@/types';
+import type { PassTier, VehicleId } from '@/types';
 
 export type RiderRideStatus =
   | 'requested'
@@ -26,6 +26,10 @@ export interface RiderRideItem {
   bonusInr: number;
   paymentMode: RiderPaymentMode;
   isPassRide: boolean;
+  passTier?: PassTier;
+  passValidUntilIso?: string;
+  passRidesRemaining?: number;
+  passTitle?: string;
   vehicleId: VehicleId;
   vehicleLabel: string;
   status: RiderRideStatus;
@@ -74,6 +78,10 @@ const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
     bonusInr: 30,
     paymentMode: 'Ultra Pass',
     isPassRide: true,
+    passTier: 'monthly',
+    passValidUntilIso: '2026-12-30',
+    passRidesRemaining: 32,
+    passTitle: 'Monthly Pro Pass',
     vehicleId: 'bike_lite',
     vehicleLabel: 'Bike Lite',
     status: 'requested',
@@ -96,6 +104,10 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     bonusInr: 20,
     paymentMode: 'Ultra Pass',
     isPassRide: true,
+    passTier: 'monthly',
+    passValidUntilIso: '2026-12-30',
+    passRidesRemaining: 32,
+    passTitle: 'Monthly Pro Pass',
     vehicleId: 'bike',
     vehicleLabel: 'Bike',
     status: 'upcoming',
@@ -133,6 +145,10 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     bonusInr: 15,
     paymentMode: 'Ultra Pass',
     isPassRide: true,
+    passTier: 'monthly',
+    passValidUntilIso: '2026-12-30',
+    passRidesRemaining: 31,
+    passTitle: 'Monthly Pro Pass',
     vehicleId: 'bike',
     vehicleLabel: 'Bike',
     status: 'completed',
@@ -211,6 +227,19 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
     (requestId: string): RiderRideItem | null => {
       const target = incomingRequests.find((r) => r.id === requestId);
       if (!target) return null;
+      if (target.isPassRide) {
+        if (
+          target.passRidesRemaining !== undefined &&
+          target.passRidesRemaining <= 0
+        ) {
+          return null;
+        }
+        if (target.passValidUntilIso) {
+          const today = new Date();
+          const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+          if (target.passValidUntilIso < todayIso) return null;
+        }
+      }
 
       const acceptedRide: RiderRideItem = {
         ...target,

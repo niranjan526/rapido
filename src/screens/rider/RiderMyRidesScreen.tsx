@@ -194,7 +194,9 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                         ride.isPassRide && styles.paymentBadgePassText,
                       ]}
                     >
-                      {ride.paymentMode}
+                      {ride.isPassRide
+                        ? ride.passTitle || ride.paymentMode
+                        : ride.paymentMode}
                     </Text>
                   </View>
                 </View>

@@ -72,6 +72,11 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
 
   const meta = STATUS_META[ride.status];
   const netEarnings = ride.fareInr + ride.bonusInr;
+  const todayIso = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`;
+  const passValid =
+    !ride.isPassRide ||
+    ((ride.passRidesRemaining === undefined || ride.passRidesRemaining > 0) &&
+      (!ride.passValidUntilIso || ride.passValidUntilIso >= todayIso));
 
   return (
     <ScreenContainer scrollable backgroundColor="#F9F9F9" edges={['top', 'bottom']}>
@@ -102,6 +107,49 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
           </View>
           <Text style={styles.helperText}>{meta.helper}</Text>
         </View>
+
+        {ride.isPassRide ? (
+          <View style={styles.passValidationCard}>
+            <View style={styles.passValidationHeader}>
+              <View style={styles.passValidationIcon}>
+                <Ionicons name="ticket" size={18} color={COLORS.brandGoldText} />
+              </View>
+              <View style={styles.passValidationCopy}>
+                <Text style={styles.passValidationTitle}>
+                  {ride.passTitle || 'Ultra Pass ride'}
+                </Text>
+                <Text style={styles.passValidationSub}>
+                  {`${ride.passTier ? ride.passTier[0].toUpperCase() + ride.passTier.slice(1) : 'Ultra'} Pass • Customer booking`}
+                </Text>
+              </View>
+              <View style={[styles.passStatusPill, !passValid && styles.passStatusInvalid]}>
+                <Ionicons
+                  name={passValid ? 'checkmark-circle' : 'close-circle'}
+                  size={12}
+                  color={passValid ? COLORS.successGreen : COLORS.dangerRed}
+                />
+                <Text style={[styles.passStatusText, !passValid && styles.passStatusTextInvalid]}>
+                  {passValid ? 'VALID' : 'INVALID'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.passValidationStats}>
+              <View style={styles.passValidationStat}>
+                <Text style={styles.passValidationLabel}>Rides remaining</Text>
+                <Text style={styles.passValidationValue}>
+                  {ride.passRidesRemaining ?? 'Not provided'}
+                </Text>
+              </View>
+              <View style={styles.passValidationDivider} />
+              <View style={styles.passValidationStat}>
+                <Text style={styles.passValidationLabel}>Valid until</Text>
+                <Text style={styles.passValidationValue}>
+                  {ride.passValidUntilIso || 'Not provided'}
+                </Text>
+              </View>
+            </View>
+          </View>
+        ) : null}
 
         {/* Map Route Snapshot */}
         <View style={styles.mapCard}>
@@ -207,6 +255,7 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
             <PrimaryButton
               label="Accept Ride Request"
               onPress={() => acceptRequest(ride.id)}
+              disabled={ride.isPassRide && !passValid}
               style={styles.primaryActionBtn}
             />
           ) : null}
@@ -357,6 +406,85 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     lineHeight: 18,
     color: COLORS.textSecondary,
+  },
+  passValidationCard: {
+    backgroundColor: COLORS.creamTag,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: RADII.md,
+    padding: SPACING.lg,
+    gap: SPACING.sm,
+  },
+  passValidationHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  passValidationIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.brandYellow,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  passValidationCopy: {
+    flex: 1,
+    marginHorizontal: SPACING.sm,
+  },
+  passValidationTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  passValidationSub: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 10.5,
+    color: COLORS.textMuted,
+  },
+  passStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#EAF8EF',
+    borderRadius: RADII.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  passStatusInvalid: {
+    backgroundColor: COLORS.surfaceCancelled,
+  },
+  passStatusText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9,
+    color: '#166534',
+  },
+  passStatusTextInvalid: {
+    color: COLORS.dangerRed,
+  },
+  passValidationStats: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(255,255,255,0.75)',
+    borderRadius: RADII.sm,
+    paddingVertical: 9,
+  },
+  passValidationStat: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  passValidationDivider: {
+    width: 1,
+    backgroundColor: '#FDE68A',
+  },
+  passValidationLabel: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 9.5,
+    color: COLORS.textMuted,
+  },
+  passValidationValue: {
+    marginTop: 2,
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 11.5,
+    color: COLORS.textPrimary,
   },
   mapCard: {
     backgroundColor: COLORS.white,

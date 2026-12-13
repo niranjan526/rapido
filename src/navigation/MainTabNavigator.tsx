@@ -11,6 +11,7 @@ import {
   RiderDashboardScreen,
   RiderEarningsScreen,
   RiderMyRidesScreen,
+  RiderPassesScreen,
   RiderProfileScreen,
 } from '@/screens/rider';
 import { useAppState } from '@/hooks/AppStateContext';
@@ -36,6 +37,11 @@ export function MainTabNavigator() {
           name="MyRidesTab"
           component={RiderMyRidesScreen}
           options={{ title: 'My Rides' }}
+        />
+        <Tab.Screen
+          name="PassesTab"
+          component={RiderPassesScreen}
+          options={{ title: 'Passes' }}
         />
         <Tab.Screen
           name="EarningsTab"

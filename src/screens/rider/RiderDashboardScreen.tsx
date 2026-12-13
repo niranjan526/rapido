@@ -173,6 +173,29 @@ export function RiderDashboardScreen({ navigation }: Props) {
           </View>
         </View>
 
+        <Pressable
+          onPress={() => navigation.navigate('PassesTab')}
+          accessibilityRole="button"
+          style={({ pressed }) => [
+            styles.passSummaryCard,
+            pressed && styles.pressed,
+          ]}
+        >
+          <View style={styles.passSummaryIcon}>
+            <Ionicons name="ticket" size={19} color={COLORS.brandGoldText} />
+          </View>
+          <View style={styles.passSummaryCopy}>
+            <Text style={styles.passSummaryTitle}>Pass ride requests</Text>
+            <Text style={styles.passSummaryText}>
+              {incomingRequests.filter((ride) => ride.isPassRide).length} pending • {passesAcceptedToday} accepted today
+            </Text>
+          </View>
+          <View style={styles.passSummaryAction}>
+            <Text style={styles.passSummaryActionText}>View</Text>
+            <Ionicons name="chevron-forward" size={14} color={COLORS.textPrimary} />
+          </View>
+        </Pressable>
+
         {/* Map & Current Location Card */}
         <View style={styles.mapCard}>
           <ImageBackground
@@ -664,6 +687,47 @@ const styles = StyleSheet.create({
     width: 1,
     height: 30,
     backgroundColor: '#454545',
+  },
+  passSummaryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.creamTag,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 16,
+    padding: 14,
+  },
+  passSummaryIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.brandYellow,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  passSummaryCopy: {
+    flex: 1,
+    marginHorizontal: 10,
+  },
+  passSummaryTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  passSummaryText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 10.5,
+    color: COLORS.textMuted,
+  },
+  passSummaryAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  passSummaryActionText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11,
+    color: COLORS.textPrimary,
   },
   mapCard: {
     borderRadius: 18,
