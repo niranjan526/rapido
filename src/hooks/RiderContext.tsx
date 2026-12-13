@@ -51,6 +51,7 @@ export interface RiderRideItem {
   bonusInr: number;
   paymentMode: RiderPaymentMode;
   isPassRide: boolean;
+  customerRidePin?: string;
   passTier?: PassTier;
   passActivatedAtIso?: string;
   passValidUntilIso?: string;
@@ -74,6 +75,8 @@ export const RIDER_ZONE_HUBS = [
   'RTC Complex Junction • Balaga',
 ] as const;
 
+const SAMPLE_CUSTOMER_RIDE_PIN = '4829';
+
 const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
   {
     id: 'URR-9041',
@@ -90,6 +93,7 @@ const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
     bonusInr: 25,
     paymentMode: 'UPI',
     isPassRide: false,
+    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     vehicleId: 'bike',
     vehicleLabel: 'Bike',
     status: 'requested',
@@ -110,6 +114,7 @@ const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
     bonusInr: 30,
     paymentMode: 'Ultra Pass',
     isPassRide: true,
+    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     passTier: 'monthly',
     passValidUntilIso: '2026-12-30',
     passRidesRemaining: 32,
@@ -179,6 +184,7 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     bonusInr: 20,
     paymentMode: 'Ultra Pass',
     isPassRide: true,
+    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     passTier: 'monthly',
     passValidUntilIso: '2026-12-30',
     passRidesRemaining: 32,
@@ -202,6 +208,7 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     bonusInr: 0,
     paymentMode: 'UPI',
     isPassRide: false,
+    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     vehicleId: 'bike',
     vehicleLabel: 'Bike',
     status: 'completed',
@@ -220,6 +227,7 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     bonusInr: 15,
     paymentMode: 'Ultra Pass',
     isPassRide: true,
+    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     passTier: 'monthly',
     passValidUntilIso: '2026-12-30',
     passRidesRemaining: 31,
@@ -242,6 +250,7 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     bonusInr: 0,
     paymentMode: 'Cash',
     isPassRide: false,
+    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     vehicleId: 'bike',
     vehicleLabel: 'Bike',
     status: 'cancelled',
@@ -267,7 +276,7 @@ interface RiderContextValue {
   acceptRequest: (requestId: string) => RiderRideItem | null;
   declineRequest: (requestId: string) => void;
   refreshRequests: () => void;
-  startRide: (rideId: string) => void;
+  startRide: (rideId: string, customerPin: string) => boolean;
   completeRide: (rideId: string) => void;
   cancelRide: (rideId: string) => void;
 }
@@ -280,6 +289,7 @@ const RiderContext = createContext<RiderContextValue | null>(null);
  */
 export function RiderProvider({ children }: { children: React.ReactNode }) {
   const acceptedRequestIds = useRef(new Set<string>());
+  const startedRideIds = useRef(new Set<string>());
   const [isOnline, setIsOnline] = useState(true);
   const [zoneIndex, setZoneIndex] = useState(0);
   const [todayEarningsInr, setTodayEarningsInr] = useState(1248);
@@ -351,19 +361,35 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
     });
   }, [rides]);
 
-  const startRide = useCallback((rideId: string) => {
-    setRides((prev) =>
-      prev.map((item) =>
-        item.id === rideId
-          ? {
-              ...item,
-              status: 'in_progress',
-              dateLabel: 'In Progress • Heading to drop-off',
-            }
-          : item
-      )
-    );
-  }, []);
+  const startRide = useCallback(
+    (rideId: string, customerPin: string): boolean => {
+      const target = rides.find((item) => item.id === rideId);
+      if (
+        !target ||
+        (target.status !== 'active' && target.status !== 'upcoming') ||
+        !target.customerRidePin ||
+        target.customerRidePin !== customerPin ||
+        startedRideIds.current.has(rideId)
+      ) {
+        return false;
+      }
+
+      startedRideIds.current.add(rideId);
+      setRides((prev) =>
+        prev.map((item) =>
+          item.id === rideId
+            ? {
+                ...item,
+                status: 'in_progress',
+                dateLabel: 'In Progress • Heading to drop-off',
+              }
+            : item
+        )
+      );
+      return true;
+    },
+    [rides]
+  );
 
   const completeRide = useCallback((rideId: string) => {
     setRides((prev) => {

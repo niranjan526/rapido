@@ -5,6 +5,7 @@ import { Image, ImageBackground, Pressable, StyleSheet, Text, View } from 'react
 
 import {
   BottomSheetModal,
+  OtpInput,
   PrimaryButton,
   ScreenContainer,
   StatusBadge,
@@ -69,6 +70,9 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
     useRiderState();
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [unavailableInfoOpen, setUnavailableInfoOpen] = useState(false);
+  const [startPinOpen, setStartPinOpen] = useState(false);
+  const [customerPin, setCustomerPin] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
 
   const ride =
     rides.find((item) => item.id === route.params.rideId) ??
@@ -345,8 +349,12 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
           {ride.status === 'active' || ride.status === 'upcoming' ? (
             <>
               <PrimaryButton
-                label="Start Trip"
-                onPress={() => startRide(ride.id)}
+                label="Enter Customer OTP to Start"
+                onPress={() => {
+                  setCustomerPin('');
+                  setPinError(null);
+                  setStartPinOpen(true);
+                }}
                 rightIcon={
                   <Ionicons name="play" size={16} color={COLORS.textPrimary} />
                 }
@@ -403,6 +411,46 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
           ) : null}
         </View>
       </View>
+
+      <BottomSheetModal
+        visible={startPinOpen}
+        onClose={() => {
+          setStartPinOpen(false);
+          setPinError(null);
+        }}
+        title="Enter Customer OTP"
+      >
+        <Text style={styles.modalText}>
+          Ask the customer for the 4-digit ride PIN shown in their app. Verify it
+          before starting the trip.
+        </Text>
+        <OtpInput
+          value={customerPin}
+          onChangeText={(value) => {
+            setCustomerPin(value);
+            setPinError(null);
+          }}
+          length={4}
+          error={pinError}
+        />
+        <Text style={styles.pinDemoNotice}>
+          Sample app PIN verification is local only; server verification is not connected.
+        </Text>
+        <PrimaryButton
+          label="Verify OTP & Start Trip"
+          disabled={customerPin.length !== 4}
+          onPress={() => {
+            const started = startRide(ride.id, customerPin);
+            if (!started) {
+              setPinError('PIN could not be verified. Ask the customer to confirm it.');
+              return;
+            }
+            setStartPinOpen(false);
+            setCustomerPin('');
+          }}
+          style={styles.primaryActionBtn}
+        />
+      </BottomSheetModal>
 
       <BottomSheetModal
         visible={cancelConfirmOpen}
@@ -852,6 +900,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textMuted,
     marginBottom: 16,
+  },
+  pinDemoNotice: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 10,
+    color: COLORS.textMuted,
+    marginTop: SPACING.sm,
+    marginBottom: SPACING.md,
   },
   modalActions: {
     flexDirection: 'row',
