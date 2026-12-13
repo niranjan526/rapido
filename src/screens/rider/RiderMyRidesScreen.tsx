@@ -13,7 +13,12 @@ import {
   type BadgeVariant,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
-import { type RiderRideItem, type RiderRideStatus, useRiderState } from '@/hooks/RiderContext';
+import {
+  getRiderPassValidity,
+  type RiderRideItem,
+  type RiderRideStatus,
+  useRiderState,
+} from '@/hooks/RiderContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { MainTabParamList, RootStackParamList } from '@/types';
@@ -200,6 +205,33 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                     </Text>
                   </View>
                 </View>
+
+                {ride.isPassRide ? (
+                  <View style={styles.passBookingInfo}>
+                    <View style={styles.passBookingHeader}>
+                      <View style={styles.passBookingBadge}>
+                        <Ionicons name="ticket" size={11} color={COLORS.brandGoldText} />
+                        <Text style={styles.passBookingBadgeText}>PASS BOOKING</Text>
+                      </View>
+                      {ride.scheduleChanges?.length ? (
+                        <View style={styles.updatedBadge}>
+                          <Text style={styles.updatedBadgeText}>UPDATED</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text style={styles.passBookingMeta}>
+                      {`${getRiderPassValidity(ride).toUpperCase()} • ${ride.passActivatedAtIso ?? 'Activation date not provided'} → ${ride.passValidUntilIso ?? 'Expiry not provided'} • ${ride.passRidesRemaining ?? 'Balance not provided'} rides left`}
+                    </Text>
+                    <Text style={styles.passScheduleText}>
+                      {`Scheduled: ${ride.scheduledAtLabel || ride.dateLabel}`}
+                    </Text>
+                    {ride.assignmentStatus ? (
+                      <Text style={styles.passBookingMeta}>
+                        {`Assignment: ${ride.assignmentStatus.replace(/_/g, ' ').toUpperCase()}${ride.assignedRiderName ? ` • ${ride.assignedRiderName}` : ''}`}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
 
                 {/* Pickup & Drop Route Timeline */}
                 <View style={[styles.routeWrap, isCancelled && styles.mutedContent]}>
@@ -440,6 +472,48 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.poppinsRegular,
     fontSize: 11,
     color: COLORS.textMuted,
+  },
+  passBookingInfo: {
+    backgroundColor: COLORS.creamTag,
+    borderRadius: RADII.sm,
+    padding: SPACING.sm,
+    gap: 5,
+  },
+  passBookingHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+  },
+  passBookingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  passBookingBadgeText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9,
+    color: COLORS.brandGoldText,
+  },
+  updatedBadge: {
+    backgroundColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  updatedBadgeText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 8,
+    color: COLORS.textPrimary,
+  },
+  passBookingMeta: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 9.5,
+    color: COLORS.textSecondary,
+  },
+  passScheduleText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 10.5,
+    color: COLORS.textPrimary,
   },
   paymentBadge: {
     backgroundColor: COLORS.surfaceMuted,

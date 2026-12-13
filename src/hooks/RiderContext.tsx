@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import type { PassTier, VehicleId } from '@/types';
 
 export type RiderRideStatus =
@@ -10,6 +10,31 @@ export type RiderRideStatus =
   | 'cancelled';
 
 export type RiderPaymentMode = 'Cash' | 'UPI' | 'Ultra Pass';
+export type RiderPassValidity =
+  | 'active'
+  | 'expiring_soon'
+  | 'expired'
+  | 'invalid'
+  | 'exhausted'
+  | 'unverified';
+export type RiderAssignmentStatus =
+  | 'assigned'
+  | 'reassignment_requested'
+  | 'reassignment_in_progress'
+  | 'reassigned'
+  | 'cancelled';
+
+export interface RiderScheduleChange {
+  previousScheduleLabel: string;
+  updatedScheduleLabel: string;
+  changedAtLabel: string;
+}
+
+export interface RiderAssignmentChange {
+  status: RiderAssignmentStatus;
+  timestampLabel: string;
+  riderName?: string;
+}
 
 export interface RiderRideItem {
   id: string;
@@ -27,9 +52,16 @@ export interface RiderRideItem {
   paymentMode: RiderPaymentMode;
   isPassRide: boolean;
   passTier?: PassTier;
+  passActivatedAtIso?: string;
   passValidUntilIso?: string;
   passRidesRemaining?: number;
   passTitle?: string;
+  scheduledAtIso?: string;
+  scheduledAtLabel?: string;
+  scheduleChanges?: RiderScheduleChange[];
+  assignedRiderName?: string;
+  assignmentStatus?: RiderAssignmentStatus;
+  assignmentHistory?: RiderAssignmentChange[];
   vehicleId: VehicleId;
   vehicleLabel: string;
   status: RiderRideStatus;
@@ -88,6 +120,49 @@ const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
     notes: 'Monthly Route Pass commute trip',
   },
 ];
+
+export function getRiderPassValidity(
+  ride: RiderRideItem,
+  scheduledAtIso = ride.scheduledAtIso
+): RiderPassValidity {
+  if (!ride.isPassRide) return 'unverified';
+  if (ride.passRidesRemaining !== undefined && ride.passRidesRemaining <= 0) {
+    return 'exhausted';
+  }
+  if (!ride.passValidUntilIso || ride.passRidesRemaining === undefined) {
+    return 'unverified';
+  }
+
+  const validityDate =
+    scheduledAtIso?.slice(0, 10) ??
+    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`;
+  const isIsoDate = (value: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [year, month, day] = value.split('-').map(Number);
+    const parsed = new Date(year, month - 1, day);
+    return (
+      parsed.getFullYear() === year &&
+      parsed.getMonth() === month - 1 &&
+      parsed.getDate() === day
+    );
+  };
+  if (!isIsoDate(ride.passValidUntilIso) || !isIsoDate(validityDate)) {
+    return 'invalid';
+  }
+  if (ride.passActivatedAtIso && !isIsoDate(ride.passActivatedAtIso)) {
+    return 'invalid';
+  }
+  if (ride.passActivatedAtIso && ride.passActivatedAtIso > validityDate) {
+    return 'invalid';
+  }
+  if (ride.passValidUntilIso < validityDate) {
+    return 'expired';
+  }
+  if (ride.passValidUntilIso === validityDate) {
+    return 'expiring_soon';
+  }
+  return 'active';
+}
 
 const INITIAL_RIDER_RIDES: RiderRideItem[] = [
   {
@@ -204,6 +279,7 @@ const RiderContext = createContext<RiderContextValue | null>(null);
  * Backend live dispatch & telemetry remain pending Stage 6 integration.
  */
 export function RiderProvider({ children }: { children: React.ReactNode }) {
+  const acceptedRequestIds = useRef(new Set<string>());
   const [isOnline, setIsOnline] = useState(true);
   const [zoneIndex, setZoneIndex] = useState(0);
   const [todayEarningsInr, setTodayEarningsInr] = useState(1248);
@@ -225,22 +301,16 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
 
   const acceptRequest = useCallback(
     (requestId: string): RiderRideItem | null => {
+      if (acceptedRequestIds.current.has(requestId)) return null;
+      if (rides.some((ride) => ride.id === requestId)) return null;
       const target = incomingRequests.find((r) => r.id === requestId);
       if (!target) return null;
       if (target.isPassRide) {
-        if (
-          target.passRidesRemaining !== undefined &&
-          target.passRidesRemaining <= 0
-        ) {
-          return null;
-        }
-        if (target.passValidUntilIso) {
-          const today = new Date();
-          const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-          if (target.passValidUntilIso < todayIso) return null;
-        }
+        const validity = getRiderPassValidity(target);
+        if (validity !== 'active' && validity !== 'expiring_soon') return null;
       }
 
+      acceptedRequestIds.current.add(requestId);
       const acceptedRide: RiderRideItem = {
         ...target,
         status: 'active',
@@ -254,7 +324,7 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
       }
       return acceptedRide;
     },
-    [incomingRequests]
+    [incomingRequests, rides]
   );
 
   const declineRequest = useCallback((requestId: string) => {

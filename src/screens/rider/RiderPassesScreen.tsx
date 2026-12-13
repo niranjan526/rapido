@@ -7,7 +7,12 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { PrimaryButton, ScreenContainer } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
-import { type RiderRideItem, useRiderState } from '@/hooks/RiderContext';
+import {
+  getRiderPassValidity,
+  type RiderPassValidity,
+  type RiderRideItem,
+  useRiderState,
+} from '@/hooks/RiderContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { MainTabParamList, RootStackParamList } from '@/types';
@@ -17,18 +22,14 @@ type Props = CompositeScreenProps<
   NativeStackScreenProps<RootStackParamList>
 >;
 
-function isPassValid(ride: RiderRideItem): boolean {
-  if (!ride.isPassRide) return false;
-  if (ride.passRidesRemaining !== undefined && ride.passRidesRemaining <= 0) {
-    return false;
-  }
-  if (ride.passValidUntilIso) {
-    const today = new Date();
-    const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    if (ride.passValidUntilIso < todayIso) return false;
-  }
-  return true;
-}
+const VALIDITY_LABELS: Record<RiderPassValidity, string> = {
+  active: 'ACTIVE',
+  expiring_soon: 'EXPIRING SOON',
+  expired: 'EXPIRED',
+  invalid: 'INVALID',
+  exhausted: 'EXHAUSTED',
+  unverified: 'UNVERIFIED',
+};
 
 export function RiderPassesScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
@@ -50,7 +51,8 @@ export function RiderPassesScreen({ navigation }: Props) {
   );
 
   const handleAccept = (ride: RiderRideItem) => {
-    if (!isPassValid(ride)) return;
+    const validity = getRiderPassValidity(ride);
+    if (validity !== 'active' && validity !== 'expiring_soon') return;
     const accepted = acceptRequest(ride.id);
     if (accepted) {
       navigation.navigate('RiderRideDetail', { rideId: accepted.id });
@@ -62,7 +64,7 @@ export function RiderPassesScreen({ navigation }: Props) {
       <View style={[styles.header, { paddingHorizontal: horizontalPadding }]}>
         <View>
           <Text style={styles.title}>Passes</Text>
-          <Text style={styles.subtitle}>Customer pass ride requests</Text>
+          <Text style={styles.subtitle}>Customer pass ride requests • local sample</Text>
         </View>
         <View style={styles.summaryPill}>
           <Ionicons name="ticket-outline" size={14} color={COLORS.brandGoldText} />
@@ -92,13 +94,14 @@ export function RiderPassesScreen({ navigation }: Props) {
           <Text style={styles.sectionTitle}>Pass ride requests</Text>
           <View style={styles.livePill}>
             <View style={styles.liveDot} />
-            <Text style={styles.liveText}>LIVE</Text>
+            <Text style={styles.liveText}>SAMPLE</Text>
           </View>
         </View>
 
         {passRequests.length > 0 ? (
           passRequests.map((ride) => {
-            const valid = isPassValid(ride);
+            const validity = getRiderPassValidity(ride);
+            const valid = validity === 'active' || validity === 'expiring_soon';
             return (
               <View key={ride.id} style={styles.passCard}>
                 <View style={styles.passCardHeader}>
@@ -111,14 +114,33 @@ export function RiderPassesScreen({ navigation }: Props) {
                     </Text>
                     <Text style={styles.passMeta}>{ride.id}</Text>
                   </View>
-                  <View style={[styles.validPill, !valid && styles.invalidPill]}>
+                  <View
+                    style={[
+                      styles.validPill,
+                      validity === 'expiring_soon'
+                        ? styles.expiringSoonPill
+                        : !valid && styles.invalidPill,
+                    ]}
+                  >
                     <Ionicons
                       name={valid ? 'checkmark-circle' : 'close-circle'}
                       size={12}
-                      color={valid ? COLORS.successGreen : COLORS.dangerRed}
+                      color={
+                        validity === 'active'
+                          ? COLORS.successGreen
+                          : validity === 'expiring_soon'
+                            ? COLORS.brandGoldText
+                            : COLORS.dangerRed
+                      }
                     />
-                    <Text style={[styles.validText, !valid && styles.invalidText]}>
-                      {valid ? 'VALID' : 'UNAVAILABLE'}
+                    <Text
+                      style={[
+                        styles.validText,
+                        validity === 'expiring_soon' && styles.expiringSoonText,
+                        !valid && styles.invalidText,
+                      ]}
+                    >
+                      {VALIDITY_LABELS[validity]}
                     </Text>
                   </View>
                 </View>
@@ -142,13 +164,19 @@ export function RiderPassesScreen({ navigation }: Props) {
                     </Text>
                   </View>
                   <View style={styles.passInfoItem}>
+                    <Text style={styles.passInfoLabel}>Activated</Text>
+                    <Text style={styles.passInfoValue}>
+                      {ride.passActivatedAtIso || 'Not provided'}
+                    </Text>
+                  </View>
+                  <View style={styles.passInfoItem}>
                     <Text style={styles.passInfoLabel}>Rides left</Text>
                     <Text style={styles.passInfoValue}>
                       {ride.passRidesRemaining ?? 'Not provided'}
                     </Text>
                   </View>
                   <View style={styles.passInfoItem}>
-                    <Text style={styles.passInfoLabel}>Valid until</Text>
+                    <Text style={styles.passInfoLabel}>Expires</Text>
                     <Text style={styles.passInfoValue}>
                       {ride.passValidUntilIso || 'Not provided'}
                     </Text>
@@ -159,7 +187,13 @@ export function RiderPassesScreen({ navigation }: Props) {
                   <View style={styles.validationNotice}>
                     <Ionicons name="alert-circle" size={15} color={COLORS.dangerRed} />
                     <Text style={styles.validationText}>
-                      This pass cannot be accepted because it is expired or has no rides remaining.
+                      {validity === 'unverified'
+                        ? 'Pass validity data is incomplete. Acceptance is disabled until it can be verified.'
+                        : validity === 'exhausted'
+                          ? 'This pass has no rides remaining and cannot be accepted.'
+                          : validity === 'expired'
+                            ? 'This pass is expired for the scheduled ride and cannot be accepted.'
+                            : 'This pass is invalid for the scheduled ride and cannot be accepted.'}
                     </Text>
                   </View>
                 ) : null}
@@ -344,6 +378,9 @@ const styles = StyleSheet.create({
   invalidPill: {
     backgroundColor: COLORS.surfaceCancelled,
   },
+  expiringSoonPill: {
+    backgroundColor: '#FFF1C2',
+  },
   validText: {
     fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 9,
@@ -351,6 +388,9 @@ const styles = StyleSheet.create({
   },
   invalidText: {
     color: COLORS.dangerRed,
+  },
+  expiringSoonText: {
+    color: COLORS.brandGoldText,
   },
   routeBlock: {
     gap: 9,

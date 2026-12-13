@@ -15,7 +15,7 @@ import {
 import { FigmaIcon, PrimaryButton, ScreenContainer } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
-import { useRiderState } from '@/hooks/RiderContext';
+import { getRiderPassValidity, useRiderState } from '@/hooks/RiderContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { MainTabParamList, RootStackParamList } from '@/types';
@@ -46,6 +46,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
     riderRating,
     passesAcceptedToday,
     incomingRequests,
+    rides,
     activeRide,
     acceptRequest,
     declineRequest,
@@ -185,11 +186,12 @@ export function RiderDashboardScreen({ navigation }: Props) {
             <Ionicons name="ticket" size={19} color={COLORS.brandGoldText} />
           </View>
           <View style={styles.passSummaryCopy}>
-            <Text style={styles.passSummaryTitle}>Pass ride requests</Text>
+            <Text style={styles.passSummaryTitle}>Passes accepted today</Text>
             <Text style={styles.passSummaryText}>
-              {incomingRequests.filter((ride) => ride.isPassRide).length} pending • {passesAcceptedToday} accepted today
+              {`${incomingRequests.filter((ride) => ride.isPassRide).length} pending • sample count, no limit configured`}
             </Text>
           </View>
+          <Text style={styles.passAcceptedCount}>{passesAcceptedToday}</Text>
           <View style={styles.passSummaryAction}>
             <Text style={styles.passSummaryActionText}>View</Text>
             <Ionicons name="chevron-forward" size={14} color={COLORS.textPrimary} />
@@ -306,6 +308,107 @@ export function RiderDashboardScreen({ navigation }: Props) {
               />
             </View>
           </Pressable>
+        ) : null}
+
+        {rides.some((ride) => ride.isPassRide && ride.status === 'upcoming') ? (
+          <>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Upcoming pass rides</Text>
+              <Pressable onPress={() => navigation.navigate('MyRidesTab')}>
+                <Text style={styles.viewAll}>My Rides</Text>
+              </Pressable>
+            </View>
+            {rides
+              .filter((ride) => ride.isPassRide && ride.status === 'upcoming')
+              .slice(0, 2)
+              .map((ride) => (
+                <Pressable
+                  key={ride.id}
+                  onPress={() => navigation.navigate('RiderRideDetail', { rideId: ride.id })}
+                  style={({ pressed }) => [styles.passUpdateCard, pressed && styles.pressed]}
+                >
+                  <View style={styles.passUpdateHeader}>
+                    <Text style={styles.passUpdateTitle}>{ride.passTitle || 'Ultra Pass ride'}</Text>
+                    <Text style={styles.passUpdateStatus}>{getRiderPassValidity(ride).toUpperCase()}</Text>
+                  </View>
+                  <Text style={styles.passUpdateCustomer}>{`${ride.customerName} • ${ride.id}`}</Text>
+                  <Text style={styles.passUpdateSchedule}>
+                    {`Scheduled: ${ride.scheduledAtLabel || ride.dateLabel}`}
+                  </Text>
+                </Pressable>
+              ))}
+          </>
+        ) : null}
+
+        {rides.some((ride) => ride.isPassRide && (ride.scheduleChanges?.length ?? 0) > 0) ? (
+          <>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Schedule updates</Text>
+              <Text style={styles.updatedSectionTag}>PASS RIDE</Text>
+            </View>
+            {rides
+              .filter((ride) => ride.isPassRide && (ride.scheduleChanges?.length ?? 0) > 0)
+              .map((ride) => {
+                const latestChange = ride.scheduleChanges?.[ride.scheduleChanges.length - 1];
+                return (
+                  <Pressable
+                    key={ride.id}
+                    onPress={() => navigation.navigate('RiderRideDetail', { rideId: ride.id })}
+                    style={({ pressed }) => [styles.passUpdateCard, styles.scheduleUpdateCard, pressed && styles.pressed]}
+                  >
+                    <View style={styles.passUpdateHeader}>
+                      <Text style={styles.passUpdateTitle}>PASS RIDE – SCHEDULE UPDATED</Text>
+                      <Text style={styles.updatedBadge}>UPDATED</Text>
+                    </View>
+                    <Text style={styles.passUpdateCustomer}>{`${ride.customerName} • ${ride.id}`}</Text>
+                    <Text style={styles.passUpdateSchedule}>
+                      {`${latestChange?.previousScheduleLabel} → ${latestChange?.updatedScheduleLabel}`}
+                    </Text>
+                    <Text style={styles.passUpdateCustomer}>
+                      {`${ride.pickupAddress} → ${ride.dropAddress} • ${ride.status.toUpperCase()}`}
+                    </Text>
+                    <Text style={styles.passUpdateCustomer}>
+                      {`Pass expires: ${ride.passValidUntilIso || 'Not provided'}`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+          </>
+        ) : null}
+
+        {rides.some(
+          (ride) =>
+            ride.isPassRide &&
+            ride.assignmentStatus &&
+            ride.assignmentStatus !== 'assigned'
+        ) ? (
+          <>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Reassignment status</Text>
+              <Text style={styles.updatedSectionTag}>DISPATCH</Text>
+            </View>
+            {rides
+              .filter(
+                (ride) =>
+                  ride.isPassRide &&
+                  ride.assignmentStatus &&
+                  ride.assignmentStatus !== 'assigned'
+              )
+              .map((ride) => (
+                <Pressable
+                  key={ride.id}
+                  onPress={() => navigation.navigate('RiderRideDetail', { rideId: ride.id })}
+                  style={({ pressed }) => [styles.passUpdateCard, pressed && styles.pressed]}
+                >
+                  <Text style={styles.passUpdateTitle}>
+                    {ride.assignmentStatus?.replace(/_/g, ' ').toUpperCase()}
+                  </Text>
+                  <Text style={styles.passUpdateCustomer}>
+                    {`${ride.customerName} • ${ride.id} • ${ride.assignedRiderName || 'Driver not provided'}`}
+                  </Text>
+                </Pressable>
+              ))}
+          </>
         ) : null}
 
         {/* Available Ride Requests */}
@@ -719,6 +822,12 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     color: COLORS.textMuted,
   },
+  passAcceptedCount: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 20,
+    color: COLORS.textPrimary,
+    marginRight: 10,
+  },
   passSummaryAction: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -906,6 +1015,60 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 17,
     color: COLORS.textPrimary,
+  },
+  passUpdateCard: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+    gap: 5,
+    ...SHADOWS.card,
+  },
+  scheduleUpdateCard: {
+    borderColor: COLORS.brandYellow,
+    backgroundColor: COLORS.creamBanner,
+  },
+  passUpdateHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  passUpdateTitle: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12,
+    color: COLORS.textPrimary,
+  },
+  passUpdateStatus: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9,
+    color: COLORS.brandGoldText,
+  },
+  passUpdateCustomer: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 10.5,
+    color: COLORS.textMuted,
+  },
+  passUpdateSchedule: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11,
+    color: COLORS.textPrimary,
+  },
+  updatedBadge: {
+    backgroundColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 8,
+    color: COLORS.textPrimary,
+  },
+  updatedSectionTag: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9,
+    color: COLORS.brandGoldText,
   },
   viewAll: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,

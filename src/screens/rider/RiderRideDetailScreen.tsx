@@ -11,7 +11,11 @@ import {
   type BadgeVariant,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
-import { type RiderRideStatus, useRiderState } from '@/hooks/RiderContext';
+import {
+  getRiderPassValidity,
+  type RiderRideStatus,
+  useRiderState,
+} from '@/hooks/RiderContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { RootStackParamList } from '@/types';
@@ -64,6 +68,7 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
   const { rides, incomingRequests, startRide, completeRide, cancelRide, acceptRequest } =
     useRiderState();
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [unavailableInfoOpen, setUnavailableInfoOpen] = useState(false);
 
   const ride =
     rides.find((item) => item.id === route.params.rideId) ??
@@ -72,11 +77,11 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
 
   const meta = STATUS_META[ride.status];
   const netEarnings = ride.fareInr + ride.bonusInr;
-  const todayIso = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`;
+  const passValidity = getRiderPassValidity(ride);
   const passValid =
     !ride.isPassRide ||
-    ((ride.passRidesRemaining === undefined || ride.passRidesRemaining > 0) &&
-      (!ride.passValidUntilIso || ride.passValidUntilIso >= todayIso));
+    passValidity === 'active' ||
+    passValidity === 'expiring_soon';
 
   return (
     <ScreenContainer scrollable backgroundColor="#F9F9F9" edges={['top', 'bottom']}>
@@ -122,18 +127,44 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
                   {`${ride.passTier ? ride.passTier[0].toUpperCase() + ride.passTier.slice(1) : 'Ultra'} Pass • Customer booking`}
                 </Text>
               </View>
-              <View style={[styles.passStatusPill, !passValid && styles.passStatusInvalid]}>
+              <View
+                style={[
+                  styles.passStatusPill,
+                  passValidity === 'expiring_soon'
+                    ? styles.passStatusExpiringSoon
+                    : !passValid && styles.passStatusInvalid,
+                ]}
+              >
                 <Ionicons
                   name={passValid ? 'checkmark-circle' : 'close-circle'}
                   size={12}
-                  color={passValid ? COLORS.successGreen : COLORS.dangerRed}
+                  color={
+                    passValidity === 'active'
+                      ? COLORS.successGreen
+                      : passValidity === 'expiring_soon'
+                        ? COLORS.brandGoldText
+                        : COLORS.dangerRed
+                  }
                 />
-                <Text style={[styles.passStatusText, !passValid && styles.passStatusTextInvalid]}>
-                  {passValid ? 'VALID' : 'INVALID'}
+                <Text
+                  style={[
+                    styles.passStatusText,
+                    passValidity === 'expiring_soon' && styles.passStatusTextExpiringSoon,
+                    !passValid && styles.passStatusTextInvalid,
+                  ]}
+                >
+                  {passValidity.toUpperCase()}
                 </Text>
               </View>
             </View>
             <View style={styles.passValidationStats}>
+              <View style={styles.passValidationStat}>
+                <Text style={styles.passValidationLabel}>Activated</Text>
+                <Text style={styles.passValidationValue}>
+                  {ride.passActivatedAtIso || 'Not provided'}
+                </Text>
+              </View>
+              <View style={styles.passValidationDivider} />
               <View style={styles.passValidationStat}>
                 <Text style={styles.passValidationLabel}>Rides remaining</Text>
                 <Text style={styles.passValidationValue}>
@@ -148,7 +179,58 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
                 </Text>
               </View>
             </View>
+            <Text style={styles.passSourceNote}>
+              Local sample validation only; pass status is not confirmed by a backend.
+            </Text>
           </View>
+        ) : null}
+
+        {ride.isPassRide ? (
+          <>
+            <View style={styles.card}>
+              <Text style={styles.cardLabel}>CURRENT SCHEDULE</Text>
+              {ride.scheduleChanges?.length ? (
+                <View style={styles.updatedScheduleBadge}>
+                  <Text style={styles.updatedScheduleText}>UPDATED</Text>
+                </View>
+              ) : null}
+              <Text style={styles.currentScheduleText}>
+                {ride.scheduledAtLabel || ride.dateLabel}
+              </Text>
+            </View>
+            {ride.scheduleChanges?.length ? (
+              <View style={styles.card}>
+                <Text style={styles.cardLabel}>SCHEDULE CHANGE HISTORY</Text>
+                {ride.scheduleChanges.map((change, index) => (
+                  <View key={`${change.changedAtLabel}-${index}`} style={styles.historyRow}>
+                    <Text style={styles.historyMainText}>
+                      {`${change.previousScheduleLabel} → ${change.updatedScheduleLabel}`}
+                    </Text>
+                    <Text style={styles.historyMetaText}>{change.changedAtLabel}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            <View style={styles.card}>
+              <Text style={styles.cardLabel}>DRIVER ASSIGNMENT</Text>
+              <Text style={styles.currentScheduleText}>
+                {ride.assignedRiderName || 'Current rider details not provided'}
+              </Text>
+              <Text style={styles.historyMetaText}>
+                {ride.assignmentStatus
+                  ? ride.assignmentStatus.replace(/_/g, ' ').toUpperCase()
+                  : 'Assignment status not provided by dispatch'}
+              </Text>
+              {ride.assignmentHistory?.map((change, index) => (
+                <View key={`${change.timestampLabel}-${index}`} style={styles.historyRow}>
+                  <Text style={styles.historyMainText}>
+                    {`${change.status.replace(/_/g, ' ').toUpperCase()}${change.riderName ? ` • ${change.riderName}` : ''}`}
+                  </Text>
+                  <Text style={styles.historyMetaText}>{change.timestampLabel}</Text>
+                </View>
+              ))}
+            </View>
+          </>
         ) : null}
 
         {/* Map Route Snapshot */}
@@ -309,6 +391,16 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
               style={styles.primaryActionBtn}
             />
           ) : null}
+
+          {ride.isPassRide &&
+          (ride.status === 'active' || ride.status === 'upcoming') ? (
+            <PrimaryButton
+              label="Report Unavailable"
+              variant="secondary"
+              onPress={() => setUnavailableInfoOpen(true)}
+              style={styles.secondaryActionBtn}
+            />
+          ) : null}
         </View>
       </View>
 
@@ -337,6 +429,23 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
             style={styles.modalBtn}
           />
         </View>
+      </BottomSheetModal>
+
+      <BottomSheetModal
+        visible={unavailableInfoOpen}
+        onClose={() => setUnavailableInfoOpen(false)}
+        title="Reassignment unavailable"
+      >
+        <Text style={styles.modalText}>
+          Dispatch reassignment is not connected in this app. No request was sent,
+          and this ride and the customer&apos;s pass remain unchanged. Contact dispatch
+          through your supported channel before leaving the assignment.
+        </Text>
+        <PrimaryButton
+          label="Close"
+          onPress={() => setUnavailableInfoOpen(false)}
+          style={styles.primaryActionBtn}
+        />
       </BottomSheetModal>
     </ScreenContainer>
   );
@@ -453,6 +562,9 @@ const styles = StyleSheet.create({
   passStatusInvalid: {
     backgroundColor: COLORS.surfaceCancelled,
   },
+  passStatusExpiringSoon: {
+    backgroundColor: '#FFF1C2',
+  },
   passStatusText: {
     fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 9,
@@ -460,6 +572,9 @@ const styles = StyleSheet.create({
   },
   passStatusTextInvalid: {
     color: COLORS.dangerRed,
+  },
+  passStatusTextExpiringSoon: {
+    color: COLORS.brandGoldText,
   },
   passValidationStats: {
     flexDirection: 'row',
@@ -485,6 +600,44 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 11.5,
     color: COLORS.textPrimary,
+  },
+  passSourceNote: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 9.5,
+    color: COLORS.textMuted,
+  },
+  updatedScheduleBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  updatedScheduleText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9,
+    color: COLORS.textPrimary,
+  },
+  currentScheduleText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  historyRow: {
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderSubtle,
+    paddingTop: SPACING.sm,
+    gap: 2,
+  },
+  historyMainText: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 11.5,
+    color: COLORS.textPrimary,
+  },
+  historyMetaText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 10,
+    color: COLORS.textMuted,
   },
   mapCard: {
     backgroundColor: COLORS.white,
