@@ -147,7 +147,7 @@ export function RiderWelcomeScreen({ navigation }: Props) {
           <View style={styles.loginRow}>
             <Text style={styles.loginPrompt}>Already have a rider account? </Text>
             <Pressable
-              onPress={() => navigation.navigate('Login')}
+              onPress={() => navigation.navigate('Login', { role: 'captain' })}
               hitSlop={8}
               accessibilityRole="button"
             >

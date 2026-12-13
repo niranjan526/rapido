@@ -39,6 +39,11 @@ const TAB_CONFIG: Record<string, TabMeta> = {
     activeIcon: 'nav-wallet-active',
     inactiveIcon: 'nav-wallet',
   },
+  EarningsTab: {
+    label: 'Earnings',
+    activeIcon: 'nav-wallet-active',
+    inactiveIcon: 'nav-wallet',
+  },
   ProfileTab: {
     label: 'Profile',
     activeIcon: 'nav-profile-active',

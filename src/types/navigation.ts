@@ -3,7 +3,7 @@ import type { PassTier, SupportIssueTopic, VehicleId } from './domain';
 
 export type AuthStackParamList = {
   Welcome: undefined;
-  Login: undefined;
+  Login: { role?: 'customer' | 'captain' } | undefined;
   SignUp: undefined;
   RiderWelcome: undefined;
   RiderProfileSetup: undefined;
@@ -31,6 +31,7 @@ export type MainTabParamList = {
   TripsTab: undefined;
   PassesTab: undefined;
   WalletTab: undefined;
+  EarningsTab: undefined;
   ProfileTab: undefined;
 };
 
