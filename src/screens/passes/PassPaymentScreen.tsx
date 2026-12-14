@@ -28,17 +28,29 @@ interface PrototypePaymentRow {
  */
 export function PassPaymentScreen({ navigation, route }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { planId, amountInr } = route.params;
-  const { walletBalanceInr } = useAppState();
+  const {
+    planId,
+    amountInr,
+    passType = 'route',
+    kmLimit,
+    tier: routeTier,
+    vehicleId: routeVehicleId,
+  } = route.params;
+  const {
+    walletBalanceInr,
+    purchaseDistancePass,
+    purchaseRoutePass,
+  } = useAppState();
 
   const plan =
     PASS_PLANS_CATALOG.find((item) => item.id === planId) ?? PASS_PLANS_CATALOG[0];
-  const resolvedVehicleId: VehicleId = plan.vehicleId ?? 'bike';
+  const resolvedVehicleId: VehicleId = routeVehicleId ?? plan.vehicleId ?? 'bike';
   const vehicle = PASS_VEHICLE_CATEGORIES.find((v) => v.id === resolvedVehicleId);
   const catalogVehicle = VEHICLE_CATALOG.find((v) => v.id === resolvedVehicleId);
   const vehicleName =
     catalogVehicle?.name ?? vehicle?.name ?? resolvedVehicleId.replace('_', ' ');
-  const tierLabel = plan.tier.charAt(0).toUpperCase() + plan.tier.slice(1);
+  const resolvedTier = routeTier ?? plan.tier;
+  const tierLabel = resolvedTier.charAt(0).toUpperCase() + resolvedTier.slice(1);
 
   const methodOptions: PrototypePaymentRow[] = [
     {
@@ -69,17 +81,80 @@ export function PassPaymentScreen({ navigation, route }: Props) {
 
   const [selectedId, setSelectedId] = useState<string>('wallet');
   const [gatewayNotice, setGatewayNotice] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handlePayPress = () => {
+  const handlePayPress = async () => {
+    if (submitting) return;
     if (!backendConfig.isConfigured) {
       setGatewayNotice(
-        'Live payment gateway checkout is pending Stage 6 configuration. No real charge was made.'
+        passType === 'distance'
+          ? 'Distance Pass purchase & KM ledger provisioning require backend configuration (EXPO_PUBLIC_API_BASE_URL). No pass balance was fabricated locally.'
+          : 'Live payment gateway checkout is pending Stage 6 configuration. No real charge was made.'
       );
       return;
     }
+
+    if (passType === 'distance' && kmLimit) {
+      setSubmitting(true);
+      try {
+        const result = await purchaseDistancePass({
+          planId: plan.id,
+          tier: resolvedTier,
+          vehicleId: resolvedVehicleId,
+          kmLimit,
+          paymentMethodId: selectedId,
+        });
+        if (!result.ok || !result.pass) {
+          setGatewayNotice(
+            result.error ?? 'Failed to purchase Distance Pass on backend.'
+          );
+          return;
+        }
+        navigation.navigate('PassPaymentSuccess', {
+          planId: plan.id,
+          tier: resolvedTier,
+          passType: 'distance',
+          kmLimit: result.pass.totalKm,
+          activatedPassId: result.pass.id,
+        });
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (passType === 'route') {
+      setSubmitting(true);
+      try {
+        const result = await purchaseRoutePass({
+          planId: plan.id,
+          tier: resolvedTier,
+          vehicleId: resolvedVehicleId,
+          paymentMethodId: selectedId,
+        });
+        if (!result.ok || !result.pass) {
+          setGatewayNotice(
+            result.error ?? 'Failed to purchase Route Pass on backend.'
+          );
+          return;
+        }
+        navigation.navigate('PassPaymentSuccess', {
+          planId: plan.id,
+          tier: resolvedTier,
+          passType: 'route',
+          activatedPassId: result.pass.id,
+        });
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     navigation.navigate('PassPaymentSuccess', {
       planId: plan.id,
-      tier: plan.tier,
+      tier: resolvedTier,
+      passType,
+      kmLimit,
     });
   };
 
@@ -112,7 +187,9 @@ export function PassPaymentScreen({ navigation, route }: Props) {
           <View style={styles.passTextCol}>
             <Text style={styles.selectedCapLabel}>SELECTED PASS</Text>
             <Text style={styles.selectedPassTitle}>
-              {`${vehicleName} ${tierLabel} pass`}
+              {passType === 'distance' && kmLimit
+                ? `${vehicleName} Distance Pass (${kmLimit} KM)`
+                : `${vehicleName} ${tierLabel} pass`}
             </Text>
           </View>
           <Text style={styles.selectedPassPrice}>{`₹${amountInr}`}</Text>
@@ -170,22 +247,26 @@ export function PassPaymentScreen({ navigation, route }: Props) {
             />
             <View style={styles.noticeBodyCol}>
               <Text style={styles.noticeText}>{gatewayNotice}</Text>
-              <Pressable
-                onPress={() =>
-                  navigation.navigate('PassPaymentSuccess', {
-                    planId: plan.id,
-                    tier: plan.tier,
-                  })
-                }
-                style={({ pressed }) => [
-                  styles.previewLinkBtn,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.previewLinkText}>
-                  Preview Payment Success →
-                </Text>
-              </Pressable>
+              {backendConfig.isConfigured ? (
+                <Pressable
+                  onPress={() =>
+                    navigation.navigate('PassPaymentSuccess', {
+                      planId: plan.id,
+                      tier: resolvedTier,
+                      passType,
+                      kmLimit,
+                    })
+                  }
+                  style={({ pressed }) => [
+                    styles.previewLinkBtn,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.previewLinkText}>
+                    Preview Payment Success →
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           </View>
         ) : null}
@@ -193,11 +274,14 @@ export function PassPaymentScreen({ navigation, route }: Props) {
 
       <View style={[styles.footer, { paddingHorizontal: horizontalPadding }]}>
         <Pressable
-          onPress={handlePayPress}
+          onPress={() => void handlePayPress()}
+          disabled={submitting}
           accessibilityRole="button"
           style={({ pressed }) => [styles.payBtnYellow, pressed && styles.pressed]}
         >
-          <Text style={styles.payBtnText}>{`Pay ₹${amountInr}`}</Text>
+          <Text style={styles.payBtnText}>
+            {submitting ? 'Processing...' : `Pay ₹${amountInr}`}
+          </Text>
         </Pressable>
       </View>
     </ScreenContainer>

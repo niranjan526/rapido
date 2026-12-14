@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -11,6 +11,7 @@ import {
 } from '@/components';
 import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import type { RootStackParamList } from '@/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideCompleted'>;
@@ -21,11 +22,43 @@ const MAP_BG = require('../../../assets/images/vehicle-map.png');
  * Ride completed summary screen matching Figma `Ride completed` (`564:6`).
  */
 export function RideCompletedScreen({ navigation, route }: Props) {
-  const { vehicleId, fareInr, pickupAddress, dropAddress, paymentLabel } =
-    route.params;
+  const {
+    tripId,
+    vehicleId,
+    fareInr,
+    pickupAddress,
+    dropAddress,
+    paymentLabel,
+    routeDistanceKm,
+    passCoverage,
+  } = route.params;
+  const { trips, activeDistancePass, completeBookedRide } = useAppState();
   const [rating, setRating] = useState(5);
+  const [completionMessage, setCompletionMessage] = useState<string | null>(null);
 
   const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
+  const tripRecord = trips.find((item) => item.id === tripId);
+  const resolvedCoverage = tripRecord?.passCoverage ?? passCoverage;
+
+  useEffect(() => {
+    let active = true;
+    void completeBookedRide({
+      tripId,
+      actualDistanceKm: routeDistanceKm,
+    }).then((result) => {
+      if (!active) return;
+      if (result.error) {
+        setCompletionMessage(result.error);
+      } else if (result.deductedDistanceKm > 0) {
+        setCompletionMessage(
+          `${result.deductedDistanceKm} KM deducted from your Distance Pass.`
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [completeBookedRide, routeDistanceKm, tripId]);
 
   const finishRide = () => {
     navigation.reset({
@@ -100,6 +133,30 @@ export function RideCompletedScreen({ navigation, route }: Props) {
             <Text style={styles.metricLabel}>{vehicle?.name ?? 'Ride'}</Text>
           </SectionCard>
         </View>
+
+        {resolvedCoverage?.coveredByDistancePass ? (
+          <SectionCard variant="cream" style={styles.passSummaryBox}>
+            <Text style={styles.passSummaryHeading}>
+              {resolvedCoverage.coverageStatus === 'partially_covered'
+                ? 'Partially Covered by Distance Pass'
+                : 'Covered by Distance Pass'}
+            </Text>
+            <Text style={styles.passSummaryDetail}>
+              {`${resolvedCoverage.passName} • Deducted: ${resolvedCoverage.deductedDistanceKm} KM${
+                activeDistancePass
+                  ? ` • Remaining: ${activeDistancePass.remainingKm} KM`
+                  : ''
+              }`}
+            </Text>
+            {completionMessage ? (
+              <Text style={styles.passNoticeText}>{completionMessage}</Text>
+            ) : null}
+          </SectionCard>
+        ) : completionMessage ? (
+          <SectionCard style={styles.passSummaryBox}>
+            <Text style={styles.passNoticeText}>{completionMessage}</Text>
+          </SectionCard>
+        ) : null}
 
         {/* Map Snapshot Visual */}
         <View style={styles.mapPreviewCard}>
@@ -189,6 +246,25 @@ const styles = StyleSheet.create({
   },
   routeCard: {
     gap: SPACING.md,
+  },
+  passSummaryBox: {
+    gap: 4,
+  },
+  passSummaryHeading: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 13.5,
+    color: '#166534',
+  },
+  passSummaryDetail: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
+  },
+  passNoticeText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    lineHeight: 16,
   },
   bentoLabel: {
     fontFamily: FONT_FAMILIES.poppinsMedium,

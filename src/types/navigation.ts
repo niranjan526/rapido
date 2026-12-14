@@ -1,5 +1,10 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
-import type { PassTier, SupportIssueTopic, VehicleId } from './domain';
+import type {
+  PassTier,
+  RidePassCoverage,
+  SupportIssueTopic,
+  VehicleId,
+} from './domain';
 
 export type AuthStackParamList = {
   Welcome: undefined;
@@ -65,12 +70,15 @@ export type RootStackParamList = {
     vehicleId: VehicleId;
     pickupAddress: string;
     dropAddress: string;
+    routeDistanceKm?: number;
   };
   RidePaymentSelection: {
     vehicleId: VehicleId;
     fareInr: number;
     pickupAddress: string;
     dropAddress: string;
+    routeDistanceKm?: number;
+    passCoverage?: RidePassCoverage;
   };
   RideSearching: {
     vehicleId: VehicleId;
@@ -78,6 +86,8 @@ export type RootStackParamList = {
     pickupAddress: string;
     dropAddress: string;
     paymentLabel: string;
+    routeDistanceKm?: number;
+    passCoverage?: RidePassCoverage;
   };
   RideAccepted: {
     tripId: string;
@@ -86,6 +96,8 @@ export type RootStackParamList = {
     pickupAddress: string;
     dropAddress: string;
     paymentLabel: string;
+    routeDistanceKm?: number;
+    passCoverage?: RidePassCoverage;
   };
   RideInProgress: {
     tripId: string;
@@ -94,6 +106,8 @@ export type RootStackParamList = {
     pickupAddress: string;
     dropAddress: string;
     paymentLabel: string;
+    routeDistanceKm?: number;
+    passCoverage?: RidePassCoverage;
   };
   RideCompleted: {
     tripId: string;
@@ -102,6 +116,8 @@ export type RootStackParamList = {
     pickupAddress: string;
     dropAddress: string;
     paymentLabel: string;
+    routeDistanceKm?: number;
+    passCoverage?: RidePassCoverage;
   };
   RideCancel: {
     tripId: string;
@@ -133,8 +149,21 @@ export type RootStackParamList = {
     ridePref?: 'self' | 'shared';
     kmLimit?: number;
   };
-  PassPayment: { planId: string; amountInr: number };
-  PassPaymentSuccess: { planId: string; tier: PassTier };
+  PassPayment: {
+    planId: string;
+    amountInr: number;
+    passType?: 'route' | 'distance';
+    kmLimit?: number;
+    tier?: PassTier;
+    vehicleId?: VehicleId;
+  };
+  PassPaymentSuccess: {
+    planId: string;
+    tier: PassTier;
+    passType?: 'route' | 'distance';
+    kmLimit?: number;
+    activatedPassId?: string;
+  };
   PassUsage: undefined;
   PassBenefitsUsed: undefined;
 

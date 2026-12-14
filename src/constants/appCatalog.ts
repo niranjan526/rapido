@@ -232,11 +232,17 @@ export const INITIAL_TRIPS: TripRecord[] = [
     vehicleId: 'auto',
     fareInr: 150,
     status: 'upcoming',
+    bookingType: 'route_pass',
+    passId: 'act-pass-1',
+    scheduledDateIso: '2026-12-14',
+    scheduledTimeLabel: '10:30 AM',
+    journeySlot: 'single',
     driverName: 'Rajesh Kumar',
+    assignedRiderId: 'cap-1',
     vehiclePlate: 'AP 30 UR 4829',
     otpStatus: 'unavailable',
     otpUnavailableReason:
-      'Ride OTP is not loaded because backend OTP generation is not configured yet.',
+      'Daily Route Pass OTP is issued by the backend per scheduled ride (EXPO_PUBLIC_API_BASE_URL is not configured).',
   },
   {
     id: 'TRIP-8394',
@@ -247,6 +253,7 @@ export const INITIAL_TRIPS: TripRecord[] = [
     vehicleId: 'bike',
     fareInr: 34,
     status: 'completed',
+    bookingType: 'standard',
     driverName: 'Suresh Babu',
     vehiclePlate: 'AP 30 BK 2914',
   },
@@ -259,6 +266,7 @@ export const INITIAL_TRIPS: TripRecord[] = [
     vehicleId: 'maxi_cab',
     fareInr: 220,
     status: 'completed',
+    bookingType: 'standard',
     driverName: 'Vikram Rao',
     vehiclePlate: 'AP 30 TX 7741',
   },
@@ -271,6 +279,7 @@ export const INITIAL_TRIPS: TripRecord[] = [
     vehicleId: 'bike_lite',
     fareInr: 22,
     status: 'cancelled',
+    bookingType: 'standard',
   },
 ];
 

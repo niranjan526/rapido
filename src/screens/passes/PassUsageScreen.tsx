@@ -1,9 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { FigmaIcon, PrimaryButton, ScreenContainer } from '@/components';
+import {
+  DistancePassBanner,
+  FigmaIcon,
+  PrimaryButton,
+  RideOtpCard,
+  ScreenContainer,
+} from '@/components';
 import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
@@ -45,8 +51,15 @@ const RECENT_PASS_ACTIVITY: PassActivityRow[] = [
  */
 export function PassUsageScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { activePasses } = useAppState();
-  const pass = activePasses[0];
+  const {
+    activePasses,
+    activeDistancePass,
+    distancePassSyncError,
+    routePassDailyRides,
+    refreshRoutePassRideOtp,
+  } = useAppState();
+  const [refreshingDailyId, setRefreshingDailyId] = useState<string | null>(null);
+  const pass = activePasses.find((item) => item.passType !== 'distance') ?? activePasses[0];
 
   const usedRides = pass ? Math.max(0, pass.totalRides - pass.ridesRemaining) : 0;
   const tierLabel = pass
@@ -74,6 +87,14 @@ export function PassUsageScreen({ navigation }: Props) {
       </View>
 
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
+        <DistancePassBanner
+          pass={activeDistancePass}
+          syncError={distancePassSyncError}
+          onBuyPassPress={() =>
+            navigation.navigate('MainTabs', { screen: 'PassesTab' })
+          }
+        />
+
         {pass ? (
           <>
             {/* Top Summary Card matching Figma 1463:323 */}
@@ -143,6 +164,47 @@ export function PassUsageScreen({ navigation }: Props) {
                 <Text style={styles.metricValue}>Active</Text>
               </View>
             </View>
+
+            {/* Scheduled Daily Route Pass Rides & Individual OTPs */}
+            {routePassDailyRides.length > 0 ? (
+              <View style={styles.whiteCard}>
+                <Text style={styles.sectionTitle}>
+                  Scheduled Daily Rides & Unique OTPs
+                </Text>
+                <Text style={styles.dailyOtpSub}>
+                  Each scheduled Route Pass trip (including morning and evening journeys or separate calendar dates) receives its own backend OTP.
+                </Text>
+                <View style={styles.activityList}>
+                  {routePassDailyRides.map((dailyRide) => (
+                    <View key={dailyRide.id} style={styles.dailyRideWrap}>
+                      <RideOtpCard
+                        trip={dailyRide}
+                        isRefreshing={refreshingDailyId === dailyRide.id}
+                        onRefreshOtp={() => {
+                          setRefreshingDailyId(dailyRide.id);
+                          void refreshRoutePassRideOtp(dailyRide.id).finally(() =>
+                            setRefreshingDailyId(null)
+                          );
+                        }}
+                      />
+                      <Pressable
+                        onPress={() =>
+                          navigation.navigate('TripDetail', { tripId: dailyRide.id })
+                        }
+                        style={({ pressed }) => [
+                          styles.dailyDetailLink,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Text style={styles.dailyDetailLinkText}>
+                          Open Ride Details →
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : null}
 
             {/* Recent Pass Activity matching Figma 1463:323 */}
             <View style={styles.whiteCard}>
@@ -403,6 +465,26 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 17,
     color: '#1A1C1C',
+  },
+  dailyOtpSub: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#5F5E5E',
+    marginBottom: 8,
+  },
+  dailyRideWrap: {
+    gap: 6,
+    marginBottom: 8,
+  },
+  dailyDetailLink: {
+    alignSelf: 'flex-end',
+    paddingVertical: 2,
+  },
+  dailyDetailLinkText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12,
+    color: '#755B00',
   },
   activityList: {
     gap: 2,

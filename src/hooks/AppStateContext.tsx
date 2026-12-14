@@ -1,5 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 
 import {
   INITIAL_ACTIVE_PASSES,
@@ -10,20 +17,53 @@ import {
   INITIAL_TRUSTED_CONTACTS,
   INITIAL_WALLET_TRANSACTIONS,
 } from '@/constants/appCatalog';
-import { RIDE_PAYMENT_METHODS } from '@/constants/rideCatalog';
-import { type RideOtpDetails, rideOtpService } from '@/services/backendContract';
+import { RIDE_PAYMENT_METHODS, VEHICLE_CATALOG } from '@/constants/rideCatalog';
+import {
+  BackendNotConfiguredError,
+  type RideOtpDetails,
+  backendConfig,
+  distancePassService,
+  rideOtpService,
+  routePassService,
+} from '@/services/backendContract';
 import type {
   ActivePass,
   AppNotification,
+  BookingType,
   ChatMessage,
   CustomerUser,
+  DistancePassRecord,
+  JourneySlot,
+  PassTier,
   PaymentMethodItem,
+  RidePassCoverage,
+  RoutePassDailyRide,
   SupportIssueTopic,
   TripRecord,
   TrustedContact,
   VehicleId,
   WalletTransaction,
 } from '@/types';
+import {
+  buildDailyRoutePassScheduleInstances,
+  getLocalDateIso,
+} from '@/utils/dailyOtp';
+import {
+  findEligibleDistancePass,
+  isDistancePass,
+  normalizeDistancePass,
+} from '@/utils/distancePass';
+
+import {
+  deriveRoutePassStatus,
+  findActiveRoutePass,
+  isRoutePass,
+} from '@/utils/routePass';
+const DISTANCE_PASSES_STORAGE_KEY = 'ultra_rapido_distance_passes_v1';
+const ROUTE_PASSES_STORAGE_KEY = 'ultra_rapido_route_passes_v1';
+const DEDUCTED_TRIPS_STORAGE_KEY = 'ultra_rapido_pass_deducted_trips_v1';
+const ROUTE_PASS_DAILY_RIDES_STORAGE_KEY =
+  'ultra_rapido_route_pass_daily_rides_v1';
 
 export interface NotificationPrefs {
   pushNotifications: boolean;
@@ -87,21 +127,71 @@ interface AppStateValue {
   updateUserProfile: (updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'>) => void;
 
   trips: TripRecord[];
+  activePasses: ActivePass[];
+  activeRoutePass: ActivePass | undefined;
+  latestRoutePassStatus: 'ACTIVE' | 'EXPIRED' | 'EXHAUSTED' | 'INACTIVE' | undefined;
+  refreshRoutePasses: () => Promise<void>;
+  purchaseRoutePass: (payload: {
+    planId: string;
+    tier: PassTier;
+    vehicleId: VehicleId;
+    paymentMethodId: string;
+    pickupAddress?: string;
+    dropAddress?: string;
+    scheduledTimeLabel?: string;
+  }) => Promise<{ ok: boolean; pass?: ActivePass; error?: string }>;
+  distancePasses: DistancePassRecord[];
+  activeDistancePass: DistancePassRecord | undefined;
+  distancePassSyncError: string | null;
+  getEligibleDistancePassForVehicle: (vehicleId?: VehicleId) => DistancePassRecord | undefined;
+  refreshDistancePasses: () => Promise<void>;
+  purchaseDistancePass: (payload: {
+    planId: string;
+    tier: PassTier;
+    vehicleId: VehicleId;
+    kmLimit: number;
+    paymentMethodId: string;
+  }) => Promise<{ ok: boolean; pass?: DistancePassRecord; error?: string }>;
   registerBookedRide: (payload: {
     id: string;
-    pickupAddress: string;
-    dropAddress: string;
-    vehicleName: string;
     vehicleId: VehicleId;
     fareInr: number;
-    driverName: string;
+    pickupAddress: string;
+    dropAddress: string;
+    vehicleName?: string;
+    driverName?: string;
     assignedRiderId?: string;
     vehiclePlate?: string;
-  }) => void;
+    paymentLabel?: string;
+    bookingType?: BookingType;
+    passId?: string;
+    scheduledDateIso?: string;
+    scheduledTimeLabel?: string;
+    journeySlot?: JourneySlot;
+    distanceKm?: number;
+    passCoverage?: RidePassCoverage;
+  }) => Promise<{ syncedWithBackend: boolean; error?: string }>;
+  routePassDailyRides: RoutePassDailyRide[];
   refreshRideOtp: (tripId: string) => Promise<RideOtpDetails>;
-  markRideOtpVerified: (tripId: string, verifiedAtIso?: string) => void;
-  cancelBookedRide: (tripId: string) => void;
-  activePasses: ActivePass[];
+  refreshRoutePassRideOtp: (rideInstanceId: string) => Promise<RideOtpDetails>;
+  markRideOtpVerified: (rideId: string, verifiedAtIso?: string) => void;
+  scheduleRoutePassDailyRides: (payload: {
+    pickupAddress?: string;
+    dropAddress?: string;
+    pickupTime: string;
+    returnTime?: string;
+    rideCount: 1 | 2;
+  }) => void;
+  cancelRoutePassDailyRide: (rideInstanceId: string) => void;
+  completeBookedRide: (payload: {
+    tripId: string;
+    actualDistanceKm?: number;
+  }) => Promise<{
+    deductedDistanceKm: number;
+    syncedWithBackend: boolean;
+    error?: string;
+  }>;
+  cancelBookedRide: (tripId: string, reason?: string) => Promise<void>;
   walletBalanceInr: number;
   walletTransactions: WalletTransaction[];
   paymentMethods: PaymentMethodItem[];
@@ -164,20 +254,219 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     useState<PendingCustomerSignUp | null>(null);
   const [user, setUser] = useState<CustomerUser>(INITIAL_CUSTOMER_USER);
   const [trips, setTrips] = useState<TripRecord[]>(INITIAL_TRIPS);
+  const [routePasses, setRoutePasses] = useState<ActivePass[]>([]);
+  const [routePassDailyRides, setRoutePassDailyRides] = useState<RoutePassDailyRide[]>(
+    []
+  );
+  const [distancePasses, setDistancePasses] = useState<DistancePassRecord[]>([]);
+  const [distancePassSyncError, setDistancePassSyncError] = useState<string | null>(
+    null
+  );
+  const [processedDeductionTripIds, setProcessedDeductionTripIds] = useState<
+    string[]
+  >([]);
+  const [walletBalanceInr] = useState<number>(1250);
+  const [walletTransactions] = useState<WalletTransaction[]>(INITIAL_WALLET_TRANSACTIONS);
+  const [paymentMethods] = useState<PaymentMethodItem[]>(RIDE_PAYMENT_METHODS);
+
+  const [notifications, setNotifications] = useState<AppNotification[]>(
+    INITIAL_NOTIFICATIONS
+  );
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>({
+    pushNotifications: true,
+    rideUpdates: true,
+    upcomingReminders: true,
+    driverUpdates: true,
+    paymentUpdates: true,
+    walletUpdates: true,
+    passAlerts: true,
+    promoOffers: false,
+    safetyAlerts: true,
+    channelPush: true,
+    emailNotifications: true,
+    smsNotifications: true,
+  });
+  const [selectedLanguageCode, setSelectedLanguageCode] = useState('en');
+  const [trustedContacts, setTrustedContacts] = useState<TrustedContact[]>(
+    INITIAL_TRUSTED_CONTACTS
+  );
+  const [lastSubmittedTicket, setLastSubmittedTicket] =
+    useState<SubmittedIssueTicket | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(
+    INITIAL_CHAT_MESSAGES
+  );
+
+  const persistTrips = useCallback(async (nextTrips: TripRecord[]) => {
+    try {
+      await AsyncStorage.setItem(
+        CUSTOMER_TRIPS_STORAGE_KEY,
+        JSON.stringify(nextTrips)
+      );
+    } catch {
+      // Ignore non-fatal storage failures while preserving in-memory trip state.
+    }
+  }, []);
+
+  const persistDistancePasses = useCallback(
+    async (nextPasses: DistancePassRecord[]) => {
+      try {
+        await AsyncStorage.setItem(
+          DISTANCE_PASSES_STORAGE_KEY,
+          JSON.stringify(nextPasses)
+        );
+      } catch {
+        // Ignore storage persistence errors while keeping runtime state consistent.
+      }
+    },
+    []
+  );
+
+  const persistProcessedDeductions = useCallback(async (nextIds: string[]) => {
+    try {
+      await AsyncStorage.setItem(
+        DEDUCTED_TRIPS_STORAGE_KEY,
+        JSON.stringify(nextIds)
+      );
+    } catch {
+      // Ignore storage persistence errors.
+    }
+  }, []);
+
+  const persistRoutePasses = useCallback(async (nextPasses: ActivePass[]) => {
+    try {
+      await AsyncStorage.setItem(
+        ROUTE_PASSES_STORAGE_KEY,
+        JSON.stringify(nextPasses)
+      );
+    } catch {
+      // Ignore storage persistence errors.
+    }
+  }, []);
+
+  const persistRoutePassDailyRides = useCallback(
+    async (nextRides: RoutePassDailyRide[]) => {
+      try {
+        await AsyncStorage.setItem(
+          ROUTE_PASS_DAILY_RIDES_STORAGE_KEY,
+          JSON.stringify(nextRides)
+        );
+      } catch {
+        // Ignore storage persistence errors.
+      }
+    },
+    []
+  );
+
+  const refreshRoutePasses = useCallback(async () => {
+    if (!backendConfig.isConfigured) {
+      return;
+    }
+    try {
+      const serverRoutePasses = await routePassService.fetchActiveRoutePasses();
+      const filtered = serverRoutePasses.filter(isRoutePass);
+      setRoutePasses(filtered);
+      await persistRoutePasses(filtered);
+      const validActive = findActiveRoutePass(filtered);
+      if (!validActive) {
+        setRoutePassDailyRides([]);
+        await persistRoutePassDailyRides([]);
+      }
+    } catch {
+      // Keep current cached Route Pass state safely without fabricating an active pass.
+    }
+  }, [persistRoutePassDailyRides, persistRoutePasses]);
+
+  const refreshDistancePasses = useCallback(async () => {
+    if (!backendConfig.isConfigured) {
+      setDistancePassSyncError(
+        'Distance Pass backend API is not configured (EXPO_PUBLIC_API_BASE_URL unset).'
+      );
+      return;
+    }
+
+    try {
+      const serverPasses = await distancePassService.fetchDistancePasses();
+      const normalized = serverPasses
+        .filter(isDistancePass)
+        .map((item) => normalizeDistancePass(item));
+      setDistancePasses(normalized);
+      setDistancePassSyncError(null);
+      await persistDistancePasses(normalized);
+    } catch (error) {
+      setDistancePassSyncError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to sync Distance Pass balance from backend.'
+      );
+    }
+  }, [persistDistancePasses]);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [sessionRaw, tripsRaw] = await Promise.all([
-          AsyncStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY),
-          AsyncStorage.getItem(CUSTOMER_TRIPS_STORAGE_KEY),
-        ]);
+        const [
+          sessionRaw,
+          tripsRaw,
+          passesRaw,
+          routePassesRaw,
+          deductedRaw,
+          dailyRidesRaw,
+        ] =
+          await Promise.all([
+            AsyncStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY),
+            AsyncStorage.getItem(CUSTOMER_TRIPS_STORAGE_KEY),
+            AsyncStorage.getItem(DISTANCE_PASSES_STORAGE_KEY),
+            AsyncStorage.getItem(ROUTE_PASSES_STORAGE_KEY),
+            AsyncStorage.getItem(DEDUCTED_TRIPS_STORAGE_KEY),
+            AsyncStorage.getItem(ROUTE_PASS_DAILY_RIDES_STORAGE_KEY),
+          ]);
         if (!active) return;
         if (tripsRaw) {
           const parsedTrips = JSON.parse(tripsRaw) as TripRecord[];
           if (Array.isArray(parsedTrips) && parsedTrips.length > 0) {
             setTrips(parsedTrips);
+          }
+        }
+        if (passesRaw) {
+          const parsedPasses = JSON.parse(passesRaw) as DistancePassRecord[];
+          if (Array.isArray(parsedPasses)) {
+            setDistancePasses(
+              parsedPasses.map((item) => normalizeDistancePass(item))
+            );
+          }
+        }
+        let restoredRoutePasses: ActivePass[] = [];
+        if (routePassesRaw) {
+          const parsedRoutePasses = JSON.parse(routePassesRaw) as ActivePass[];
+          if (Array.isArray(parsedRoutePasses)) {
+            restoredRoutePasses = parsedRoutePasses.filter(isRoutePass);
+            setRoutePasses(restoredRoutePasses);
+          }
+        }
+        if (deductedRaw) {
+          const parsedIds = JSON.parse(deductedRaw) as string[];
+          if (Array.isArray(parsedIds)) {
+            setProcessedDeductionTripIds(parsedIds);
+          }
+        }
+        if (dailyRidesRaw && findActiveRoutePass(restoredRoutePasses)) {
+          const parsedDaily = JSON.parse(dailyRidesRaw) as RoutePassDailyRide[];
+          if (Array.isArray(parsedDaily) && parsedDaily.length > 0) {
+            const todayIso = getLocalDateIso();
+            // Do not carry over unverified yesterday OTPs as active for today
+            const sanitized = parsedDaily.map((item) =>
+              item.scheduledDateIso < todayIso && item.otpStatus === 'active'
+                ? {
+                    ...item,
+                    pinCode: undefined,
+                    otpStatus: 'expired' as const,
+                    otpUnavailableReason:
+                      'Previous day OTP expired automatically.',
+                  }
+                : item
+            );
+            setRoutePassDailyRides(sanitized);
           }
         }
         if (sessionRaw) {
@@ -195,12 +484,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           setIsAuthReady(true);
         }
       }
+      if (active) {
+        await Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
+      }
     })();
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshDistancePasses, refreshRoutePasses]);
 
   const persistSession = async (
     nextUser: CustomerUser,
@@ -303,39 +595,326 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const persistTrips = useCallback(async (nextTrips: TripRecord[]) => {
-    try {
-      await AsyncStorage.setItem(
-        CUSTOMER_TRIPS_STORAGE_KEY,
-        JSON.stringify(nextTrips)
-      );
-    } catch {
-      // Ignore non-fatal storage failures while preserving in-memory trip state.
-    }
-  }, []);
+  const normalizedDistancePasses = useMemo(
+    () => distancePasses.map((item) => normalizeDistancePass(item)),
+    [distancePasses]
+  );
+
+  const activeDistancePass = useMemo(() => {
+    const activeMatch = normalizedDistancePasses.find(
+      (item) => item.status === 'ACTIVE' && item.remainingKm > 0
+    );
+    if (activeMatch) return activeMatch;
+    return (
+      normalizedDistancePasses.find((item) => item.status === 'EXHAUSTED') ??
+      normalizedDistancePasses[0]
+    );
+  }, [normalizedDistancePasses]);
+
+  const activeRoutePass = useMemo(
+    () => findActiveRoutePass(routePasses),
+    [routePasses]
+  );
+
+  const latestRoutePassStatus = useMemo(() => {
+    const routeOnly = routePasses.filter(isRoutePass);
+    if (routeOnly.length === 0) return undefined;
+    if (activeRoutePass) return 'ACTIVE' as const;
+    return deriveRoutePassStatus(routeOnly[0]);
+  }, [activeRoutePass, routePasses]);
+
+  const activePasses = useMemo(
+    () => [...normalizedDistancePasses, ...routePasses],
+    [normalizedDistancePasses, routePasses]
+  );
+
+  const purchaseRoutePass: AppStateValue['purchaseRoutePass'] = useCallback(
+    async (payload) => {
+      try {
+        const purchased = await routePassService.purchaseRoutePass(payload);
+        setRoutePasses((prev) => {
+          const next = [
+            purchased,
+            ...prev.filter((item) => item.id !== purchased.id),
+          ];
+          void persistRoutePasses(next);
+          return next;
+        });
+        return { ok: true, pass: purchased };
+      } catch (error) {
+        const message =
+          error instanceof BackendNotConfiguredError
+            ? 'Route Pass checkout requires a configured backend API (EXPO_PUBLIC_API_BASE_URL). No pass was activated locally.'
+            : error instanceof Error
+              ? error.message
+              : 'Unable to purchase Route Pass.';
+        return { ok: false, error: message };
+      }
+    },
+    [persistRoutePasses]
+  );
+
+  const getEligibleDistancePassForVehicle = useCallback(
+    (vehicleId?: VehicleId) =>
+      findEligibleDistancePass(normalizedDistancePasses, vehicleId),
+    [normalizedDistancePasses]
+  );
+
+  const purchaseDistancePass: AppStateValue['purchaseDistancePass'] = useCallback(
+    async (payload) => {
+      try {
+        const purchased = await distancePassService.purchaseDistancePass(payload);
+        const normalized = normalizeDistancePass(purchased);
+        setDistancePasses((prev) => {
+          const next = [
+            normalized,
+            ...prev.filter((item) => item.id !== normalized.id),
+          ];
+          void persistDistancePasses(next);
+          return next;
+        });
+        setDistancePassSyncError(null);
+        return { ok: true, pass: normalized };
+      } catch (error) {
+        const message =
+          error instanceof BackendNotConfiguredError
+            ? 'Distance Pass checkout requires a configured backend ledger API (EXPO_PUBLIC_API_BASE_URL). No pass or KM balance was fabricated locally.'
+            : error instanceof Error
+              ? error.message
+              : 'Unable to purchase Distance Pass.';
+        return { ok: false, error: message };
+      }
+    },
+    [persistDistancePasses]
+  );
 
   const registerBookedRide: AppStateValue['registerBookedRide'] = useCallback(
-    (payload) => {
+    async (payload) => {
+      const eligiblePass = findEligibleDistancePass(
+        normalizedDistancePasses,
+        payload.vehicleId
+      );
+      const effectiveCoverage =
+        payload.passCoverage &&
+        eligiblePass &&
+        payload.passCoverage.passId === eligiblePass.id
+          ? payload.passCoverage
+          : undefined;
+
+      if (backendConfig.isConfigured) {
+        try {
+          const response = await distancePassService.bookRideWithDistancePass({
+            pickupAddress: payload.pickupAddress,
+            dropAddress: payload.dropAddress,
+            vehicleId: payload.vehicleId,
+            paymentMethodId: effectiveCoverage ? 'pass' : 'cash',
+            quotedFareInr: payload.fareInr,
+            routeDistanceKm: payload.distanceKm,
+            passId: effectiveCoverage?.passId,
+          });
+          setTrips((prev) => {
+            const next = [
+              response.trip,
+              ...prev.filter((item) => item.id !== response.trip.id),
+            ];
+            void persistTrips(next);
+            return next;
+          });
+          if (response.updatedPass) {
+            const updatedPass = normalizeDistancePass(response.updatedPass);
+            setDistancePasses((prev) => {
+              const next = prev.map((item) =>
+                item.id === updatedPass.id ? updatedPass : item
+              );
+              void persistDistancePasses(next);
+              return next;
+            });
+          }
+          return { syncedWithBackend: true };
+        } catch (error) {
+          return {
+            syncedWithBackend: false,
+            error:
+              error instanceof Error
+                ? error.message
+                : 'Backend booking sync failed.',
+          };
+        }
+      }
+
+      const resolvedVehicleName =
+        payload.vehicleName ??
+        VEHICLE_CATALOG.find((v) => v.id === payload.vehicleId)?.name ??
+        'Ride';
+      const resolvedBookingType: BookingType = effectiveCoverage?.coveredByDistancePass
+        ? 'distance_pass'
+        : payload.bookingType ?? 'standard';
+      const localRecord: TripRecord = {
+        id: payload.id,
+        dateLabel: `Today, ${formatNowTime()}`,
+        pickupAddress: payload.pickupAddress,
+        dropAddress: payload.dropAddress,
+        vehicleName: resolvedVehicleName,
+        vehicleId: payload.vehicleId,
+        fareInr:
+          effectiveCoverage?.coveredByDistancePass &&
+          effectiveCoverage.uncoveredFareInr !== null &&
+          typeof effectiveCoverage.uncoveredFareInr === 'number'
+            ? effectiveCoverage.uncoveredFareInr
+            : payload.fareInr,
+        status: 'upcoming',
+        bookingType: resolvedBookingType,
+        passId: effectiveCoverage?.passId ?? payload.passId,
+        scheduledDateIso: payload.scheduledDateIso ?? getLocalDateIso(),
+        scheduledTimeLabel: payload.scheduledTimeLabel ?? formatNowTime(),
+        journeySlot: payload.journeySlot,
+        driverName: payload.driverName ?? 'Rajesh Kumar',
+        assignedRiderId: payload.assignedRiderId ?? 'cap-1',
+        vehiclePlate: payload.vehiclePlate ?? 'AP 30 UR 4829',
+        otpStatus: 'unavailable',
+        otpUnavailableReason:
+          'Ride OTP requires backend generation (EXPO_PUBLIC_API_BASE_URL is not configured).',
+        distanceKm: payload.distanceKm,
+        paymentLabel: effectiveCoverage?.coveredByDistancePass
+          ? 'Distance Pass'
+          : payload.paymentLabel,
+        coveredByDistancePass: Boolean(effectiveCoverage?.coveredByDistancePass),
+        passCoverage: effectiveCoverage,
+      };
+
       setTrips((prev) => {
         if (prev.some((item) => item.id === payload.id)) {
           return prev;
         }
-        const newTrip: TripRecord = {
-          id: payload.id,
-          dateLabel: `Today, ${formatNowTime()}`,
-          pickupAddress: payload.pickupAddress,
-          dropAddress: payload.dropAddress,
-          vehicleName: payload.vehicleName,
-          vehicleId: payload.vehicleId,
-          fareInr: payload.fareInr,
-          status: 'upcoming',
-          driverName: payload.driverName,
-          assignedRiderId: payload.assignedRiderId,
-          vehiclePlate: payload.vehiclePlate,
-          otpStatus: 'unavailable',
-          otpUnavailableReason: 'Fetching ride OTP from backend...',
+        const next = [localRecord, ...prev];
+        void persistTrips(next);
+        return next;
+      });
+      return {
+        syncedWithBackend: false,
+        error: 'Backend booking ledger API is not configured.',
+      };
+    },
+    [normalizedDistancePasses, persistDistancePasses, persistTrips]
+  );
+
+  const completeBookedRide: AppStateValue['completeBookedRide'] = useCallback(
+    async ({ tripId, actualDistanceKm }) => {
+      if (processedDeductionTripIds.includes(tripId)) {
+        return {
+          deductedDistanceKm: 0,
+          syncedWithBackend: backendConfig.isConfigured,
         };
-        const next = [newTrip, ...prev];
+      }
+
+      if (!backendConfig.isConfigured) {
+        setTrips((prev) => {
+          const next = prev.map((item) =>
+            item.id === tripId
+              ? {
+                  ...item,
+                  status: 'completed' as const,
+                }
+              : item
+          );
+          void persistTrips(next);
+          return next;
+        });
+        return {
+          deductedDistanceKm: 0,
+          syncedWithBackend: false,
+          error:
+            'Ride marked completed in UI preview only. Backend KM deduction API is not configured, so no Distance Pass KM was deducted locally.',
+        };
+      }
+
+      try {
+        const result = await distancePassService.completeRideWithPassDeduction({
+          rideId: tripId,
+          actualDistanceKm,
+          idempotencyKey: `complete-${tripId}`,
+        });
+
+        setTrips((prev) => {
+          const next = prev.map((item) =>
+            item.id === tripId ? result.trip : item
+          );
+          void persistTrips(next);
+          return next;
+        });
+
+        if (result.updatedPass) {
+          const updatedPass = normalizeDistancePass(result.updatedPass);
+          setDistancePasses((prev) => {
+            const next = prev.map((item) =>
+              item.id === updatedPass.id ? updatedPass : item
+            );
+            void persistDistancePasses(next);
+            return next;
+          });
+        }
+
+        setProcessedDeductionTripIds((prev) => {
+          if (prev.includes(tripId)) return prev;
+          const next = [...prev, tripId];
+          void persistProcessedDeductions(next);
+          return next;
+        });
+
+        return {
+          deductedDistanceKm: result.deductedDistanceKm,
+          syncedWithBackend: true,
+        };
+      } catch (error) {
+        return {
+          deductedDistanceKm: 0,
+          syncedWithBackend: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Failed to record ride completion on backend.',
+        };
+      }
+    },
+    [
+      persistDistancePasses,
+      persistProcessedDeductions,
+      persistTrips,
+      processedDeductionTripIds,
+    ]
+  );
+
+  const cancelBookedRide: AppStateValue['cancelBookedRide'] = useCallback(
+    async (tripId, reason = 'Cancelled by customer') => {
+      if (backendConfig.isConfigured) {
+        try {
+          await distancePassService.cancelRideWithoutDeduction({
+            rideId: tripId,
+            reason,
+          });
+        } catch {
+          // Keep cancellation failure surfaced cleanly on local list without deducting pass KM.
+        }
+      }
+
+      setTrips((prev) => {
+        const next = prev.map((item) =>
+          item.id === tripId
+            ? {
+                ...item,
+                status: 'cancelled' as const,
+                pinCode: undefined,
+                otpStatus: 'cancelled' as const,
+                otpUnavailableReason: 'Ride cancelled; OTP invalidated.',
+                passCoverage: item.passCoverage
+                  ? {
+                      ...item.passCoverage,
+                      deductedDistanceKm: 0,
+                    }
+                  : undefined,
+              }
+            : item
+        );
         void persistTrips(next);
         return next;
       });
@@ -345,7 +924,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const refreshRideOtp: AppStateValue['refreshRideOtp'] = useCallback(
     async (tripId: string) => {
-      const details = await rideOtpService.fetchCustomerRideOtp(tripId);
+      const target = trips.find((item) => item.id === tripId);
+      const details = await rideOtpService.fetchCustomerRideOtp({
+        rideId: tripId,
+        bookingType:
+          target?.bookingType ??
+          (target?.coveredByDistancePass ? 'distance_pass' : 'standard'),
+        passId: target?.passId ?? target?.passCoverage?.passId,
+        scheduledDateIso: target?.scheduledDateIso,
+        scheduledTimeLabel: target?.scheduledTimeLabel,
+        journeySlot: target?.journeySlot,
+      });
+
       setTrips((prev) => {
         const next = prev.map((item) => {
           if (item.id !== tripId) return item;
@@ -376,80 +966,142 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       });
       return details;
     },
-    [persistTrips]
+    [persistTrips, trips]
   );
 
+  const refreshRoutePassRideOtp: AppStateValue['refreshRoutePassRideOtp'] =
+    useCallback(
+      async (rideInstanceId: string) => {
+        const target = routePassDailyRides.find(
+          (item) => item.id === rideInstanceId
+        );
+        const details = await rideOtpService.fetchCustomerRideOtp({
+          rideId: rideInstanceId,
+          bookingType: 'route_pass',
+          passId: target?.passId,
+          scheduledDateIso: target?.scheduledDateIso,
+          scheduledTimeLabel: target?.scheduledTimeLabel,
+          journeySlot: target?.journeySlot,
+        });
+
+        setRoutePassDailyRides((prev) => {
+          const next = prev.map((item) => {
+            if (item.id !== rideInstanceId) return item;
+            if (item.status === 'cancelled' || item.status === 'completed') {
+              return { ...item, pinCode: undefined, otpStatus: 'cancelled' as const };
+            }
+            if (details.status === 'verified') {
+              return {
+                ...item,
+                pinCode: undefined,
+                otpStatus: 'verified' as const,
+                otpVerifiedAtIso: details.verifiedAtIso,
+              };
+            }
+            return {
+              ...item,
+              pinCode: details.otpCode ?? undefined,
+              otpStatus: details.status,
+              otpExpiresAtIso: details.expiresAtIso,
+              otpVerifiedAtIso: details.verifiedAtIso,
+              otpUnavailableReason: details.unavailableReason,
+              driverName: details.assignedRiderName ?? item.driverName,
+              assignedRiderId: details.assignedRiderId ?? item.assignedRiderId,
+            };
+          });
+          void persistRoutePassDailyRides(next);
+          return next;
+        });
+
+        return details;
+      },
+      [persistRoutePassDailyRides, routePassDailyRides]
+    );
+
   const markRideOtpVerified: AppStateValue['markRideOtpVerified'] = useCallback(
-    (tripId: string, verifiedAtIso?: string) => {
+    (rideId: string, verifiedAtIso?: string) => {
+      const ts = verifiedAtIso ?? new Date().toISOString();
       setTrips((prev) => {
         const next = prev.map((item) =>
-          item.id === tripId
+          item.id === rideId
             ? {
                 ...item,
                 pinCode: undefined,
                 otpStatus: 'verified' as const,
-                otpVerifiedAtIso: verifiedAtIso ?? new Date().toISOString(),
+                otpVerifiedAtIso: ts,
               }
             : item
         );
         void persistTrips(next);
         return next;
       });
-    },
-    [persistTrips]
-  );
-
-  const cancelBookedRide: AppStateValue['cancelBookedRide'] = useCallback(
-    (tripId: string) => {
-      setTrips((prev) => {
+      setRoutePassDailyRides((prev) => {
         const next = prev.map((item) =>
-          item.id === tripId
+          item.id === rideId
             ? {
                 ...item,
-                status: 'cancelled' as const,
                 pinCode: undefined,
-                otpStatus: 'cancelled' as const,
-                otpUnavailableReason: 'Ride cancelled; OTP invalidated.',
+                status: 'completed' as const,
+                otpStatus: 'verified' as const,
+                otpVerifiedAtIso: ts,
               }
             : item
         );
-        void persistTrips(next);
+        void persistRoutePassDailyRides(next);
         return next;
       });
     },
-    [persistTrips]
+    [persistRoutePassDailyRides, persistTrips]
   );
-  const [activePasses] = useState<ActivePass[]>(INITIAL_ACTIVE_PASSES);
-  const [walletBalanceInr] = useState<number>(1250);
-  const [walletTransactions] = useState<WalletTransaction[]>(INITIAL_WALLET_TRANSACTIONS);
-  const [paymentMethods] = useState<PaymentMethodItem[]>(RIDE_PAYMENT_METHODS);
 
-  const [notifications, setNotifications] = useState<AppNotification[]>(
-    INITIAL_NOTIFICATIONS
-  );
-  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>({
-    pushNotifications: true,
-    rideUpdates: true,
-    upcomingReminders: true,
-    driverUpdates: true,
-    paymentUpdates: true,
-    walletUpdates: true,
-    passAlerts: true,
-    promoOffers: false,
-    safetyAlerts: true,
-    channelPush: true,
-    emailNotifications: true,
-    smsNotifications: true,
-  });
-  const [selectedLanguageCode, setSelectedLanguageCode] = useState('en');
-  const [trustedContacts, setTrustedContacts] = useState<TrustedContact[]>(
-    INITIAL_TRUSTED_CONTACTS
-  );
-  const [lastSubmittedTicket, setLastSubmittedTicket] =
-    useState<SubmittedIssueTicket | null>(null);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(
-    INITIAL_CHAT_MESSAGES
-  );
+  const scheduleRoutePassDailyRides: AppStateValue['scheduleRoutePassDailyRides'] =
+    useCallback(
+      (payload) => {
+        const activeRoutePass =
+          routePasses[0] ?? INITIAL_ACTIVE_PASSES[0];
+        if (!activeRoutePass) return;
+        const vehicleName =
+          VEHICLE_CATALOG.find((v) => v.id === activeRoutePass.vehicleId)
+            ?.name ?? 'Bike';
+        const nextInstances = buildDailyRoutePassScheduleInstances(
+          activeRoutePass,
+          {
+            pickupAddress: payload.pickupAddress ?? activeRoutePass.sourceLabel,
+            dropAddress: payload.dropAddress ?? activeRoutePass.destinationLabel,
+            pickupTime: payload.pickupTime,
+            returnTime: payload.returnTime,
+            rideCount: payload.rideCount,
+            vehicleName,
+          }
+        );
+        setRoutePassDailyRides(nextInstances);
+        void persistRoutePassDailyRides(nextInstances);
+      },
+      [persistRoutePassDailyRides, routePasses]
+    );
+
+  const cancelRoutePassDailyRide: AppStateValue['cancelRoutePassDailyRide'] =
+    useCallback(
+      (rideInstanceId: string) => {
+        setRoutePassDailyRides((prev) => {
+          const next = prev.map((item) =>
+            item.id === rideInstanceId
+              ? {
+                  ...item,
+                  status: 'cancelled' as const,
+                  pinCode: undefined,
+                  otpStatus: 'cancelled' as const,
+                  otpUnavailableReason:
+                    'Scheduled Route Pass ride cancelled; OTP invalidated.',
+                }
+              : item
+          );
+          void persistRoutePassDailyRides(next);
+          return next;
+        });
+      },
+      [persistRoutePassDailyRides]
+    );
 
   const updateUserProfile = (
     updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'>
@@ -540,11 +1192,26 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         user,
         updateUserProfile,
         trips,
-        registerBookedRide,
-        refreshRideOtp,
-        markRideOtpVerified,
-        cancelBookedRide,
+        routePassDailyRides,
         activePasses,
+        activeRoutePass,
+        latestRoutePassStatus,
+        refreshRoutePasses,
+        purchaseRoutePass,
+        distancePasses: normalizedDistancePasses,
+        activeDistancePass,
+        distancePassSyncError,
+        getEligibleDistancePassForVehicle,
+        refreshDistancePasses,
+        purchaseDistancePass,
+        registerBookedRide,
+        completeBookedRide,
+        cancelBookedRide,
+        refreshRideOtp,
+        refreshRoutePassRideOtp,
+        markRideOtpVerified,
+        scheduleRoutePassDailyRides,
+        cancelRoutePassDailyRide,
         walletBalanceInr,
         walletTransactions,
         paymentMethods,

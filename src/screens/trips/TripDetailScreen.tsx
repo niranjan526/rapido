@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -7,6 +8,10 @@ import { VEHICLE_IMAGES } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import type { RootStackParamList, TripStatus } from '@/types';
+import {
+  formatScheduledDateTimeLabel,
+  routePassDailyRideToTripRecord,
+} from '@/utils/dailyOtp';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'TripDetail'>;
 
@@ -25,11 +30,37 @@ const STATUS_STYLE_MAP: Record<
  */
 export function TripDetailScreen({ navigation, route }: Props) {
   const { tripId } = route.params;
-  const { trips, refreshRideOtp } = useAppState();
+  const {
+    trips,
+    routePassDailyRides,
+    refreshRideOtp,
+    refreshRoutePassRideOtp,
+  } = useAppState();
   const [refreshingOtp, setRefreshingOtp] = useState(false);
 
-  const trip = trips.find((t) => t.id === tripId) ?? trips[0];
+  const matchedDailyRide = routePassDailyRides.find((r) => r.id === tripId);
+  const trip =
+    trips.find((t) => t.id === tripId) ??
+    (matchedDailyRide ? routePassDailyRideToTripRecord(matchedDailyRide) : undefined) ??
+    trips[0];
   const badge = STATUS_STYLE_MAP[trip.status];
+  const passCoverage = trip.passCoverage;
+  const isPassCovered = Boolean(
+    passCoverage?.coveredByDistancePass || trip.coveredByDistancePass
+  );
+  const isRoutePassRide = trip.bookingType === 'route_pass';
+  const isPartialCoverage = passCoverage?.coverageStatus === 'partially_covered';
+  const scheduleDisplay = formatScheduledDateTimeLabel({
+    scheduledDateIso: trip.scheduledDateIso,
+    scheduledTimeLabel: trip.scheduledTimeLabel,
+    journeySlot: trip.journeySlot,
+  });
+  const rideDistanceLabel =
+    typeof passCoverage?.rideDistanceKm === 'number'
+      ? `${passCoverage.rideDistanceKm} KM`
+      : typeof trip.distanceKm === 'number'
+        ? `${trip.distanceKm} KM`
+        : 'Pending live calculation';
 
   useEffect(() => {
     if (trip.status !== 'upcoming' || trip.otpStatus === 'verified') {
@@ -41,7 +72,11 @@ export function TripDetailScreen({ navigation, route }: Props) {
       if (!active) return;
       setRefreshingOtp(true);
       try {
-        await refreshRideOtp(trip.id);
+        if (matchedDailyRide) {
+          await refreshRoutePassRideOtp(trip.id);
+        } else {
+          await refreshRideOtp(trip.id);
+        }
       } finally {
         if (active) setRefreshingOtp(false);
       }
@@ -49,11 +84,21 @@ export function TripDetailScreen({ navigation, route }: Props) {
     return () => {
       active = false;
     };
-  }, [refreshRideOtp, trip.id, trip.otpStatus, trip.status]);
+  }, [
+    matchedDailyRide,
+    refreshRideOtp,
+    refreshRoutePassRideOtp,
+    trip.id,
+    trip.otpStatus,
+    trip.status,
+  ]);
 
   const handleRefreshOtp = () => {
     setRefreshingOtp(true);
-    void refreshRideOtp(trip.id).finally(() => setRefreshingOtp(false));
+    const fetcher = matchedDailyRide
+      ? refreshRoutePassRideOtp(trip.id)
+      : refreshRideOtp(trip.id);
+    void fetcher.finally(() => setRefreshingOtp(false));
   };
 
   return (
@@ -79,7 +124,7 @@ export function TripDetailScreen({ navigation, route }: Props) {
               {badge.label}
             </Text>
           </View>
-          <Text style={styles.dateText}>{trip.dateLabel}</Text>
+          <Text style={styles.dateText}>{scheduleDisplay ?? trip.dateLabel}</Text>
         </View>
 
         <RideOtpCard
@@ -97,16 +142,121 @@ export function TripDetailScreen({ navigation, route }: Props) {
           <View style={styles.paymentMetaList}>
             <View style={styles.paymentRow}>
               <FigmaIcon name="rdet-verified" width={12} height={15} />
-              <Text style={styles.paymentSuccessText}>Payment successful</Text>
+              <Text style={styles.paymentSuccessText}>
+                {isPassCovered
+                  ? isPartialCoverage
+                    ? 'Partially Covered by Distance Pass'
+                    : 'Covered by Distance Pass'
+                  : 'Payment successful'}
+              </Text>
             </View>
             <View style={styles.paymentRow}>
               <View style={styles.upiCircle}>
                 <FigmaIcon name="rdet-upi" width={12} height={12} />
               </View>
-              <Text style={styles.paymentMethodText}>Paid via PhonePe</Text>
+              <Text style={styles.paymentMethodText}>
+                {isPassCovered
+                  ? passCoverage?.passName ?? 'Distance Pass'
+                  : trip.paymentLabel ?? 'Paid via PhonePe'}
+              </Text>
             </View>
           </View>
         </View>
+
+        {/* Payment / Pass Coverage Details */}
+        {isPassCovered && passCoverage ? (
+          <View style={styles.passDetailsCard}>
+            <View style={styles.passDetailsHeader}>
+              <Text style={styles.passDetailsTitle}>Payment / Pass Details</Text>
+              <View style={styles.passCoveredBadge}>
+                <Ionicons name="checkmark-circle" size={12} color="#166534" />
+                <Text style={styles.passCoveredBadgeText}>
+                  {isPartialCoverage ? 'PARTIAL PASS COVERAGE' : 'PASS COVERED'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.passDetailRow}>
+              <Text style={styles.passDetailKey}>Booking Type</Text>
+              <Text style={styles.passDetailVal}>{passCoverage.bookingTypeLabel}</Text>
+            </View>
+            <View style={styles.passDetailRow}>
+              <Text style={styles.passDetailKey}>Coverage Status</Text>
+              <Text style={styles.passDetailValHighlight}>
+                {isPartialCoverage
+                  ? 'Partially Covered by Distance Pass'
+                  : 'Covered by Distance Pass'}
+              </Text>
+            </View>
+            <View style={styles.passDetailRow}>
+              <Text style={styles.passDetailKey}>Distance Pass</Text>
+              <Text style={styles.passDetailVal}>{passCoverage.passName}</Text>
+            </View>
+            <View style={styles.passDetailRow}>
+              <Text style={styles.passDetailKey}>Ride Distance</Text>
+              <Text style={styles.passDetailVal}>{rideDistanceLabel}</Text>
+            </View>
+            <View style={styles.passDetailRow}>
+              <Text style={styles.passDetailKey}>Distance Deducted</Text>
+              <Text style={styles.passDetailVal}>
+                {trip.status === 'cancelled'
+                  ? '0 KM (Cancelled — Not Deducted)'
+                  : trip.status === 'upcoming'
+                    ? '0 KM (Deducted upon ride completion)'
+                    : `${passCoverage.deductedDistanceKm} KM`}
+              </Text>
+            </View>
+            {isPartialCoverage &&
+            typeof passCoverage.uncoveredDistanceKm === 'number' &&
+            passCoverage.uncoveredDistanceKm > 0 ? (
+              <View style={styles.passDetailRow}>
+                <Text style={styles.passDetailKey}>Uncovered Distance</Text>
+                <Text style={styles.passDetailValDanger}>
+                  {`${passCoverage.uncoveredDistanceKm} KM`}
+                </Text>
+              </View>
+            ) : null}
+            {typeof passCoverage.remainingPassKmAfterRide === 'number' ? (
+              <View style={styles.passDetailRow}>
+                <Text style={styles.passDetailKey}>Remaining Pass Balance</Text>
+                <Text style={styles.passDetailVal}>
+                  {`${passCoverage.remainingPassKmAfterRide} KM`}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        ) : isRoutePassRide ? (
+          <View style={styles.passDetailsCard}>
+            <View style={styles.passDetailsHeader}>
+              <Text style={styles.passDetailsTitle}>Route Pass Daily Ride</Text>
+              <View style={styles.passCoveredBadge}>
+                <Ionicons name="checkmark-circle" size={12} color="#166534" />
+                <Text style={styles.passCoveredBadgeText}>DAILY OTP SCOPED</Text>
+              </View>
+            </View>
+            <View style={styles.passDetailRow}>
+              <Text style={styles.passDetailKey}>Booking Type</Text>
+              <Text style={styles.passDetailVal}>Route Pass Ride</Text>
+            </View>
+            {scheduleDisplay ? (
+              <View style={styles.passDetailRow}>
+                <Text style={styles.passDetailKey}>Scheduled Date & Time</Text>
+                <Text style={styles.passDetailVal}>{scheduleDisplay}</Text>
+              </View>
+            ) : null}
+            <View style={styles.passDetailRow}>
+              <Text style={styles.passDetailKey}>OTP Rule</Text>
+              <Text style={styles.passDetailValHighlight}>
+                Unique OTP per scheduled ride
+              </Text>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.standardTypeCard}>
+            <Text style={styles.passDetailKey}>Booking Type</Text>
+            <Text style={styles.passDetailVal}>Standard Ride (No Pass Applied)</Text>
+          </View>
+        )}
 
         <View style={styles.routeSection}>
           <Text style={styles.sectionHeading}>Trip Details</Text>
@@ -145,7 +295,7 @@ export function TripDetailScreen({ navigation, route }: Props) {
             <FigmaIcon name="rdet-dist" width={34} height={41} />
             <View style={styles.tileTextWrap}>
               <Text style={styles.tileLabel}>Distance</Text>
-              <Text style={styles.tileValue}>5.2 km</Text>
+              <Text style={styles.tileValue}>{rideDistanceLabel}</Text>
             </View>
           </View>
           <View style={styles.infoTile}>
@@ -308,6 +458,85 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     color: '#4E4633',
+  },
+  passDetailsCard: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1.5,
+    borderColor: COLORS.brandYellow,
+    borderRadius: 12,
+    padding: 16,
+    gap: 10,
+  },
+  passDetailsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#FDE68A',
+  },
+  passDetailsTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 14.5,
+    color: '#1A1C1C',
+  },
+  passCoveredBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#DCFCE7',
+    borderRadius: 9999,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  passCoveredBadgeText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 10,
+    color: '#166534',
+  },
+  passDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  passDetailKey: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12.5,
+    color: '#4E4633',
+  },
+  passDetailVal: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12.5,
+    color: '#1A1C1C',
+    textAlign: 'right',
+    flexShrink: 1,
+  },
+  passDetailValHighlight: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12.5,
+    color: '#166534',
+    textAlign: 'right',
+    flexShrink: 1,
+  },
+  passDetailValDanger: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12.5,
+    color: '#B91C1C',
+    textAlign: 'right',
+    flexShrink: 1,
+  },
+  standardTypeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: '#E2E2E2',
+    borderRadius: 12,
+    padding: 14,
   },
   routeSection: {
     gap: 12,
