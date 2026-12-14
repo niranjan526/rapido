@@ -71,128 +71,171 @@ export function RideOtpCard({
 
   return (
     <View style={styles.card}>
-      <View style={styles.topRow}>
-        <View style={styles.iconWrap}>
-          <Ionicons name="key-outline" size={18} color={COLORS.brandDarkOnYellow} />
+      {/* High-visibility Ultra Rapido Yellow Spotlight Header */}
+      <View style={styles.highlightRibbon}>
+        <View style={styles.ribbonLeft}>
+          <Ionicons name="key" size={15} color={COLORS.brandDarkOnYellow} />
+          <Text style={styles.ribbonTitle}>RIDE START OTP</Text>
         </View>
-        <View style={styles.headingCopy}>
-          <Text style={styles.heading}>
-            Share this OTP with your rider to start your ride.
-          </Text>
-          <Text style={styles.subMeta}>
-            {trip.driverName
-              ? `Assigned Rider: ${trip.driverName}${trip.vehiclePlate ? ` • ${trip.vehiclePlate}` : ''}`
-              : 'Rider assigned'}
+        <View style={styles.ribbonPill}>
+          <Text style={styles.ribbonPillText}>
+            {hasOtp
+              ? 'SHARE TO START'
+              : trip.otpStatus === 'expired'
+                ? 'EXPIRED'
+                : isRefreshing
+                  ? 'SYNCING'
+                  : 'REQUIRED'}
           </Text>
         </View>
-        {onRefreshOtp ? (
-          <Pressable
-            onPress={onRefreshOtp}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Refresh ride OTP"
-            style={({ pressed }) => [styles.refreshBtn, pressed && styles.pressed]}
-          >
-            <Ionicons
-              name="refresh"
-              size={16}
-              color={COLORS.textPrimary}
-            />
-          </Pressable>
-        ) : null}
       </View>
 
-      {hasOtp ? (
-        <>
-          <View style={styles.otpRow}>
-            <View style={styles.digitsGroup}>
-              {otpDigits.map((digit, index) => (
-                <View key={`${digit}-${index}`} style={styles.digitBox}>
-                  <Text style={styles.digitText}>{digit}</Text>
-                </View>
-              ))}
-            </View>
-
+      <View style={styles.cardBody}>
+        <View style={styles.topRow}>
+          <View style={styles.headingCopy}>
+            <Text style={styles.heading}>
+              Share this OTP with your rider to start your ride.
+            </Text>
+            <Text style={styles.subMeta}>
+              {trip.driverName
+                ? `Assigned Rider: ${trip.driverName}${trip.vehiclePlate ? ` • ${trip.vehiclePlate}` : ''}`
+                : 'Rider assigned'}
+            </Text>
+          </View>
+          {onRefreshOtp ? (
             <Pressable
-              onPress={() => void handleCopyOtp()}
+              onPress={onRefreshOtp}
+              hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel="Copy ride OTP"
-              style={({ pressed }) => [
-                styles.copyBtn,
-                copied && styles.copyBtnCopied,
-                pressed && styles.pressed,
-              ]}
+              accessibilityLabel="Refresh ride OTP"
+              style={({ pressed }) => [styles.refreshBtn, pressed && styles.pressed]}
             >
               <Ionicons
-                name={copied ? 'checkmark' : 'copy-outline'}
-                size={15}
-                color={copied ? COLORS.white : COLORS.brandDarkOnYellow}
+                name="refresh"
+                size={16}
+                color={COLORS.textPrimary}
               />
-              <Text style={[styles.copyText, copied && styles.copyTextCopied]}>
-                {copied ? 'Copied' : 'Copy OTP'}
-              </Text>
             </Pressable>
-          </View>
-
-          {trip.otpExpiresAtIso ? (
-            <Text style={styles.expiryNote}>
-              {`Valid until ${new Date(trip.otpExpiresAtIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • Never share before your rider arrives`}
-            </Text>
-          ) : (
-            <Text style={styles.expiryNote}>
-              Verify the vehicle plate before sharing your start OTP.
-            </Text>
-          )}
-        </>
-      ) : (
-        <View style={styles.unavailableBox}>
-          <View style={styles.unavailableHead}>
-            <StatusBadge
-              label={
-                trip.otpStatus === 'expired'
-                  ? 'OTP EXPIRED'
-                  : isRefreshing
-                    ? 'FETCHING OTP'
-                    : 'OTP UNAVAILABLE'
-              }
-              variant={trip.otpStatus === 'expired' ? 'cancelled' : 'pending'}
-            />
-          </View>
-          <Text style={styles.unavailableText}>
-            {trip.otpStatus === 'expired'
-              ? 'This ride OTP has expired. Tap refresh to request a new OTP from the server.'
-              : trip.otpUnavailableReason ??
-                'Ride OTP is awaiting backend generation. Start verification cannot proceed without a server-issued OTP.'}
-          </Text>
+          ) : null}
         </View>
-      )}
+
+        {hasOtp ? (
+          <>
+            <View style={styles.otpRow}>
+              <View style={styles.digitsGroup}>
+                {otpDigits.map((digit, index) => (
+                  <View key={`${digit}-${index}`} style={styles.digitBox}>
+                    <Text style={styles.digitText}>{digit}</Text>
+                  </View>
+                ))}
+              </View>
+
+              <Pressable
+                onPress={() => void handleCopyOtp()}
+                accessibilityRole="button"
+                accessibilityLabel="Copy ride OTP"
+                style={({ pressed }) => [
+                  styles.copyBtn,
+                  copied && styles.copyBtnCopied,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons
+                  name={copied ? 'checkmark' : 'copy-outline'}
+                  size={15}
+                  color={copied ? COLORS.white : COLORS.brandDarkOnYellow}
+                />
+                <Text style={[styles.copyText, copied && styles.copyTextCopied]}>
+                  {copied ? 'Copied' : 'Copy OTP'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {trip.otpExpiresAtIso ? (
+              <Text style={styles.expiryNote}>
+                {`Valid until ${new Date(trip.otpExpiresAtIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • Never share before your rider arrives`}
+              </Text>
+            ) : (
+              <Text style={styles.expiryNote}>
+                Verify the vehicle plate before sharing your start OTP.
+              </Text>
+            )}
+          </>
+        ) : (
+          <View style={styles.unavailableBox}>
+            <View style={styles.unavailableHead}>
+              <StatusBadge
+                label={
+                  trip.otpStatus === 'expired'
+                    ? 'OTP EXPIRED'
+                    : isRefreshing
+                      ? 'FETCHING OTP'
+                      : 'OTP UNAVAILABLE'
+                }
+                variant={trip.otpStatus === 'expired' ? 'cancelled' : 'pending'}
+              />
+            </View>
+            <Text style={styles.unavailableText}>
+              {trip.otpStatus === 'expired'
+                ? 'This ride OTP has expired. Tap refresh to request a new OTP from the server.'
+                : trip.otpUnavailableReason ??
+                  'Ride OTP is awaiting backend generation. Start verification cannot proceed without a server-issued OTP.'}
+            </Text>
+          </View>
+        )}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.creamTag,
-    borderWidth: 1.5,
+    backgroundColor: '#FFF9DB',
+    borderWidth: 2.5,
     borderColor: COLORS.brandYellow,
     borderRadius: RADII.lg,
+    overflow: 'hidden',
+    ...SHADOWS.buttonYellow,
+  },
+  highlightRibbon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.brandYellow,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 9,
+  },
+  ribbonLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  ribbonTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12.5,
+    letterSpacing: 0.8,
+    color: COLORS.brandDarkOnYellow,
+  },
+  ribbonPill: {
+    backgroundColor: COLORS.textPrimary,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  ribbonPillText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 10,
+    letterSpacing: 0.4,
+    color: COLORS.brandYellow,
+  },
+  cardBody: {
     padding: SPACING.lg,
     gap: SPACING.md,
-    ...SHADOWS.cardSoft,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: SPACING.sm,
-  },
-  iconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: COLORS.brandYellow,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
   },
   headingCopy: {
     flex: 1,
@@ -200,8 +243,8 @@ const styles = StyleSheet.create({
   },
   heading: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 13.5,
-    lineHeight: 19,
+    fontSize: 14,
+    lineHeight: 20,
     color: COLORS.textPrimary,
   },
   subMeta: {
@@ -215,7 +258,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: COLORS.white,
     borderWidth: 1,
-    borderColor: COLORS.borderLight,
+    borderColor: COLORS.brandYellow,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -231,16 +274,18 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   digitBox: {
-    width: 44,
-    height: 50,
+    width: 48,
+    height: 54,
     borderRadius: RADII.md,
     backgroundColor: COLORS.textPrimary,
+    borderWidth: 2,
+    borderColor: COLORS.brandYellow,
     alignItems: 'center',
     justifyContent: 'center',
   },
   digitText: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 22,
+    fontSize: 24,
     color: COLORS.brandYellow,
   },
   copyBtn: {
@@ -264,15 +309,16 @@ const styles = StyleSheet.create({
     color: COLORS.white,
   },
   expiryNote: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11,
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 11.5,
     color: COLORS.brandGoldText,
   },
   unavailableBox: {
-    backgroundColor: COLORS.white,
+    backgroundColor: '#FFFDF5',
     borderRadius: RADII.md,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: COLORS.brandYellow,
     padding: SPACING.md,
     gap: 6,
   },

@@ -97,6 +97,13 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
       />
 
       <View style={styles.content}>
+        {/* Highlighted Ride Start OTP Card right at top of booking confirmation */}
+        <RideOtpCard
+          trip={activeTrip}
+          isRefreshing={refreshingOtp}
+          onRefreshOtp={handleRefreshOtp}
+        />
+
         {/* Status Visual Graphic */}
         <SectionCard variant="cream" style={styles.heroCard}>
           <View style={styles.visualRow}>
@@ -123,13 +130,6 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
             {`Verify the rider and vehicle details when your ${vehicle.name} arrives.`}
           </Text>
         </SectionCard>
-
-        {/* Ride Start OTP Card */}
-        <RideOtpCard
-          trip={activeTrip}
-          isRefreshing={refreshingOtp}
-          onRefreshOtp={handleRefreshOtp}
-        />
 
         {/* Rider Captain Details Card */}
         <SectionCard padded={false}>
