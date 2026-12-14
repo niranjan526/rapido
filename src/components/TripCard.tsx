@@ -27,10 +27,13 @@ export function TripCard({ trip, onPress }: TripCardProps) {
   const isUpcoming = trip.status === 'upcoming';
   const statusInfo = STATUS_LABEL_MAP[trip.status];
   const passCoverage = trip.passCoverage;
+  const isRoutePass = trip.bookingType === 'route_pass';
   const isPassCovered = Boolean(
     passCoverage?.coveredByDistancePass || trip.coveredByDistancePass
   );
   const isPartialCoverage = passCoverage?.coverageStatus === 'partially_covered';
+  const showOtpBanner =
+    isUpcoming && Boolean(trip.driverName) && trip.otpStatus !== 'verified';
 
   return (
     <Pressable
@@ -45,8 +48,17 @@ export function TripCard({ trip, onPress }: TripCardProps) {
       ]}
     >
       <View style={styles.headerRow}>
-        <Text style={styles.dateText}>{trip.dateLabel}</Text>
-        <StatusBadge label={statusInfo.label} variant={statusInfo.variant} />
+        <Text style={styles.dateText} numberOfLines={1}>
+          {trip.dateLabel}
+        </Text>
+        <View style={styles.headerBadges}>
+          {isRoutePass ? (
+            <View style={styles.routePassChip}>
+              <Text style={styles.routePassChipText}>ROUTE PASS</Text>
+            </View>
+          ) : null}
+          <StatusBadge label={statusInfo.label} variant={statusInfo.variant} />
+        </View>
       </View>
 
       <View style={[styles.routeWrap, isCancelled && styles.mutedContent]}>
@@ -124,6 +136,20 @@ export function TripCard({ trip, onPress }: TripCardProps) {
         </View>
       ) : null}
 
+      {showOtpBanner ? (
+        <View style={styles.otpHighlightBanner}>
+          <View style={styles.otpBadgeIcon}>
+            <Ionicons name="key" size={13} color={COLORS.brandDarkOnYellow} />
+          </View>
+          <Text style={styles.otpHighlightText} numberOfLines={1}>
+            {trip.pinCode
+              ? `${isRoutePass ? 'Daily Route Pass OTP' : 'Ride Start OTP'}: ${trip.pinCode}`
+              : `${isRoutePass ? 'Daily Route Pass OTP' : 'Ride Start OTP'} • Tap to view`}
+          </Text>
+          <Ionicons name="chevron-forward" size={15} color={COLORS.brandGoldText} />
+        </View>
+      ) : null}
+
       <View style={[styles.footerRow, isCancelled && styles.mutedContent]}>
         <View style={styles.vehicleRow}>
           <FigmaIcon name="wallet-tx-car" width={14} height={12} color={COLORS.textSecondary} />
@@ -161,11 +187,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING.sm,
     paddingBottom: 9,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderSubtle,
   },
+  headerBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  routePassChip: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  routePassChipText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9.5,
+    color: '#755B00',
+  },
   dateText: {
+    flex: 1,
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
     fontSize: 12,
     lineHeight: 16,

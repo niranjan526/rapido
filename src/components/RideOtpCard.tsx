@@ -5,18 +5,37 @@ import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { SHADOWS } from '@/styles/shadows';
 import type { TripRecord } from '@/types';
+import { formatScheduledDateTimeLabel } from '@/utils/dailyOtp';
 import { showMobileToast } from './MobileFramePortal';
 import { StatusBadge } from './StatusBadge';
 
+type RideOtpSource = Pick<
+  TripRecord,
+  | 'id'
+  | 'status'
+  | 'driverName'
+  | 'vehiclePlate'
+  | 'pinCode'
+  | 'otpStatus'
+  | 'otpExpiresAtIso'
+  | 'otpUnavailableReason'
+  | 'bookingType'
+  | 'scheduledDateIso'
+  | 'scheduledTimeLabel'
+  | 'journeySlot'
+  | 'coveredByDistancePass'
+>;
+
 interface RideOtpCardProps {
-  trip: TripRecord;
+  trip: RideOtpSource;
   isRefreshing?: boolean;
   onRefreshOtp?: () => void;
 }
 
 /**
- * Prominent mobile-frame-safe Ride Start OTP card for Customer active booking and Trip Details.
- * Displays OTP only when assigned and awaiting ride-start verification; never fabricates a fallback OTP.
+ * Highlighted Ride Start OTP spotlight card supporting Standard, Distance Pass,
+ * and Daily Route Pass ride instances. Displays scheduled date & time alongside OTP,
+ * keeps OTP visible until verified, and never fabricates fallback OTP values.
  */
 export function RideOtpCard({
   trip,
@@ -37,6 +56,20 @@ export function RideOtpCard({
 
   const otpDigits = trip.pinCode?.trim() ? trip.pinCode.trim().split('') : [];
   const hasOtp = otpDigits.length > 0 && trip.otpStatus !== 'expired';
+  const resolvedType =
+    trip.bookingType ?? (trip.coveredByDistancePass ? 'distance_pass' : 'standard');
+  const ribbonTitle =
+    resolvedType === 'route_pass'
+      ? 'ROUTE PASS DAILY OTP'
+      : resolvedType === 'distance_pass'
+        ? 'DISTANCE PASS RIDE OTP'
+        : 'RIDE START OTP';
+
+  const scheduleLabel = formatScheduledDateTimeLabel({
+    scheduledDateIso: trip.scheduledDateIso,
+    scheduledTimeLabel: trip.scheduledTimeLabel,
+    journeySlot: trip.journeySlot,
+  });
 
   const handleCopyOtp = async () => {
     if (!trip.pinCode) return;
@@ -60,6 +93,8 @@ export function RideOtpCard({
       await Share.share({
         message: `My Ultra Rapido ride start OTP is ${code}.`,
       });
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
     } catch {
       showMobileToast({
         title: 'Share OTP Verbally',
@@ -71,11 +106,10 @@ export function RideOtpCard({
 
   return (
     <View style={styles.card}>
-      {/* High-visibility Ultra Rapido Yellow Spotlight Header */}
       <View style={styles.highlightRibbon}>
         <View style={styles.ribbonLeft}>
           <Ionicons name="key" size={15} color={COLORS.brandDarkOnYellow} />
-          <Text style={styles.ribbonTitle}>RIDE START OTP</Text>
+          <Text style={styles.ribbonTitle}>{ribbonTitle}</Text>
         </View>
         <View style={styles.ribbonPill}>
           <Text style={styles.ribbonPillText}>
@@ -96,6 +130,12 @@ export function RideOtpCard({
             <Text style={styles.heading}>
               Share this OTP with your rider to start your ride.
             </Text>
+            {scheduleLabel ? (
+              <View style={styles.schedulePill}>
+                <Ionicons name="calendar-outline" size={12} color="#755B00" />
+                <Text style={styles.scheduleText}>{scheduleLabel}</Text>
+              </View>
+            ) : null}
             <Text style={styles.subMeta}>
               {trip.driverName
                 ? `Assigned Rider: ${trip.driverName}${trip.vehiclePlate ? ` • ${trip.vehiclePlate}` : ''}`
@@ -177,7 +217,7 @@ export function RideOtpCard({
             </View>
             <Text style={styles.unavailableText}>
               {trip.otpStatus === 'expired'
-                ? 'This ride OTP has expired. Tap refresh to request a new OTP from the server.'
+                ? 'This ride OTP has expired. Tap refresh to request a fresh OTP from the server.'
                 : trip.otpUnavailableReason ??
                   'Ride OTP is awaiting backend generation. Start verification cannot proceed without a server-issued OTP.'}
             </Text>
@@ -212,8 +252,8 @@ const styles = StyleSheet.create({
   },
   ribbonTitle: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 12.5,
-    letterSpacing: 0.8,
+    fontSize: 12,
+    letterSpacing: 0.7,
     color: COLORS.brandDarkOnYellow,
   },
   ribbonPill: {
@@ -239,13 +279,30 @@ const styles = StyleSheet.create({
   },
   headingCopy: {
     flex: 1,
-    gap: 2,
+    gap: 4,
   },
   heading: {
     fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 14,
     lineHeight: 20,
     color: COLORS.textPrimary,
+  },
+  schedulePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: RADII.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  scheduleText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11,
+    color: '#755B00',
   },
   subMeta: {
     fontFamily: FONT_FAMILIES.poppinsRegular,

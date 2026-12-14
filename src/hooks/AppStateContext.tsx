@@ -28,18 +28,25 @@ import {
 import type {
   ActivePass,
   AppNotification,
+  BookingType,
   ChatMessage,
   CustomerUser,
   DistancePassRecord,
+  JourneySlot,
   PassTier,
   PaymentMethodItem,
   RidePassCoverage,
+  RoutePassDailyRide,
   SupportIssueTopic,
   TripRecord,
   TrustedContact,
   VehicleId,
   WalletTransaction,
 } from '@/types';
+import {
+  buildDailyRoutePassScheduleInstances,
+  getLocalDateIso,
+} from '@/utils/dailyOtp';
 import {
   findEligibleDistancePass,
   isDistancePass,
@@ -48,6 +55,8 @@ import {
 
 const DISTANCE_PASSES_STORAGE_KEY = 'ultra_rapido_distance_passes_v1';
 const DEDUCTED_TRIPS_STORAGE_KEY = 'ultra_rapido_pass_deducted_trips_v1';
+const ROUTE_PASS_DAILY_RIDES_STORAGE_KEY =
+  'ultra_rapido_route_pass_daily_rides_v1';
 
 export interface NotificationPrefs {
   pushNotifications: boolean;
@@ -111,31 +120,6 @@ interface AppStateValue {
   updateUserProfile: (updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'>) => void;
 
   trips: TripRecord[];
-  registerBookedRide: (payload: {
-    id: string;
-    vehicleId: VehicleId;
-    fareInr: number;
-    pickupAddress: string;
-    dropAddress: string;
-    vehicleName?: string;
-    driverName?: string;
-    assignedRiderId?: string;
-    vehiclePlate?: string;
-    paymentLabel?: string;
-    distanceKm?: number;
-    passCoverage?: RidePassCoverage;
-  }) => Promise<{ syncedWithBackend: boolean; error?: string }>;
-  refreshRideOtp: (tripId: string) => Promise<RideOtpDetails>;
-  markRideOtpVerified: (tripId: string, verifiedAtIso?: string) => void;
-  completeBookedRide: (payload: {
-    tripId: string;
-    actualDistanceKm?: number;
-  }) => Promise<{
-    deductedDistanceKm: number;
-    syncedWithBackend: boolean;
-    error?: string;
-  }>;
-  cancelBookedRide: (tripId: string, reason?: string) => Promise<void>;
   activePasses: ActivePass[];
   distancePasses: DistancePassRecord[];
   activeDistancePass: DistancePassRecord | undefined;
@@ -149,6 +133,46 @@ interface AppStateValue {
     kmLimit: number;
     paymentMethodId: string;
   }) => Promise<{ ok: boolean; pass?: DistancePassRecord; error?: string }>;
+  registerBookedRide: (payload: {
+    id: string;
+    vehicleId: VehicleId;
+    fareInr: number;
+    pickupAddress: string;
+    dropAddress: string;
+    vehicleName?: string;
+    driverName?: string;
+    assignedRiderId?: string;
+    vehiclePlate?: string;
+    paymentLabel?: string;
+    bookingType?: BookingType;
+    passId?: string;
+    scheduledDateIso?: string;
+    scheduledTimeLabel?: string;
+    journeySlot?: JourneySlot;
+    distanceKm?: number;
+    passCoverage?: RidePassCoverage;
+  }) => Promise<{ syncedWithBackend: boolean; error?: string }>;
+  routePassDailyRides: RoutePassDailyRide[];
+  refreshRideOtp: (tripId: string) => Promise<RideOtpDetails>;
+  refreshRoutePassRideOtp: (rideInstanceId: string) => Promise<RideOtpDetails>;
+  markRideOtpVerified: (rideId: string, verifiedAtIso?: string) => void;
+  scheduleRoutePassDailyRides: (payload: {
+    pickupAddress?: string;
+    dropAddress?: string;
+    pickupTime: string;
+    returnTime?: string;
+    rideCount: 1 | 2;
+  }) => void;
+  cancelRoutePassDailyRide: (rideInstanceId: string) => void;
+  completeBookedRide: (payload: {
+    tripId: string;
+    actualDistanceKm?: number;
+  }) => Promise<{
+    deductedDistanceKm: number;
+    syncedWithBackend: boolean;
+    error?: string;
+  }>;
+  cancelBookedRide: (tripId: string, reason?: string) => Promise<void>;
   walletBalanceInr: number;
   walletTransactions: WalletTransaction[];
   paymentMethods: PaymentMethodItem[];
@@ -212,6 +236,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<CustomerUser>(INITIAL_CUSTOMER_USER);
   const [trips, setTrips] = useState<TripRecord[]>(INITIAL_TRIPS);
   const [routePasses] = useState<ActivePass[]>(INITIAL_ACTIVE_PASSES);
+  const [routePassDailyRides, setRoutePassDailyRides] = useState<RoutePassDailyRide[]>(
+    () => {
+      const primaryRoutePass = INITIAL_ACTIVE_PASSES[0];
+      if (!primaryRoutePass) return [];
+      const vehicleName =
+        VEHICLE_CATALOG.find((v) => v.id === primaryRoutePass.vehicleId)?.name ??
+        'Bike';
+      return buildDailyRoutePassScheduleInstances(primaryRoutePass, {
+        pickupAddress: primaryRoutePass.sourceLabel,
+        dropAddress: primaryRoutePass.destinationLabel,
+        pickupTime: '10:30 AM',
+        rideCount: 1,
+        vehicleName,
+      });
+    }
+  );
   const [distancePasses, setDistancePasses] = useState<DistancePassRecord[]>([]);
   const [distancePassSyncError, setDistancePassSyncError] = useState<string | null>(
     null
@@ -286,6 +326,20 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const persistRoutePassDailyRides = useCallback(
+    async (nextRides: RoutePassDailyRide[]) => {
+      try {
+        await AsyncStorage.setItem(
+          ROUTE_PASS_DAILY_RIDES_STORAGE_KEY,
+          JSON.stringify(nextRides)
+        );
+      } catch {
+        // Ignore storage persistence errors.
+      }
+    },
+    []
+  );
+
   const refreshDistancePasses = useCallback(async () => {
     if (!backendConfig.isConfigured) {
       setDistancePassSyncError(
@@ -315,12 +369,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       try {
-        const [sessionRaw, tripsRaw, passesRaw, deductedRaw] = await Promise.all([
-          AsyncStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY),
-          AsyncStorage.getItem(CUSTOMER_TRIPS_STORAGE_KEY),
-          AsyncStorage.getItem(DISTANCE_PASSES_STORAGE_KEY),
-          AsyncStorage.getItem(DEDUCTED_TRIPS_STORAGE_KEY),
-        ]);
+        const [sessionRaw, tripsRaw, passesRaw, deductedRaw, dailyRidesRaw] =
+          await Promise.all([
+            AsyncStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY),
+            AsyncStorage.getItem(CUSTOMER_TRIPS_STORAGE_KEY),
+            AsyncStorage.getItem(DISTANCE_PASSES_STORAGE_KEY),
+            AsyncStorage.getItem(DEDUCTED_TRIPS_STORAGE_KEY),
+            AsyncStorage.getItem(ROUTE_PASS_DAILY_RIDES_STORAGE_KEY),
+          ]);
         if (!active) return;
         if (tripsRaw) {
           const parsedTrips = JSON.parse(tripsRaw) as TripRecord[];
@@ -342,6 +398,25 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
             setProcessedDeductionTripIds(parsedIds);
           }
         }
+        if (dailyRidesRaw) {
+          const parsedDaily = JSON.parse(dailyRidesRaw) as RoutePassDailyRide[];
+          if (Array.isArray(parsedDaily) && parsedDaily.length > 0) {
+            const todayIso = getLocalDateIso();
+            // Do not carry over unverified yesterday OTPs as active for today
+            const sanitized = parsedDaily.map((item) =>
+              item.scheduledDateIso < todayIso && item.otpStatus === 'active'
+                ? {
+                    ...item,
+                    pinCode: undefined,
+                    otpStatus: 'expired' as const,
+                    otpUnavailableReason:
+                      'Previous day OTP expired automatically.',
+                  }
+                : item
+            );
+            setRoutePassDailyRides(sanitized);
+          }
+        }
         if (sessionRaw) {
           const parsed = JSON.parse(sessionRaw) as Partial<PersistedCustomerSession>;
           if (parsed.isAuthenticated && parsed.user) {
@@ -359,13 +434,27 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
       if (active) {
         await refreshDistancePasses();
+        if (backendConfig.isConfigured && INITIAL_ACTIVE_PASSES[0]) {
+          try {
+            const serverDaily = await rideOtpService.fetchRoutePassDailyRides(
+              INITIAL_ACTIVE_PASSES[0].id,
+              getLocalDateIso()
+            );
+            if (active && Array.isArray(serverDaily) && serverDaily.length > 0) {
+              setRoutePassDailyRides(serverDaily);
+              void persistRoutePassDailyRides(serverDaily);
+            }
+          } catch {
+            // Keep existing schedule without fabricating backend OTPs.
+          }
+        }
       }
     })();
 
     return () => {
       active = false;
     };
-  }, [refreshDistancePasses]);
+  }, [persistRoutePassDailyRides, refreshDistancePasses]);
 
   const persistSession = async (
     nextUser: CustomerUser,
@@ -523,62 +612,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [persistDistancePasses]
   );
 
-  const refreshRideOtp: AppStateValue['refreshRideOtp'] = useCallback(
-    async (tripId: string) => {
-      const details = await rideOtpService.fetchCustomerRideOtp(tripId);
-      setTrips((prev) => {
-        const next = prev.map((item) => {
-          if (item.id !== tripId) return item;
-          if (item.status === 'cancelled' || item.status === 'completed') {
-            return { ...item, pinCode: undefined, otpStatus: 'cancelled' as const };
-          }
-          if (details.status === 'verified') {
-            return {
-              ...item,
-              pinCode: undefined,
-              otpStatus: 'verified' as const,
-              otpVerifiedAtIso: details.verifiedAtIso,
-            };
-          }
-          return {
-            ...item,
-            pinCode: details.otpCode ?? undefined,
-            otpStatus: details.status,
-            otpExpiresAtIso: details.expiresAtIso,
-            otpVerifiedAtIso: details.verifiedAtIso,
-            otpUnavailableReason: details.unavailableReason,
-            driverName: details.assignedRiderName ?? item.driverName,
-            assignedRiderId: details.assignedRiderId ?? item.assignedRiderId,
-          };
-        });
-        void persistTrips(next);
-        return next;
-      });
-      return details;
-    },
-    [persistTrips]
-  );
-
-  const markRideOtpVerified: AppStateValue['markRideOtpVerified'] = useCallback(
-    (tripId: string, verifiedAtIso?: string) => {
-      setTrips((prev) => {
-        const next = prev.map((item) =>
-          item.id === tripId
-            ? {
-                ...item,
-                pinCode: undefined,
-                otpStatus: 'verified' as const,
-                otpVerifiedAtIso: verifiedAtIso ?? new Date().toISOString(),
-              }
-            : item
-        );
-        void persistTrips(next);
-        return next;
-      });
-    },
-    [persistTrips]
-  );
-
   const registerBookedRide: AppStateValue['registerBookedRide'] = useCallback(
     async (payload) => {
       const eligiblePass = findEligibleDistancePass(
@@ -637,6 +670,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         payload.vehicleName ??
         VEHICLE_CATALOG.find((v) => v.id === payload.vehicleId)?.name ??
         'Ride';
+      const resolvedBookingType: BookingType = effectiveCoverage?.coveredByDistancePass
+        ? 'distance_pass'
+        : payload.bookingType ?? 'standard';
       const localRecord: TripRecord = {
         id: payload.id,
         dateLabel: `Today, ${formatNowTime()}`,
@@ -651,11 +687,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
             ? effectiveCoverage.uncoveredFareInr
             : payload.fareInr,
         status: 'upcoming',
+        bookingType: resolvedBookingType,
+        passId: effectiveCoverage?.passId ?? payload.passId,
+        scheduledDateIso: payload.scheduledDateIso ?? getLocalDateIso(),
+        scheduledTimeLabel: payload.scheduledTimeLabel ?? formatNowTime(),
+        journeySlot: payload.journeySlot,
         driverName: payload.driverName ?? 'Rajesh Kumar',
         assignedRiderId: payload.assignedRiderId ?? 'cap-1',
         vehiclePlate: payload.vehiclePlate ?? 'AP 30 UR 4829',
         otpStatus: 'unavailable',
-        otpUnavailableReason: 'Fetching ride OTP from backend...',
+        otpUnavailableReason:
+          'Ride OTP requires backend generation (EXPO_PUBLIC_API_BASE_URL is not configured).',
         distanceKm: payload.distanceKm,
         paymentLabel: effectiveCoverage?.coveredByDistancePass
           ? 'Distance Pass'
@@ -804,6 +846,187 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [persistTrips]
   );
 
+  const refreshRideOtp: AppStateValue['refreshRideOtp'] = useCallback(
+    async (tripId: string) => {
+      const target = trips.find((item) => item.id === tripId);
+      const details = await rideOtpService.fetchCustomerRideOtp({
+        rideId: tripId,
+        bookingType:
+          target?.bookingType ??
+          (target?.coveredByDistancePass ? 'distance_pass' : 'standard'),
+        passId: target?.passId ?? target?.passCoverage?.passId,
+        scheduledDateIso: target?.scheduledDateIso,
+        scheduledTimeLabel: target?.scheduledTimeLabel,
+        journeySlot: target?.journeySlot,
+      });
+
+      setTrips((prev) => {
+        const next = prev.map((item) => {
+          if (item.id !== tripId) return item;
+          if (item.status === 'cancelled' || item.status === 'completed') {
+            return { ...item, pinCode: undefined, otpStatus: 'cancelled' as const };
+          }
+          if (details.status === 'verified') {
+            return {
+              ...item,
+              pinCode: undefined,
+              otpStatus: 'verified' as const,
+              otpVerifiedAtIso: details.verifiedAtIso,
+            };
+          }
+          return {
+            ...item,
+            pinCode: details.otpCode ?? undefined,
+            otpStatus: details.status,
+            otpExpiresAtIso: details.expiresAtIso,
+            otpVerifiedAtIso: details.verifiedAtIso,
+            otpUnavailableReason: details.unavailableReason,
+            driverName: details.assignedRiderName ?? item.driverName,
+            assignedRiderId: details.assignedRiderId ?? item.assignedRiderId,
+          };
+        });
+        void persistTrips(next);
+        return next;
+      });
+      return details;
+    },
+    [persistTrips, trips]
+  );
+
+  const refreshRoutePassRideOtp: AppStateValue['refreshRoutePassRideOtp'] =
+    useCallback(
+      async (rideInstanceId: string) => {
+        const target = routePassDailyRides.find(
+          (item) => item.id === rideInstanceId
+        );
+        const details = await rideOtpService.fetchCustomerRideOtp({
+          rideId: rideInstanceId,
+          bookingType: 'route_pass',
+          passId: target?.passId,
+          scheduledDateIso: target?.scheduledDateIso,
+          scheduledTimeLabel: target?.scheduledTimeLabel,
+          journeySlot: target?.journeySlot,
+        });
+
+        setRoutePassDailyRides((prev) => {
+          const next = prev.map((item) => {
+            if (item.id !== rideInstanceId) return item;
+            if (item.status === 'cancelled' || item.status === 'completed') {
+              return { ...item, pinCode: undefined, otpStatus: 'cancelled' as const };
+            }
+            if (details.status === 'verified') {
+              return {
+                ...item,
+                pinCode: undefined,
+                otpStatus: 'verified' as const,
+                otpVerifiedAtIso: details.verifiedAtIso,
+              };
+            }
+            return {
+              ...item,
+              pinCode: details.otpCode ?? undefined,
+              otpStatus: details.status,
+              otpExpiresAtIso: details.expiresAtIso,
+              otpVerifiedAtIso: details.verifiedAtIso,
+              otpUnavailableReason: details.unavailableReason,
+              driverName: details.assignedRiderName ?? item.driverName,
+              assignedRiderId: details.assignedRiderId ?? item.assignedRiderId,
+            };
+          });
+          void persistRoutePassDailyRides(next);
+          return next;
+        });
+
+        return details;
+      },
+      [persistRoutePassDailyRides, routePassDailyRides]
+    );
+
+  const markRideOtpVerified: AppStateValue['markRideOtpVerified'] = useCallback(
+    (rideId: string, verifiedAtIso?: string) => {
+      const ts = verifiedAtIso ?? new Date().toISOString();
+      setTrips((prev) => {
+        const next = prev.map((item) =>
+          item.id === rideId
+            ? {
+                ...item,
+                pinCode: undefined,
+                otpStatus: 'verified' as const,
+                otpVerifiedAtIso: ts,
+              }
+            : item
+        );
+        void persistTrips(next);
+        return next;
+      });
+      setRoutePassDailyRides((prev) => {
+        const next = prev.map((item) =>
+          item.id === rideId
+            ? {
+                ...item,
+                pinCode: undefined,
+                status: 'completed' as const,
+                otpStatus: 'verified' as const,
+                otpVerifiedAtIso: ts,
+              }
+            : item
+        );
+        void persistRoutePassDailyRides(next);
+        return next;
+      });
+    },
+    [persistRoutePassDailyRides, persistTrips]
+  );
+
+  const scheduleRoutePassDailyRides: AppStateValue['scheduleRoutePassDailyRides'] =
+    useCallback(
+      (payload) => {
+        const activeRoutePass =
+          routePasses[0] ?? INITIAL_ACTIVE_PASSES[0];
+        if (!activeRoutePass) return;
+        const vehicleName =
+          VEHICLE_CATALOG.find((v) => v.id === activeRoutePass.vehicleId)
+            ?.name ?? 'Bike';
+        const nextInstances = buildDailyRoutePassScheduleInstances(
+          activeRoutePass,
+          {
+            pickupAddress: payload.pickupAddress ?? activeRoutePass.sourceLabel,
+            dropAddress: payload.dropAddress ?? activeRoutePass.destinationLabel,
+            pickupTime: payload.pickupTime,
+            returnTime: payload.returnTime,
+            rideCount: payload.rideCount,
+            vehicleName,
+          }
+        );
+        setRoutePassDailyRides(nextInstances);
+        void persistRoutePassDailyRides(nextInstances);
+      },
+      [persistRoutePassDailyRides, routePasses]
+    );
+
+  const cancelRoutePassDailyRide: AppStateValue['cancelRoutePassDailyRide'] =
+    useCallback(
+      (rideInstanceId: string) => {
+        setRoutePassDailyRides((prev) => {
+          const next = prev.map((item) =>
+            item.id === rideInstanceId
+              ? {
+                  ...item,
+                  status: 'cancelled' as const,
+                  pinCode: undefined,
+                  otpStatus: 'cancelled' as const,
+                  otpUnavailableReason:
+                    'Scheduled Route Pass ride cancelled; OTP invalidated.',
+                }
+              : item
+          );
+          void persistRoutePassDailyRides(next);
+          return next;
+        });
+      },
+      [persistRoutePassDailyRides]
+    );
+
   const updateUserProfile = (
     updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'>
   ) => {
@@ -893,11 +1116,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         user,
         updateUserProfile,
         trips,
-        registerBookedRide,
-        refreshRideOtp,
-        markRideOtpVerified,
-        completeBookedRide,
-        cancelBookedRide,
+        routePassDailyRides,
         activePasses,
         distancePasses: normalizedDistancePasses,
         activeDistancePass,
@@ -905,6 +1124,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         getEligibleDistancePassForVehicle,
         refreshDistancePasses,
         purchaseDistancePass,
+        registerBookedRide,
+        completeBookedRide,
+        cancelBookedRide,
+        refreshRideOtp,
+        refreshRoutePassRideOtp,
+        markRideOtpVerified,
+        scheduleRoutePassDailyRides,
+        cancelRoutePassDailyRide,
         walletBalanceInr,
         walletTransactions,
         paymentMethods,

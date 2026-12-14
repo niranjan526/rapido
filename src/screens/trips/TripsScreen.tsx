@@ -10,6 +10,7 @@ import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { MainTabParamList, RootStackParamList, TripStatus } from '@/types';
+import { routePassDailyRideToTripRecord } from '@/utils/dailyOtp';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'TripsTab'>,
@@ -30,11 +31,21 @@ const FILTERS: { key: FilterKey; label: string }[] = [
  */
 export function TripsScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { trips } = useAppState();
+  const { trips, routePassDailyRides } = useAppState();
   const [filter, setFilter] = useState<FilterKey>('all');
 
+  const routePassTripIds = new Set(trips.map((item) => item.id));
+  const combinedTrips = [
+    ...routePassDailyRides
+      .filter((r) => !routePassTripIds.has(r.id))
+      .map(routePassDailyRideToTripRecord),
+    ...trips,
+  ];
+
   const filteredTrips =
-    filter === 'all' ? trips : trips.filter((item) => item.status === filter);
+    filter === 'all'
+      ? combinedTrips
+      : combinedTrips.filter((item) => item.status === filter);
 
   return (
       <ScreenContainer scrollable backgroundColor="#FBF9F9" edges={['top']}>

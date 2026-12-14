@@ -11,6 +11,7 @@ import {
   SelectableChip,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import { useBookingState } from '@/hooks/BookingContext';
 import type { RootStackParamList } from '@/types';
 
@@ -37,6 +38,7 @@ const RIDE_COUNTS = ['1 Ride', '2 Rides'] as const;
  */
 export function RideScheduleOptionsScreen({ navigation, route }: Props) {
   const { scheduledTime, setScheduledTime } = useBookingState();
+  const { scheduleRoutePassDailyRides } = useAppState();
   const [rideMode, setRideMode] =
     useState<(typeof RIDE_MODES)[number]['key']>('one_way');
   const [selectedTime, setSelectedTime] = useState(
@@ -46,6 +48,11 @@ export function RideScheduleOptionsScreen({ navigation, route }: Props) {
 
   const handleApply = () => {
     setScheduledTime(selectedTime);
+    scheduleRoutePassDailyRides({
+      pickupTime: selectedTime,
+      returnTime: selectedTime === '05:30 PM' ? '08:30 AM' : '05:30 PM',
+      rideCount: selectedCount === '2 Rides' || rideMode === 'round_trip' ? 2 : 1,
+    });
     navigation.goBack();
   };
 

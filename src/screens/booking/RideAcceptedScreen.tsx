@@ -15,6 +15,7 @@ import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import type { RootStackParamList, TripRecord } from '@/types';
+import { getLocalDateIso } from '@/utils/dailyOtp';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideAccepted'>;
 
@@ -36,6 +37,7 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
   } = route.params;
   const { trips, refreshRideOtp } = useAppState();
   const [refreshingOtp, setRefreshingOtp] = useState(false);
+
   const vehicle =
     VEHICLE_CATALOG.find((v) => v.id === vehicleId) ?? VEHICLE_CATALOG[2];
 
@@ -48,9 +50,16 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
     vehicleId,
     fareInr,
     status: 'upcoming',
+    bookingType: passCoverage?.coveredByDistancePass
+      ? 'distance_pass'
+      : 'standard',
+    passId: passCoverage?.passId,
+    scheduledDateIso: getLocalDateIso(),
     driverName: 'Rajesh Kumar',
     vehiclePlate: 'AP 30 UR 4829',
     otpStatus: 'unavailable',
+    coveredByDistancePass: Boolean(passCoverage?.coveredByDistancePass),
+    passCoverage,
   };
 
   useEffect(() => {
