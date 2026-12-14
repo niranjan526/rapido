@@ -93,8 +93,13 @@ export interface TripRecord {
   fareInr: number;
   status: TripStatus;
   driverName?: string;
+  assignedRiderId?: string;
   vehiclePlate?: string;
   pinCode?: string;
+  otpStatus?: 'active' | 'verified' | 'expired' | 'locked' | 'cancelled' | 'reassigned' | 'unavailable';
+  otpExpiresAtIso?: string;
+  otpVerifiedAtIso?: string;
+  otpUnavailableReason?: string;
 }
 
 export interface TrustedContact {

@@ -1,8 +1,8 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { FigmaIcon, ScreenContainer } from '@/components';
+import { FigmaIcon, RideOtpCard, ScreenContainer } from '@/components';
 import { VEHICLE_IMAGES } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
@@ -25,10 +25,36 @@ const STATUS_STYLE_MAP: Record<
  */
 export function TripDetailScreen({ navigation, route }: Props) {
   const { tripId } = route.params;
-  const { trips } = useAppState();
+  const { trips, refreshRideOtp } = useAppState();
+  const [refreshingOtp, setRefreshingOtp] = useState(false);
 
   const trip = trips.find((t) => t.id === tripId) ?? trips[0];
   const badge = STATUS_STYLE_MAP[trip.status];
+
+  useEffect(() => {
+    if (trip.status !== 'upcoming' || trip.otpStatus === 'verified') {
+      return;
+    }
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setRefreshingOtp(true);
+      try {
+        await refreshRideOtp(trip.id);
+      } finally {
+        if (active) setRefreshingOtp(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [refreshRideOtp, trip.id, trip.otpStatus, trip.status]);
+
+  const handleRefreshOtp = () => {
+    setRefreshingOtp(true);
+    void refreshRideOtp(trip.id).finally(() => setRefreshingOtp(false));
+  };
 
   return (
     <ScreenContainer scrollable backgroundColor="#F9F9F9" edges={['top', 'bottom']}>
@@ -55,6 +81,12 @@ export function TripDetailScreen({ navigation, route }: Props) {
           </View>
           <Text style={styles.dateText}>{trip.dateLabel}</Text>
         </View>
+
+        <RideOtpCard
+          trip={trip}
+          isRefreshing={refreshingOtp}
+          onRefreshOtp={handleRefreshOtp}
+        />
 
         <View style={styles.fareCard}>
           <View style={styles.fareTopRow}>

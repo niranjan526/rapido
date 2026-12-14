@@ -1,18 +1,20 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   AppHeader,
   PrimaryButton,
+  RideOtpCard,
   ScreenContainer,
   SectionCard,
   StatusBadge,
 } from '@/components';
 import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
-import type { RootStackParamList } from '@/types';
+import { useAppState } from '@/hooks/AppStateContext';
+import type { RootStackParamList, TripRecord } from '@/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideAccepted'>;
 
@@ -24,8 +26,47 @@ const CAPTAIN_IMG = require('../../../assets/images/captain-lalith.png');
 export function RideAcceptedScreen({ navigation, route }: Props) {
   const { tripId, vehicleId, fareInr, pickupAddress, dropAddress, paymentLabel } =
     route.params;
+  const { trips, refreshRideOtp } = useAppState();
+  const [refreshingOtp, setRefreshingOtp] = useState(false);
+
   const vehicle =
     VEHICLE_CATALOG.find((v) => v.id === vehicleId) ?? VEHICLE_CATALOG[2];
+
+  const activeTrip: TripRecord = trips.find((t) => t.id === tripId) ?? {
+    id: tripId,
+    dateLabel: 'Today',
+    pickupAddress,
+    dropAddress,
+    vehicleName: vehicle.name,
+    vehicleId,
+    fareInr,
+    status: 'upcoming',
+    driverName: 'Rajesh Kumar',
+    vehiclePlate: 'AP 30 UR 4829',
+    otpStatus: 'unavailable',
+  };
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setRefreshingOtp(true);
+      try {
+        await refreshRideOtp(tripId);
+      } finally {
+        if (active) setRefreshingOtp(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [refreshRideOtp, tripId]);
+
+  const handleRefreshOtp = () => {
+    setRefreshingOtp(true);
+    void refreshRideOtp(tripId).finally(() => setRefreshingOtp(false));
+  };
 
   const infoItems = [
     { label: 'Pickup', value: pickupAddress, icon: 'radio-button-on' as const },
@@ -79,9 +120,16 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
 
           <Text style={styles.headline}>Captain is on the way</Text>
           <Text style={styles.subheadline}>
-            {`Share PIN 4829 with your captain when your ${vehicle.name} arrives.`}
+            {`Verify the rider and vehicle details when your ${vehicle.name} arrives.`}
           </Text>
         </SectionCard>
+
+        {/* Ride Start OTP Card */}
+        <RideOtpCard
+          trip={activeTrip}
+          isRefreshing={refreshingOtp}
+          onRefreshOtp={handleRefreshOtp}
+        />
 
         {/* Rider Captain Details Card */}
         <SectionCard padded={false}>
@@ -94,7 +142,9 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
                 <Image source={CAPTAIN_IMG} style={styles.captainSmallImg} resizeMode="cover" />
               </View>
               <View style={styles.captainInfo}>
-                <Text style={styles.captainName}>Rajesh Kumar</Text>
+                <Text style={styles.captainName}>
+                  {activeTrip.driverName || 'Rajesh Kumar'}
+                </Text>
                 <View style={styles.ratingChip}>
                   <Ionicons name="star" size={12} color={COLORS.brandYellow} />
                   <Text style={styles.ratingText}>4.9 • 1,420 rides</Text>
@@ -111,7 +161,9 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
             </View>
 
             <View style={styles.plateCol}>
-              <Text style={styles.plateText}>AP 30 UR 4829</Text>
+              <Text style={styles.plateText}>
+                {activeTrip.vehiclePlate || 'AP 30 UR 4829'}
+              </Text>
               <Text style={styles.modelText}>{vehicle.name}</Text>
             </View>
           </View>
