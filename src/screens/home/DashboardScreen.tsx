@@ -18,9 +18,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   DistancePassBanner,
   FigmaIcon,
-  RideOtpCard,
+  RoutePassBanner,
   showMobileAlert,
-  StatusBadge,
 } from '@/components';
 import {
   EXPLORE_CATEGORIES,
@@ -59,6 +58,8 @@ export function DashboardScreen({ navigation }: Props) {
   const {
     activeDistancePass,
     distancePassSyncError,
+    activeRoutePass,
+    latestRoutePassStatus,
     routePassDailyRides,
     refreshRoutePassRideOtp,
     cancelRoutePassDailyRide,
@@ -77,7 +78,6 @@ export function DashboardScreen({ navigation }: Props) {
     setPromoApplied,
   } = useBookingState();
 
-  const [scheduleExpanded, setScheduleExpanded] = useState(true);
   const [promoDismissed, setPromoDismissed] = useState(false);
 
   const openDestinationSearch = (focusField: 'pickup' | 'drop') => {
@@ -276,85 +276,35 @@ export function DashboardScreen({ navigation }: Props) {
             onViewUsagePress={() => navigation.navigate('PassUsage')}
           />
 
-          {/* Pass Exclusive Scheduled Ride Card */}
-          {scheduledActive ? (
-            <View style={styles.passCard}>
-              <View style={styles.passTopBadges}>
-                <StatusBadge label="PASS EXCLUSIVE" variant="passExclusive" />
-                <Text style={styles.passBenefitLabel}>Active Pass Benefit</Text>
-              </View>
-
-              <View style={styles.passContentRow}>
-                <View style={styles.passClockBadge}>
-                  <FigmaIcon name="dash-clock" width={20} height={20} color="#17233C" />
-                </View>
-                <View style={styles.passTextWrap}>
-                  <View style={styles.passTitleRow}>
-                    <Text style={styles.passTitle}>
-                      {`Scheduled with Ultra Pass (${scheduledTime})`}
-                    </Text>
-                    <Pressable
-                      onPress={() => setScheduleExpanded((prev) => !prev)}
-                      hitSlop={8}
-                    >
-                      <Ionicons
-                        name={scheduleExpanded ? 'chevron-up' : 'chevron-down'}
-                        size={18}
-                        color={COLORS.textMuted}
-                      />
-                    </Pressable>
-                  </View>
-                  {scheduleExpanded ? (
-                    <Text style={styles.passDescription}>
-                      This scheduled ride feature is available exclusively for pass
-                      holders. Each daily ride receives a unique OTP valid only
-                      for its scheduled date and trip.
-                    </Text>
-                  ) : null}
-                </View>
-              </View>
-
-              {todayRoutePassRides.length > 0 ? (
-                <View style={styles.dailyOtpStack}>
-                  {todayRoutePassRides.map((dailyRide) => (
-                    <RideOtpCard
-                      key={dailyRide.id}
-                      trip={dailyRide}
-                      isRefreshing={refreshingDailyOtpId === dailyRide.id}
-                      onRefreshOtp={() => {
-                        setRefreshingDailyOtpId(dailyRide.id);
-                        void refreshRoutePassRideOtp(dailyRide.id).finally(() =>
-                          setRefreshingDailyOtpId(null)
-                        );
-                      }}
-                    />
-                  ))}
-                </View>
-              ) : null}
-
-              <View style={styles.passActionsBar}>
-                <Pressable
-                  onPress={() =>
-                    navigation.navigate('RideScheduleOptions', {
-                      initialTime: scheduledTime,
-                    })
-                  }
-                  style={styles.passActionBtn}
-                >
-                  <FigmaIcon name="dash-clock" width={14} height={14} color="#17233C" />
-                  <Text style={styles.passActionBold}>Change Time</Text>
-                </Pressable>
-                <View style={styles.passVerticalDivider} />
-                <Pressable
-                  onPress={handleCancelScheduled}
-                  style={styles.passActionBtn}
-                >
-                  <FigmaIcon name="dash-cancel" width={14} height={14} />
-                  <Text style={styles.passActionMuted}>Cancel Ride</Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : null}
+          {/* Conditional Active Route Pass Card or Choose Route Pass CTA */}
+          <RoutePassBanner
+            activeRoutePass={activeRoutePass}
+            latestRoutePassStatus={latestRoutePassStatus}
+            scheduledTime={scheduledTime}
+            scheduledActive={scheduledActive}
+            todayRoutePassRides={todayRoutePassRides}
+            refreshingDailyOtpId={refreshingDailyOtpId}
+            onRefreshDailyOtp={(rideId) => {
+              setRefreshingDailyOtpId(rideId);
+              void refreshRoutePassRideOtp(rideId).finally(() =>
+                setRefreshingDailyOtpId(null)
+              );
+            }}
+            onChooseRoutePass={() =>
+              navigation.navigate('PassConfig', {
+                tier: 'daily',
+                vehicleId: 'bike',
+                passType: 'route',
+                ridePref: 'self',
+              })
+            }
+            onChangeTime={() =>
+              navigation.navigate('RideScheduleOptions', {
+                initialTime: scheduledTime,
+              })
+            }
+            onCancelScheduled={handleCancelScheduled}
+          />
 
           {/* Popular Places */}
           <View style={styles.sectionBlock}>

@@ -88,6 +88,9 @@ export interface ActivePass {
   activatedAtIso?: string;
   validUntilIso: string;
   savingsInr: number;
+  benefitsSummary?: string;
+  scheduledTimeLabel?: string;
+  hasUnlimitedRides?: boolean;
   totalKm?: number;
   usedKm?: number;
   remainingKm?: number;
