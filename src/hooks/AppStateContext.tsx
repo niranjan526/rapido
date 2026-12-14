@@ -24,6 +24,7 @@ import {
   backendConfig,
   distancePassService,
   rideOtpService,
+  routePassService,
 } from '@/services/backendContract';
 import type {
   ActivePass,
@@ -53,8 +54,15 @@ import {
   normalizeDistancePass,
 } from '@/utils/distancePass';
 
+import {
+  deriveRoutePassStatus,
+  findActiveRoutePass,
+  isRoutePass,
+} from '@/utils/routePass';
+
 const TRIPS_STORAGE_KEY = 'ultra_rapido_dashboard_trips_v1';
 const DISTANCE_PASSES_STORAGE_KEY = 'ultra_rapido_distance_passes_v1';
+const ROUTE_PASSES_STORAGE_KEY = 'ultra_rapido_route_passes_v1';
 const DEDUCTED_TRIPS_STORAGE_KEY = 'ultra_rapido_pass_deducted_trips_v1';
 const ROUTE_PASS_DAILY_RIDES_STORAGE_KEY =
   'ultra_rapido_route_pass_daily_rides_v1';
@@ -88,6 +96,18 @@ interface AppStateValue {
 
   trips: TripRecord[];
   activePasses: ActivePass[];
+  activeRoutePass: ActivePass | undefined;
+  latestRoutePassStatus: 'ACTIVE' | 'EXPIRED' | 'EXHAUSTED' | 'INACTIVE' | undefined;
+  refreshRoutePasses: () => Promise<void>;
+  purchaseRoutePass: (payload: {
+    planId: string;
+    tier: PassTier;
+    vehicleId: VehicleId;
+    paymentMethodId: string;
+    pickupAddress?: string;
+    dropAddress?: string;
+    scheduledTimeLabel?: string;
+  }) => Promise<{ ok: boolean; pass?: ActivePass; error?: string }>;
   distancePasses: DistancePassRecord[];
   activeDistancePass: DistancePassRecord | undefined;
   distancePassSyncError: string | null;
@@ -193,22 +213,9 @@ function buildAssistantReply(input: string): string {
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<CustomerUser>(INITIAL_CUSTOMER_USER);
   const [trips, setTrips] = useState<TripRecord[]>(INITIAL_TRIPS);
-  const [routePasses] = useState<ActivePass[]>(INITIAL_ACTIVE_PASSES);
+  const [routePasses, setRoutePasses] = useState<ActivePass[]>([]);
   const [routePassDailyRides, setRoutePassDailyRides] = useState<RoutePassDailyRide[]>(
-    () => {
-      const primaryRoutePass = INITIAL_ACTIVE_PASSES[0];
-      if (!primaryRoutePass) return [];
-      const vehicleName =
-        VEHICLE_CATALOG.find((v) => v.id === primaryRoutePass.vehicleId)?.name ??
-        'Bike';
-      return buildDailyRoutePassScheduleInstances(primaryRoutePass, {
-        pickupAddress: primaryRoutePass.sourceLabel,
-        dropAddress: primaryRoutePass.destinationLabel,
-        pickupTime: '10:30 AM',
-        rideCount: 1,
-        vehicleName,
-      });
-    }
+    []
   );
   const [distancePasses, setDistancePasses] = useState<DistancePassRecord[]>([]);
   const [distancePassSyncError, setDistancePassSyncError] = useState<string | null>(
@@ -281,6 +288,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const persistRoutePasses = useCallback(async (nextPasses: ActivePass[]) => {
+    try {
+      await AsyncStorage.setItem(
+        ROUTE_PASSES_STORAGE_KEY,
+        JSON.stringify(nextPasses)
+      );
+    } catch {
+      // Ignore storage persistence errors.
+    }
+  }, []);
+
   const persistRoutePassDailyRides = useCallback(
     async (nextRides: RoutePassDailyRide[]) => {
       try {
@@ -294,6 +312,25 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
+
+  const refreshRoutePasses = useCallback(async () => {
+    if (!backendConfig.isConfigured) {
+      return;
+    }
+    try {
+      const serverRoutePasses = await routePassService.fetchActiveRoutePasses();
+      const filtered = serverRoutePasses.filter(isRoutePass);
+      setRoutePasses(filtered);
+      await persistRoutePasses(filtered);
+      const validActive = findActiveRoutePass(filtered);
+      if (!validActive) {
+        setRoutePassDailyRides([]);
+        await persistRoutePassDailyRides([]);
+      }
+    } catch {
+      // Keep current cached Route Pass state safely without fabricating an active pass.
+    }
+  }, [persistRoutePassDailyRides, persistRoutePasses]);
 
   const refreshDistancePasses = useCallback(async () => {
     if (!backendConfig.isConfigured) {
@@ -324,10 +361,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       try {
-        const [tripsRaw, passesRaw, deductedRaw, dailyRidesRaw] =
+        const [tripsRaw, passesRaw, routePassesRaw, deductedRaw, dailyRidesRaw] =
           await Promise.all([
             AsyncStorage.getItem(TRIPS_STORAGE_KEY),
             AsyncStorage.getItem(DISTANCE_PASSES_STORAGE_KEY),
+            AsyncStorage.getItem(ROUTE_PASSES_STORAGE_KEY),
             AsyncStorage.getItem(DEDUCTED_TRIPS_STORAGE_KEY),
             AsyncStorage.getItem(ROUTE_PASS_DAILY_RIDES_STORAGE_KEY),
           ]);
@@ -347,13 +385,21 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
             );
           }
         }
+        let restoredRoutePasses: ActivePass[] = [];
+        if (routePassesRaw) {
+          const parsedRoutePasses = JSON.parse(routePassesRaw) as ActivePass[];
+          if (Array.isArray(parsedRoutePasses)) {
+            restoredRoutePasses = parsedRoutePasses.filter(isRoutePass);
+            setRoutePasses(restoredRoutePasses);
+          }
+        }
         if (deductedRaw) {
           const parsedIds = JSON.parse(deductedRaw) as string[];
           if (Array.isArray(parsedIds)) {
             setProcessedDeductionTripIds(parsedIds);
           }
         }
-        if (dailyRidesRaw) {
+        if (dailyRidesRaw && findActiveRoutePass(restoredRoutePasses)) {
           const parsedDaily = JSON.parse(dailyRidesRaw) as RoutePassDailyRide[];
           if (Array.isArray(parsedDaily) && parsedDaily.length > 0) {
             const todayIso = getLocalDateIso();
@@ -376,28 +422,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         // Ignore corrupted local cache safely.
       }
       if (active) {
-        await refreshDistancePasses();
-        if (backendConfig.isConfigured && INITIAL_ACTIVE_PASSES[0]) {
-          try {
-            const serverDaily = await rideOtpService.fetchRoutePassDailyRides(
-              INITIAL_ACTIVE_PASSES[0].id,
-              getLocalDateIso()
-            );
-            if (active && Array.isArray(serverDaily) && serverDaily.length > 0) {
-              setRoutePassDailyRides(serverDaily);
-              void persistRoutePassDailyRides(serverDaily);
-            }
-          } catch {
-            // Keep existing schedule without fabricating backend OTPs.
-          }
-        }
+        await Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
       }
     })();
 
     return () => {
       active = false;
     };
-  }, [persistRoutePassDailyRides, refreshDistancePasses]);
+  }, [refreshDistancePasses, refreshRoutePasses]);
 
   const normalizedDistancePasses = useMemo(
     () => distancePasses.map((item) => normalizeDistancePass(item)),
@@ -415,9 +447,47 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     );
   }, [normalizedDistancePasses]);
 
+  const activeRoutePass = useMemo(
+    () => findActiveRoutePass(routePasses),
+    [routePasses]
+  );
+
+  const latestRoutePassStatus = useMemo(() => {
+    const routeOnly = routePasses.filter(isRoutePass);
+    if (routeOnly.length === 0) return undefined;
+    if (activeRoutePass) return 'ACTIVE' as const;
+    return deriveRoutePassStatus(routeOnly[0]);
+  }, [activeRoutePass, routePasses]);
+
   const activePasses = useMemo(
     () => [...normalizedDistancePasses, ...routePasses],
     [normalizedDistancePasses, routePasses]
+  );
+
+  const purchaseRoutePass: AppStateValue['purchaseRoutePass'] = useCallback(
+    async (payload) => {
+      try {
+        const purchased = await routePassService.purchaseRoutePass(payload);
+        setRoutePasses((prev) => {
+          const next = [
+            purchased,
+            ...prev.filter((item) => item.id !== purchased.id),
+          ];
+          void persistRoutePasses(next);
+          return next;
+        });
+        return { ok: true, pass: purchased };
+      } catch (error) {
+        const message =
+          error instanceof BackendNotConfiguredError
+            ? 'Route Pass checkout requires a configured backend API (EXPO_PUBLIC_API_BASE_URL). No pass was activated locally.'
+            : error instanceof Error
+              ? error.message
+              : 'Unable to purchase Route Pass.';
+        return { ok: false, error: message };
+      }
+    },
+    [persistRoutePasses]
   );
 
   const getEligibleDistancePassForVehicle = useCallback(
@@ -943,6 +1013,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         trips,
         routePassDailyRides,
         activePasses,
+        activeRoutePass,
+        latestRoutePassStatus,
+        refreshRoutePasses,
+        purchaseRoutePass,
         distancePasses: normalizedDistancePasses,
         activeDistancePass,
         distancePassSyncError,

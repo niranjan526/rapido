@@ -36,7 +36,11 @@ export function PassPaymentScreen({ navigation, route }: Props) {
     tier: routeTier,
     vehicleId: routeVehicleId,
   } = route.params;
-  const { walletBalanceInr, purchaseDistancePass } = useAppState();
+  const {
+    walletBalanceInr,
+    purchaseDistancePass,
+    purchaseRoutePass,
+  } = useAppState();
 
   const plan =
     PASS_PLANS_CATALOG.find((item) => item.id === planId) ?? PASS_PLANS_CATALOG[0];
@@ -111,6 +115,33 @@ export function PassPaymentScreen({ navigation, route }: Props) {
           tier: resolvedTier,
           passType: 'distance',
           kmLimit: result.pass.totalKm,
+          activatedPassId: result.pass.id,
+        });
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (passType === 'route') {
+      setSubmitting(true);
+      try {
+        const result = await purchaseRoutePass({
+          planId: plan.id,
+          tier: resolvedTier,
+          vehicleId: resolvedVehicleId,
+          paymentMethodId: selectedId,
+        });
+        if (!result.ok || !result.pass) {
+          setGatewayNotice(
+            result.error ?? 'Failed to purchase Route Pass on backend.'
+          );
+          return;
+        }
+        navigation.navigate('PassPaymentSuccess', {
+          planId: plan.id,
+          tier: resolvedTier,
+          passType: 'route',
           activatedPassId: result.pass.id,
         });
       } finally {

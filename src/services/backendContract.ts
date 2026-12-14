@@ -73,6 +73,16 @@ export interface PassBackendContract {
   fetchPassCatalog(): Promise<PassPlan[]>;
   fetchActivePasses(): Promise<ActivePass[]>;
   purchasePass(planId: string, paymentMethodId: string): Promise<ActivePass>;
+  fetchActiveRoutePasses(): Promise<ActivePass[]>;
+  purchaseRoutePass(payload: {
+    planId: string;
+    tier: PassTier;
+    vehicleId: VehicleId;
+    paymentMethodId: string;
+    pickupAddress?: string;
+    dropAddress?: string;
+    scheduledTimeLabel?: string;
+  }): Promise<ActivePass>;
 }
 
 export interface WalletBackendContract {
@@ -226,6 +236,25 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return (await response.json()) as T;
 }
+
+export const routePassService: Pick<
+  PassBackendContract,
+  'fetchActiveRoutePasses' | 'purchaseRoutePass'
+> = {
+  async fetchActiveRoutePasses() {
+    if (!backendConfig.isConfigured) {
+      return [];
+    }
+    return requestJson<ActivePass[]>('/passes/route/active', { method: 'GET' });
+  },
+
+  async purchaseRoutePass(payload) {
+    return requestJson<ActivePass>('/passes/route/purchase', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+};
 
 export const distancePassService: DistancePassBackendContract = {
   async fetchDistancePasses() {
