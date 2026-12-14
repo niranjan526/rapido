@@ -3,6 +3,7 @@ export * from './BottomNavBar';
 export * from './BottomSheetModal';
 export * from './FigmaIcon';
 export * from './ListMenuRow';
+export * from './MobileFramePortal';
 export * from './OtpInput';
 export * from './PassCard';
 export * from './PrimaryButton';

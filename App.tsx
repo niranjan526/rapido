@@ -4,6 +4,7 @@ import React, { useEffect } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { MobileFramePortalProvider } from '@/components';
 import { useAppFonts } from '@/hooks/useAppFonts';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { RootNavigator } from '@/navigation/RootNavigator';
@@ -67,8 +68,10 @@ export default function App() {
   return (
     <MobileFrameShell>
       <SafeAreaProvider style={styles.safeProvider}>
-        <StatusBar style="dark" />
-        <RootNavigator />
+        <MobileFramePortalProvider>
+          <StatusBar style="dark" />
+          <RootNavigator />
+        </MobileFramePortalProvider>
       </SafeAreaProvider>
     </MobileFrameShell>
   );
@@ -90,6 +93,7 @@ const styles = StyleSheet.create({
   frameBase: {
     backgroundColor: '#FFFFFF',
     overflow: 'hidden',
+    position: 'relative',
   },
   frameFull: {
     flex: 1,
