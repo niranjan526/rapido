@@ -30,6 +30,8 @@ export const PENDING_BACKEND_FEATURES = [
   'Real-time ride matching, driver dispatch, live tracking, and ride cancellation',
   'Payment gateway execution (UPI, Cards, Wallet top-up, and Pass checkout)',
   'Pass subscription provisioning and ride-redemption ledger sync',
+  'Rider earnings aggregation, incentive milestones, wallet payouts, and bank/UPI withdrawals',
+  'Rider profile updates, vehicle details, and KYC document re-verification',
   'Trip history persistence and customer support / safety incident submission',
   'Emergency SOS alert dispatch and live ride-sharing links',
   'Push notifications and automated support chatbot responses',
