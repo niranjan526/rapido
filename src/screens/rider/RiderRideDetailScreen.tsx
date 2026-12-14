@@ -301,6 +301,103 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
           ) : null}
         </View>
 
+        {/* Highlighted Ride Start OTP Verification (for assigned active/upcoming rides) */}
+        {(ride.status === 'active' || ride.status === 'upcoming') &&
+        ride.assignmentStatus !== 'reassigned' ? (
+          <View style={styles.otpVerifyCard}>
+            <View style={styles.otpRibbon}>
+              <View style={styles.otpRibbonLeft}>
+                <Ionicons name="key" size={15} color={COLORS.brandDarkOnYellow} />
+                <Text style={styles.otpRibbonTitle}>RIDE START OTP VERIFICATION</Text>
+              </View>
+              <View style={styles.otpRibbonPill}>
+                <Text style={styles.otpRibbonPillText}>REQUIRED TO START</Text>
+              </View>
+            </View>
+
+            <View style={styles.otpVerifyBody}>
+              <Text style={styles.otpVerifyLead}>
+                Ask the customer for the 4-digit OTP shown in their app to start this ride.
+              </Text>
+
+              <OtpInput
+                value={customerOtp}
+                onChangeText={(value) => {
+                  setCustomerOtp(value);
+                  setOtpError(null);
+                  setOtpSuccess(null);
+                }}
+                length={4}
+                error={otpError}
+              />
+
+              {otpSuccess ? (
+                <View style={styles.otpVerifiedBanner}>
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={16}
+                    color={COLORS.successGreen}
+                  />
+                  <Text style={styles.otpVerifiedText}>{otpSuccess}</Text>
+                </View>
+              ) : null}
+
+              <PrimaryButton
+                label={verifyingOtp ? 'Verifying OTP...' : 'Verify OTP & Start Ride'}
+                loading={verifyingOtp}
+                disabled={customerOtp.length !== 4 || verifyingOtp}
+                onPress={async () => {
+                  if (customerOtp.length !== 4 || verifyingOtp) return;
+                  setVerifyingOtp(true);
+                  setOtpError(null);
+                  setOtpSuccess(null);
+                  try {
+                    const result = await verifyAndStartRide(ride.id, customerOtp);
+                    if (!result.verified) {
+                      setOtpError(result.message);
+                      showMobileToast({
+                        tone: 'danger',
+                        title:
+                          result.status === 'expired'
+                            ? 'OTP Expired'
+                            : result.status === 'locked'
+                              ? 'OTP Locked'
+                              : result.status === 'unauthorized'
+                                ? 'Unauthorized Rider'
+                                : 'OTP Not Verified',
+                        message: result.message,
+                      });
+                      return;
+                    }
+                    setCustomerOtp('');
+                    setOtpSuccess(result.message);
+                    showMobileToast({
+                      tone: 'success',
+                      title: 'OTP Verified',
+                      message: 'Ride started after server verification.',
+                    });
+                  } finally {
+                    setVerifyingOtp(false);
+                  }
+                }}
+                rightIcon={
+                  <Ionicons name="play" size={16} color={COLORS.textPrimary} />
+                }
+                style={styles.primaryActionBtn}
+              />
+            </View>
+          </View>
+        ) : null}
+
+        {ride.status === 'in_progress' && ride.assignmentStatus !== 'reassigned' ? (
+          <View style={styles.otpVerifiedCard}>
+            <Ionicons name="shield-checkmark" size={18} color={COLORS.successGreen} />
+            <Text style={styles.otpVerifiedText}>
+              {ride.otpStatusMessage ?? 'Customer OTP verified. Ride is in progress.'}
+            </Text>
+          </View>
+        ) : null}
+
         {/* Customer Info Card */}
         <View style={styles.card}>
           <Text style={styles.cardLabel}>CUSTOMER DETAILS</Text>
@@ -353,99 +450,6 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
             <Text style={styles.totalVal}>{`₹${netEarnings}`}</Text>
           </View>
         </View>
-
-        {/* Inline Ride Start OTP Verification (for assigned active/upcoming rides) */}
-        {(ride.status === 'active' || ride.status === 'upcoming') &&
-        ride.assignmentStatus !== 'reassigned' ? (
-          <View style={styles.otpVerifyCard}>
-            <View style={styles.otpVerifyHeader}>
-              <View style={styles.otpVerifyIconBadge}>
-                <Ionicons name="key-outline" size={18} color={COLORS.textPrimary} />
-              </View>
-              <View style={styles.otpVerifyHeaderText}>
-                <Text style={styles.cardLabel}>RIDE START OTP VERIFICATION</Text>
-                <Text style={styles.otpVerifySub}>
-                  Ask the customer for the 4-digit OTP shown in their app to start the ride.
-                </Text>
-              </View>
-            </View>
-
-            <OtpInput
-              value={customerOtp}
-              onChangeText={(value) => {
-                setCustomerOtp(value);
-                setOtpError(null);
-                setOtpSuccess(null);
-              }}
-              length={4}
-              error={otpError}
-            />
-
-            {otpSuccess ? (
-              <View style={styles.otpVerifiedBanner}>
-                <Ionicons
-                  name="checkmark-circle"
-                  size={16}
-                  color={COLORS.successGreen}
-                />
-                <Text style={styles.otpVerifiedText}>{otpSuccess}</Text>
-              </View>
-            ) : null}
-
-            <PrimaryButton
-              label={verifyingOtp ? 'Verifying OTP...' : 'Verify OTP & Start Ride'}
-              loading={verifyingOtp}
-              disabled={customerOtp.length !== 4 || verifyingOtp}
-              onPress={async () => {
-                if (customerOtp.length !== 4 || verifyingOtp) return;
-                setVerifyingOtp(true);
-                setOtpError(null);
-                setOtpSuccess(null);
-                try {
-                  const result = await verifyAndStartRide(ride.id, customerOtp);
-                  if (!result.verified) {
-                    setOtpError(result.message);
-                    showMobileToast({
-                      tone: 'danger',
-                      title:
-                        result.status === 'expired'
-                          ? 'OTP Expired'
-                          : result.status === 'locked'
-                            ? 'OTP Locked'
-                            : result.status === 'unauthorized'
-                              ? 'Unauthorized Rider'
-                              : 'OTP Not Verified',
-                      message: result.message,
-                    });
-                    return;
-                  }
-                  setCustomerOtp('');
-                  setOtpSuccess(result.message);
-                  showMobileToast({
-                    tone: 'success',
-                    title: 'OTP Verified',
-                    message: 'Ride started after server verification.',
-                  });
-                } finally {
-                  setVerifyingOtp(false);
-                }
-              }}
-              rightIcon={
-                <Ionicons name="play" size={16} color={COLORS.textPrimary} />
-              }
-              style={styles.primaryActionBtn}
-            />
-          </View>
-        ) : null}
-
-        {ride.status === 'in_progress' && ride.assignmentStatus !== 'reassigned' ? (
-          <View style={styles.otpVerifiedCard}>
-            <Ionicons name="shield-checkmark" size={18} color={COLORS.successGreen} />
-            <Text style={styles.otpVerifiedText}>
-              {ride.otpStatusMessage ?? 'Customer OTP verified. Ride is in progress.'}
-            </Text>
-          </View>
-        ) : null}
 
         {/* Status-driven Action Buttons */}
         <View style={styles.actionsStack}>
@@ -932,36 +936,53 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
   },
   otpVerifyCard: {
-    backgroundColor: COLORS.white,
-    borderWidth: 1.5,
+    backgroundColor: '#FFF9DB',
+    borderWidth: 2.5,
     borderColor: COLORS.brandYellow,
-    borderRadius: RADII.md,
+    borderRadius: RADII.lg,
+    overflow: 'hidden',
+    ...SHADOWS.buttonYellow,
+  },
+  otpRibbon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.brandYellow,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 9,
+  },
+  otpRibbonLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  otpRibbonTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12,
+    letterSpacing: 0.7,
+    color: COLORS.brandDarkOnYellow,
+  },
+  otpRibbonPill: {
+    backgroundColor: COLORS.textPrimary,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  otpRibbonPillText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9.5,
+    letterSpacing: 0.4,
+    color: COLORS.brandYellow,
+  },
+  otpVerifyBody: {
     padding: SPACING.lg,
     gap: 12,
-    ...SHADOWS.card,
   },
-  otpVerifyHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-  },
-  otpVerifyIconBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.brandYellow,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  otpVerifyHeaderText: {
-    flex: 1,
-    gap: 2,
-  },
-  otpVerifySub: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    lineHeight: 17,
+  otpVerifyLead: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+    lineHeight: 19,
   },
   otpVerifiedBanner: {
     flexDirection: 'row',

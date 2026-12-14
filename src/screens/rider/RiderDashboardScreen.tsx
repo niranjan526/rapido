@@ -315,7 +315,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
                 <Text style={styles.activeBadgeLabel}>
                   {activeRide.status === 'in_progress'
                     ? 'RIDE IN PROGRESS'
-                    : 'ACTIVE RIDE ACCEPTED'}
+                    : 'ACTIVE RIDE • OTP REQUIRED'}
                 </Text>
               </View>
               <Text style={styles.activeRideRoute} numberOfLines={1}>
@@ -326,12 +326,14 @@ export function RiderDashboardScreen({ navigation }: Props) {
               </Text>
             </View>
             <View style={styles.activeOpenBtn}>
-              <Text style={styles.activeOpenBtnText}>Open</Text>
               <Ionicons
-                name="arrow-forward"
+                name={activeRide.status === 'in_progress' ? 'arrow-forward' : 'key'}
                 size={14}
                 color={COLORS.textPrimary}
               />
+              <Text style={styles.activeOpenBtnText}>
+                {activeRide.status === 'in_progress' ? 'Open' : 'Enter OTP'}
+              </Text>
             </View>
           </Pressable>
         ) : null}

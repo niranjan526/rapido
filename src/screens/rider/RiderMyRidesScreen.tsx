@@ -297,6 +297,23 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                   </View>
                 </View>
 
+                {(ride.status === 'active' || ride.status === 'upcoming') &&
+                ride.assignmentStatus !== 'reassigned' ? (
+                  <View style={styles.otpRequiredBanner}>
+                    <View style={styles.otpRequiredIcon}>
+                      <Ionicons name="key" size={13} color={COLORS.brandDarkOnYellow} />
+                    </View>
+                    <Text style={styles.otpRequiredText}>
+                      Customer OTP required to start ride
+                    </Text>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={15}
+                      color={COLORS.brandGoldText}
+                    />
+                  </View>
+                ) : null}
+
                 {/* Footer Earnings & Details Trigger */}
                 <View style={styles.cardFooterRow}>
                   <View style={styles.tripSpecRow}>
@@ -614,6 +631,31 @@ const styles = StyleSheet.create({
   },
   mutedContent: {
     opacity: 0.72,
+  },
+  otpRequiredBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFF7D6',
+    borderWidth: 1.5,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 7,
+  },
+  otpRequiredIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: COLORS.brandYellow,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  otpRequiredText: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12,
+    color: COLORS.textPrimary,
   },
   cardFooterRow: {
     flexDirection: 'row',
