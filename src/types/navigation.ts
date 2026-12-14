@@ -3,7 +3,7 @@ import type { PassTier, SupportIssueTopic, VehicleId } from './domain';
 
 export type AuthStackParamList = {
   Welcome: undefined;
-  Login: undefined;
+  Login: { role?: 'customer' | 'captain' } | undefined;
   SignUp: undefined;
   RiderWelcome: undefined;
   RiderProfileSetup: undefined;
@@ -29,8 +29,10 @@ export type AuthStackParamList = {
 export type MainTabParamList = {
   HomeTab: undefined;
   TripsTab: undefined;
+  MyRidesTab: undefined;
   PassesTab: undefined;
   WalletTab: undefined;
+  EarningsTab: undefined;
   ProfileTab: undefined;
 };
 
@@ -139,6 +141,9 @@ export type RootStackParamList = {
 
   // Trips & Issue Reporting
   TripDetail: { tripId: string };
+  RiderRideDetail: { rideId: string };
+  RiderRequestSubstitute: { rideId: string };
+  RiderNotifications: undefined;
   ReportIssue: { tripId?: string; vehicleId?: VehicleId };
   ReportSubmitted: undefined;
 

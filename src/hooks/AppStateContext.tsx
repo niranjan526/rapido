@@ -58,14 +58,21 @@ const CUSTOMER_SESSION_STORAGE_KEY = 'ultra_rapido_customer_session_v1';
 interface PersistedCustomerSession {
   isAuthenticated: boolean;
   user: CustomerUser;
+  role: 'customer' | 'captain';
 }
 
 interface AppStateValue {
   isAuthReady: boolean;
   isAuthenticated: boolean;
+  appRole: 'customer' | 'captain';
   pendingCustomerSignUp: PendingCustomerSignUp | null;
   setPendingCustomerSignUp: (draft: PendingCustomerSignUp | null) => void;
   signInCustomer: (payload: {
+    identifier: string;
+    rememberMe?: boolean;
+    role?: 'customer' | 'captain';
+  }) => Promise<void>;
+  signInRider: (payload: {
     identifier: string;
     rememberMe?: boolean;
   }) => Promise<void>;
@@ -136,6 +143,7 @@ function buildAssistantReply(input: string): string {
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [appRole, setAppRole] = useState<'customer' | 'captain'>('customer');
   const [pendingCustomerSignUp, setPendingCustomerSignUp] =
     useState<PendingCustomerSignUp | null>(null);
   const [user, setUser] = useState<CustomerUser>(INITIAL_CUSTOMER_USER);
@@ -151,6 +159,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         const parsed = JSON.parse(raw) as Partial<PersistedCustomerSession>;
         if (parsed.isAuthenticated && parsed.user) {
           setUser(parsed.user);
+          setAppRole(parsed.role === 'captain' ? 'captain' : 'customer');
           setIsAuthenticated(true);
         }
       } catch {
@@ -167,11 +176,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const persistSession = async (nextUser: CustomerUser) => {
+  const persistSession = async (
+    nextUser: CustomerUser,
+    role: 'customer' | 'captain' = appRole
+  ) => {
     try {
       const payload: PersistedCustomerSession = {
         isAuthenticated: true,
         user: nextUser,
+        role,
       };
       await AsyncStorage.setItem(
         CUSTOMER_SESSION_STORAGE_KEY,
@@ -184,6 +197,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const signInCustomer: AppStateValue['signInCustomer'] = async ({
     identifier,
+    rememberMe = true,
+    role = 'customer',
   }) => {
     const cleanIdentifier = identifier.trim();
     const isEmail = cleanIdentifier.includes('@');
@@ -202,9 +217,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     };
 
     setUser(nextUser);
+    setAppRole(role);
     setPendingCustomerSignUp(null);
     setIsAuthenticated(true);
-    await persistSession(nextUser);
+    if (rememberMe) {
+      await persistSession(nextUser, role);
+    } else {
+      try {
+        await AsyncStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
+      } catch {
+        // Ignore storage cleanup errors after clearing in-memory auth state.
+      }
+    }
   };
 
   const completeCustomerSignUp: AppStateValue['completeCustomerSignUp'] = async (
@@ -231,13 +255,19 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     };
 
     setUser(nextUser);
+    setAppRole('customer');
     setPendingCustomerSignUp(null);
     setIsAuthenticated(true);
-    await persistSession(nextUser);
+    await persistSession(nextUser, 'customer');
+  };
+
+  const signInRider: AppStateValue['signInRider'] = async (payload) => {
+    await signInCustomer({ ...payload, role: 'captain' });
   };
 
   const signOutCustomer: AppStateValue['signOutCustomer'] = async () => {
     setIsAuthenticated(false);
+    setAppRole('customer');
     setPendingCustomerSignUp(null);
     setUser(INITIAL_CUSTOMER_USER);
     try {
@@ -358,9 +388,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       value={{
         isAuthReady,
         isAuthenticated,
+        appRole,
         pendingCustomerSignUp,
         setPendingCustomerSignUp,
         signInCustomer,
+        signInRider,
         completeCustomerSignUp,
         signOutCustomer,
         user,

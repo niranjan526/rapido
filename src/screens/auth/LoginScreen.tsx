@@ -28,11 +28,13 @@ const ROLE_OPTIONS = [
 /**
  * Customer login screen matching Figma `layout0.1` (`90:68`) & `layout0.2` (`91:133`).
  */
-export function LoginScreen({ navigation }: Props) {
+export function LoginScreen({ navigation, route }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
     useResponsiveLayout();
-  const { signInCustomer } = useAppState();
-  const [role, setRole] = useState<RoleMode>('customer');
+  const { signInCustomer, signInRider } = useAppState();
+  const [role, setRole] = useState<RoleMode>(
+    route.params?.role === 'captain' ? 'captain' : 'customer'
+  );
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
@@ -43,14 +45,6 @@ export function LoginScreen({ navigation }: Props) {
   }>({});
 
   const handleLogin = async () => {
-    if (role === 'captain') {
-      setErrors({
-        notice:
-          'New Captains can register now using Rider Signup, or switch to Customer to sign in.',
-      });
-      return;
-    }
-
     const identifierError = validatePhoneOrEmail(identifier);
     const passwordError = validatePassword(password);
 
@@ -60,10 +54,16 @@ export function LoginScreen({ navigation }: Props) {
     }
 
     setErrors({});
-    await signInCustomer({
+    const payload = {
       identifier: identifier.trim(),
       rememberMe,
-    });
+    };
+
+    if (role === 'captain') {
+      await signInRider(payload);
+    } else {
+      await signInCustomer({ ...payload, role: 'customer' });
+    }
   };
 
   const handleSocialNotice = (provider: 'Google' | 'Apple') => {
