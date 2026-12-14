@@ -317,7 +317,9 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
 
             <View style={styles.otpVerifyBody}>
               <Text style={styles.otpVerifyLead}>
-                Ask the customer for the 4-digit OTP shown in their app to start this ride.
+                {ride.isPassRide
+                  ? `Ask the customer for today's 4-digit daily Route Pass OTP (${ride.scheduledAtLabel ?? 'Scheduled'}) shown in their app to start this ride.`
+                  : 'Ask the customer for the 4-digit OTP shown in their app to start this ride.'}
               </Text>
 
               <OtpInput

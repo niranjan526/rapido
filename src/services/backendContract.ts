@@ -1,10 +1,18 @@
 import type {
   ActivePass,
+  BookingType,
   CustomerUser,
+  DistancePassRecord,
+  JourneySlot,
   PassPlan,
+  PassTier,
   PaymentMethodItem,
+  RideOtpStatus,
+  RidePassCoverage,
+  RoutePassDailyRide,
   TripRecord,
   TrustedContact,
+  VehicleId,
   VehicleOption,
   WalletTransaction,
 } from '@/types';
@@ -28,12 +36,15 @@ export const PENDING_BACKEND_FEATURES = [
   'Customer authentication, OTP dispatch/verification, and password reset',
   'Live geocoding, map routing, and pickup/drop distance calculation',
   'Real-time ride matching, driver dispatch, live tracking, and ride cancellation',
-  'Ride OTP generation, secure storage, expiry, attempt limits, and server-side start verification',
+  'Per-ride and daily Route Pass OTP generation, date/slot isolation, expiry, attempt limits, and server-side verification',
   'Payment gateway execution (UPI, Cards, Wallet top-up, and Pass checkout)',
   'Pass subscription provisioning and ride-redemption ledger sync',
   'Rider pass validation and acceptance ledger synchronization',
   'Rider-assigned pass schedule updates, notifications, and schedule history',
   'Rider unavailability requests and dispatch-authorized driver reassignment',
+  'Rider earnings aggregation, incentive milestones, wallet payouts, and bank/UPI withdrawals',
+  'Rider profile updates, vehicle details, and KYC document re-verification',
+  'Distance Pass purchase, KM balance ledger, automatic ride coverage evaluation, and idempotent completion KM deduction',
   'Trip history persistence and customer support / safety incident submission',
   'Emergency SOS alert dispatch and live ride-sharing links',
   'Push notifications and automated support chatbot responses',
@@ -67,6 +78,16 @@ export interface PassBackendContract {
   fetchPassCatalog(): Promise<PassPlan[]>;
   fetchActivePasses(): Promise<ActivePass[]>;
   purchasePass(planId: string, paymentMethodId: string): Promise<ActivePass>;
+  fetchActiveRoutePasses(): Promise<ActivePass[]>;
+  purchaseRoutePass(payload: {
+    planId: string;
+    tier: PassTier;
+    vehicleId: VehicleId;
+    paymentMethodId: string;
+    pickupAddress?: string;
+    dropAddress?: string;
+    scheduledTimeLabel?: string;
+  }): Promise<ActivePass>;
 }
 
 export interface WalletBackendContract {
@@ -89,19 +110,24 @@ export interface SafetyBackendContract {
   }): Promise<{ ticketId: string }>;
 }
 
-export type RideOtpStatus =
-  | 'active'
-  | 'verified'
-  | 'expired'
-  | 'locked'
-  | 'cancelled'
-  | 'reassigned'
-  | 'unavailable';
+export interface RideOtpQuery {
+  rideId: string;
+  bookingType?: BookingType;
+  passId?: string;
+  scheduledDateIso?: string;
+  scheduledTimeLabel?: string;
+  journeySlot?: JourneySlot;
+}
 
 export interface RideOtpDetails {
   rideId: string;
   otpCode: string | null;
   status: RideOtpStatus;
+  bookingType?: BookingType;
+  passId?: string;
+  scheduledDateIso?: string;
+  scheduledTimeLabel?: string;
+  journeySlot?: JourneySlot;
   assignedRiderId?: string;
   assignedRiderName?: string;
   expiresAtIso?: string;
@@ -129,12 +155,64 @@ export interface VerifyRideOtpResult {
 }
 
 export interface RideOtpBackendContract {
-  fetchCustomerRideOtp(rideId: string): Promise<RideOtpDetails>;
+  fetchCustomerRideOtp(input: string | RideOtpQuery): Promise<RideOtpDetails>;
+  fetchRoutePassDailyRides(
+    passId: string,
+    scheduledDateIso?: string
+  ): Promise<RoutePassDailyRide[]>;
   verifyRiderRideOtp(payload: {
     rideId: string;
     otp: string;
     riderId?: string;
+    bookingType?: BookingType;
+    passId?: string;
+    scheduledDateIso?: string;
+    journeySlot?: JourneySlot;
   }): Promise<VerifyRideOtpResult>;
+}
+
+export interface DistancePassBackendContract {
+  fetchDistancePasses(): Promise<DistancePassRecord[]>;
+  purchaseDistancePass(payload: {
+    planId: string;
+    tier: PassTier;
+    vehicleId: VehicleId;
+    kmLimit: number;
+    paymentMethodId: string;
+  }): Promise<DistancePassRecord>;
+  evaluateRideCoverage(payload: {
+    pickupAddress: string;
+    dropAddress: string;
+    vehicleId: VehicleId;
+    quotedFareInr: number;
+    routeDistanceKm?: number;
+  }): Promise<RidePassCoverage | null>;
+  bookRideWithDistancePass(payload: {
+    pickupAddress: string;
+    dropAddress: string;
+    vehicleId: VehicleId;
+    paymentMethodId: string;
+    quotedFareInr: number;
+    routeDistanceKm?: number;
+    passId?: string;
+  }): Promise<{
+    trip: TripRecord;
+    updatedPass?: DistancePassRecord | null;
+  }>;
+  completeRideWithPassDeduction(payload: {
+    rideId: string;
+    actualDistanceKm?: number;
+    idempotencyKey: string;
+  }): Promise<{
+    trip: TripRecord;
+    updatedPass?: DistancePassRecord | null;
+    deductedDistanceKm: number;
+    duplicatePrevented?: boolean;
+  }>;
+  cancelRideWithoutDeduction(payload: {
+    rideId: string;
+    reason: string;
+  }): Promise<{ tripId: string; status: 'cancelled'; deductedDistanceKm: 0 }>;
 }
 
 export const backendConfig = {
@@ -148,20 +226,42 @@ function buildApiUrl(path: string): string {
 }
 
 export const rideOtpService: RideOtpBackendContract = {
-  async fetchCustomerRideOtp(rideId: string): Promise<RideOtpDetails> {
+  async fetchCustomerRideOtp(input): Promise<RideOtpDetails> {
+    const query: RideOtpQuery =
+      typeof input === 'string' ? { rideId: input } : input;
+
     if (!backendConfig.isConfigured) {
       return {
-        rideId,
+        rideId: query.rideId,
         otpCode: null,
         status: 'unavailable',
+        bookingType: query.bookingType,
+        passId: query.passId,
+        scheduledDateIso: query.scheduledDateIso,
+        scheduledTimeLabel: query.scheduledTimeLabel,
+        journeySlot: query.journeySlot,
         unavailableReason:
-          'Ride OTP service is not connected (EXPO_PUBLIC_API_BASE_URL is not configured). Backend OTP generation is required.',
+          query.bookingType === 'route_pass'
+            ? `Daily Route Pass OTP (${query.scheduledDateIso ?? 'scheduled ride'}${query.scheduledTimeLabel ? ` • ${query.scheduledTimeLabel}` : ''}) requires backend generation (EXPO_PUBLIC_API_BASE_URL is not configured).`
+            : 'Ride OTP service is not connected (EXPO_PUBLIC_API_BASE_URL is not configured). Backend OTP generation is required.',
       };
     }
 
+    const params = new URLSearchParams();
+    if (query.bookingType) params.set('bookingType', query.bookingType);
+    if (query.passId) params.set('passId', query.passId);
+    if (query.scheduledDateIso) params.set('scheduledDateIso', query.scheduledDateIso);
+    if (query.scheduledTimeLabel) {
+      params.set('scheduledTimeLabel', query.scheduledTimeLabel);
+    }
+    if (query.journeySlot) params.set('journeySlot', query.journeySlot);
+    const qs = params.toString();
+
     try {
       const response = await fetch(
-        buildApiUrl(`/rides/${encodeURIComponent(rideId)}/otp`),
+        buildApiUrl(
+          `/rides/${encodeURIComponent(query.rideId)}/otp${qs ? `?${qs}` : ''}`
+        ),
         {
           method: 'GET',
           headers: { Accept: 'application/json' },
@@ -174,9 +274,14 @@ export const rideOtpService: RideOtpBackendContract = {
 
       if (!response.ok) {
         return {
-          rideId,
+          rideId: query.rideId,
           otpCode: null,
           status: response.status === 410 ? 'expired' : 'unavailable',
+          bookingType: query.bookingType,
+          passId: query.passId,
+          scheduledDateIso: query.scheduledDateIso,
+          scheduledTimeLabel: query.scheduledTimeLabel,
+          journeySlot: query.journeySlot,
           unavailableReason:
             data.unavailableReason ||
             data.message ||
@@ -185,9 +290,14 @@ export const rideOtpService: RideOtpBackendContract = {
       }
 
       return {
-        rideId: data.rideId ?? rideId,
+        rideId: data.rideId ?? query.rideId,
         otpCode: data.otpCode ?? null,
         status: data.status ?? (data.otpCode ? 'active' : 'unavailable'),
+        bookingType: data.bookingType ?? query.bookingType,
+        passId: data.passId ?? query.passId,
+        scheduledDateIso: data.scheduledDateIso ?? query.scheduledDateIso,
+        scheduledTimeLabel: data.scheduledTimeLabel ?? query.scheduledTimeLabel,
+        journeySlot: data.journeySlot ?? query.journeySlot,
         assignedRiderId: data.assignedRiderId,
         assignedRiderName: data.assignedRiderName,
         expiresAtIso: data.expiresAtIso,
@@ -198,18 +308,43 @@ export const rideOtpService: RideOtpBackendContract = {
       };
     } catch {
       return {
-        rideId,
+        rideId: query.rideId,
         otpCode: null,
         status: 'unavailable',
+        bookingType: query.bookingType,
+        passId: query.passId,
+        scheduledDateIso: query.scheduledDateIso,
+        scheduledTimeLabel: query.scheduledTimeLabel,
+        journeySlot: query.journeySlot,
         unavailableReason: 'Unable to reach the ride OTP service right now.',
       };
     }
+  },
+
+  async fetchRoutePassDailyRides(
+    passId: string,
+    scheduledDateIso?: string
+  ): Promise<RoutePassDailyRide[]> {
+    if (!backendConfig.isConfigured) {
+      return [];
+    }
+    const qs = scheduledDateIso
+      ? `?date=${encodeURIComponent(scheduledDateIso)}`
+      : '';
+    return requestJson<RoutePassDailyRide[]>(
+      `/passes/route/${encodeURIComponent(passId)}/daily-rides${qs}`,
+      { method: 'GET' }
+    );
   },
 
   async verifyRiderRideOtp({
     rideId,
     otp,
     riderId,
+    bookingType,
+    passId,
+    scheduledDateIso,
+    journeySlot,
   }): Promise<VerifyRideOtpResult> {
     if (!/^\d{4}$/.test(otp.trim())) {
       return {
@@ -237,7 +372,14 @@ export const rideOtpService: RideOtpBackendContract = {
             Accept: 'application/json',
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ otp: otp.trim(), riderId }),
+          body: JSON.stringify({
+            otp: otp.trim(),
+            riderId,
+            bookingType,
+            passId,
+            scheduledDateIso,
+            journeySlot,
+          }),
         }
       );
 
@@ -309,5 +451,103 @@ export const rideOtpService: RideOtpBackendContract = {
         message: 'Network error while validating OTP with the server.',
       };
     }
+  },
+};
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  if (!backendConfig.isConfigured) {
+    throw new BackendNotConfiguredError('Distance Pass & Ride Ledger API');
+  }
+  const response = await fetch(buildApiUrl(path), {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!response.ok) {
+    throw new Error(`Distance Pass API error (${response.status})`);
+  }
+  return (await response.json()) as T;
+}
+
+export const routePassService: Pick<
+  PassBackendContract,
+  'fetchActiveRoutePasses' | 'purchaseRoutePass'
+> = {
+  async fetchActiveRoutePasses() {
+    if (!backendConfig.isConfigured) {
+      return [];
+    }
+    return requestJson<ActivePass[]>('/passes/route/active', { method: 'GET' });
+  },
+
+  async purchaseRoutePass(payload) {
+    return requestJson<ActivePass>('/passes/route/purchase', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+};
+
+export const distancePassService: DistancePassBackendContract = {
+  async fetchDistancePasses() {
+    if (!backendConfig.isConfigured) {
+      return [];
+    }
+    return requestJson<DistancePassRecord[]>('/passes/distance', { method: 'GET' });
+  },
+
+  async purchaseDistancePass(payload) {
+    return requestJson<DistancePassRecord>('/passes/distance/purchase', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async evaluateRideCoverage(payload) {
+    if (!backendConfig.isConfigured) {
+      return null;
+    }
+    return requestJson<RidePassCoverage | null>('/passes/distance/evaluate-coverage', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async bookRideWithDistancePass(payload) {
+    return requestJson<{
+      trip: TripRecord;
+      updatedPass?: DistancePassRecord | null;
+    }>('/rides/book', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async completeRideWithPassDeduction(payload) {
+    return requestJson<{
+      trip: TripRecord;
+      updatedPass?: DistancePassRecord | null;
+      deductedDistanceKm: number;
+      duplicatePrevented?: boolean;
+    }>(`/rides/${encodeURIComponent(payload.rideId)}/complete`, {
+      method: 'POST',
+      body: JSON.stringify({
+        actualDistanceKm: payload.actualDistanceKm,
+        idempotencyKey: payload.idempotencyKey,
+      }),
+    });
+  },
+
+  async cancelRideWithoutDeduction(payload) {
+    return requestJson<{
+      tripId: string;
+      status: 'cancelled';
+      deductedDistanceKm: 0;
+    }>(`/rides/${encodeURIComponent(payload.rideId)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: payload.reason }),
+    });
   },
 };

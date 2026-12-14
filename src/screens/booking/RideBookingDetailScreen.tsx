@@ -10,6 +10,7 @@ import { useAppState } from '@/hooks/AppStateContext';
 import { useBookingState } from '@/hooks/BookingContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { RootStackParamList } from '@/types';
+import { evaluateRidePassCoverage } from '@/utils/distancePass';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideBookingDetail'>;
 
@@ -25,16 +26,28 @@ function splitAddressTitle(address: string): { title: string; detail: string } {
  */
 export function RideBookingDetailScreen({ navigation, route }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { vehicleId, pickupAddress, dropAddress } = route.params;
+  const { vehicleId, pickupAddress, dropAddress, routeDistanceKm } = route.params;
   const { promoApplied } = useBookingState();
-  const { activePasses } = useAppState();
+  const { activePasses, activeDistancePass, getEligibleDistancePassForVehicle } =
+    useAppState();
 
   const vehicle =
     VEHICLE_CATALOG.find((item) => item.id === vehicleId) ?? VEHICLE_CATALOG[0];
-  const activePass = activePasses[0];
+  const activeRoutePass = activePasses.find((item) => item.passType !== 'distance');
+  const eligibleDistancePass = getEligibleDistancePassForVehicle(vehicle.id);
 
   const discountInr = promoApplied ? 20 : 0;
-  const finalFareInr = Math.max(0, vehicle.fareInr - discountInr);
+  const baseFareInr = Math.max(0, vehicle.fareInr - discountInr);
+  const passCoverage = evaluateRidePassCoverage(eligibleDistancePass, {
+    vehicleId: vehicle.id,
+    baseFareInr,
+    rideDistanceKm: routeDistanceKm,
+  });
+  const finalFareInr =
+    passCoverage?.coveredByDistancePass &&
+    typeof passCoverage.uncoveredFareInr === 'number'
+      ? passCoverage.uncoveredFareInr
+      : baseFareInr;
   const originalDisplayFare = vehicle.fareInr + 20;
 
   const pickupParts = splitAddressTitle(pickupAddress);
@@ -46,6 +59,8 @@ export function RideBookingDetailScreen({ navigation, route }: Props) {
       fareInr: finalFareInr,
       pickupAddress,
       dropAddress,
+      routeDistanceKm,
+      passCoverage: passCoverage ?? undefined,
     });
 
   return (
@@ -152,8 +167,16 @@ export function RideBookingDetailScreen({ navigation, route }: Props) {
 
           <View style={styles.paymentRow}>
             <View style={styles.payingLeft}>
-              <Ionicons name="cash-outline" size={18} color="#16A34A" />
-              <Text style={styles.payingViaText}>Paying via cash</Text>
+              <Ionicons
+                name={passCoverage?.coveredByDistancePass ? 'speedometer-outline' : 'cash-outline'}
+                size={18}
+                color="#16A34A"
+              />
+              <Text style={styles.payingViaText}>
+                {passCoverage?.coveredByDistancePass
+                  ? `Covered by Distance Pass (${passCoverage.passName})`
+                  : 'Paying via cash'}
+              </Text>
             </View>
             <Pressable onPress={navigateToPayment} hitSlop={8}>
               <Text style={styles.changeText}>Change</Text>
@@ -161,43 +184,91 @@ export function RideBookingDetailScreen({ navigation, route }: Props) {
           </View>
         </View>
 
-        {/* Ultra Weekly Pass Card matching Figma 1465:448 */}
-        <View style={styles.passCard}>
-          <View style={styles.passHeaderRow}>
-            <Text style={styles.passTitle}>Ultra Weekly Pass</Text>
-            <Ionicons
-              name="star-outline"
-              size={18}
-              color={COLORS.brandYellow}
-            />
-          </View>
+        {/* Distance Pass or Active Route Pass Card */}
+        {eligibleDistancePass && passCoverage ? (
+          <View style={styles.passCard}>
+            <View style={styles.passHeaderRow}>
+              <Text style={styles.passTitle}>{eligibleDistancePass.passName}</Text>
+              <Ionicons
+                name="speedometer"
+                size={18}
+                color={COLORS.brandYellow}
+              />
+            </View>
 
-          <View style={styles.passStatusRow}>
-            <View style={styles.goldDot} />
-            <Text style={styles.passStatusText}>
-              Active · This trip is covered
+            <View style={styles.passStatusRow}>
+              <View style={styles.goldDot} />
+              <Text style={styles.passStatusText}>
+                {passCoverage.coverageStatus === 'partially_covered'
+                  ? 'Active · Partially Covered by Distance Pass'
+                  : 'Active · Covered by Distance Pass'}
+              </Text>
+            </View>
+
+            <Text style={styles.passBodyText}>
+              {`${vehicle.name} ride auto-covered (${eligibleDistancePass.remainingKm} KM remaining of ${eligibleDistancePass.totalKm} KM). Kilometers are deducted only when the ride completes.`}
+            </Text>
+
+            <Pressable
+              onPress={() => navigation.navigate('PassUsage')}
+              hitSlop={6}
+              style={({ pressed }) => [styles.passLinkBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.passLinkText}>View Pass Details</Text>
+              <Ionicons
+                name="arrow-forward"
+                size={14}
+                color={COLORS.brandYellow}
+              />
+            </Pressable>
+          </View>
+        ) : activeDistancePass?.status === 'EXHAUSTED' ? (
+          <View style={styles.passCard}>
+            <Text style={styles.passTitle}>Distance Pass Exhausted</Text>
+            <Text style={styles.passBodyText}>
+              Your Distance Pass has been fully used. Normal payment applies to this ride.
             </Text>
           </View>
+        ) : (
+          <View style={styles.passCard}>
+            <View style={styles.passHeaderRow}>
+              <Text style={styles.passTitle}>Ultra Weekly Pass</Text>
+              <Ionicons
+                name="star-outline"
+                size={18}
+                color={COLORS.brandYellow}
+              />
+            </View>
 
-          <Text style={styles.passBodyText}>
-            {activePass
-              ? `${vehicle.name} ride eligible\nYour weekly pass benefit applies on covered routes (${activePass.ridesRemaining} rides remaining).`
-              : `${vehicle.name} ride eligible\nYour weekly pass benefit reduces fares on covered commutes.`}
-          </Text>
+            <View style={styles.passStatusRow}>
+              <View style={styles.goldDot} />
+              <Text style={styles.passStatusText}>
+                {activeRoutePass
+                  ? 'Active · Route Pass Preview'
+                  : 'No Distance Pass active'}
+              </Text>
+            </View>
 
-          <Pressable
-            onPress={() => navigation.navigate('PassUsage')}
-            hitSlop={6}
-            style={({ pressed }) => [styles.passLinkBtn, pressed && styles.pressed]}
-          >
-            <Text style={styles.passLinkText}>View Pass Details</Text>
-            <Ionicons
-              name="arrow-forward"
-              size={14}
-              color={COLORS.brandYellow}
-            />
-          </Pressable>
-        </View>
+            <Text style={styles.passBodyText}>
+              {activeRoutePass
+                ? `${vehicle.name} ride eligible\nYour route pass has ${activeRoutePass.ridesRemaining} rides remaining.`
+                : `${vehicle.name} ride\nPurchase a Distance Pass in Passes tab for automatic KM coverage.`}
+            </Text>
+
+            <Pressable
+              onPress={() => navigation.navigate('PassUsage')}
+              hitSlop={6}
+              style={({ pressed }) => [styles.passLinkBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.passLinkText}>View Pass Details</Text>
+              <Ionicons
+                name="arrow-forward"
+                size={14}
+                color={COLORS.brandYellow}
+              />
+            </Pressable>
+          </View>
+        )}
       </ScrollView>
 
       {/* Bottom Sticky Actions matching Figma 1465:448 */}

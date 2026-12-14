@@ -16,7 +16,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'PassDetails'>;
  */
 export function PassDetailsScreen({ navigation, route }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { planId } = route.params;
+  const { planId, passType, kmLimit, tier, vehicleId } = route.params;
 
   const plan =
     PASS_PLANS_CATALOG.find((item) => item.id === planId) ?? PASS_PLANS_CATALOG[0];
@@ -187,6 +187,10 @@ export function PassDetailsScreen({ navigation, route }: Props) {
             navigation.navigate('PassPayment', {
               planId: plan.id,
               amountInr: plan.priceInr,
+              passType,
+              kmLimit,
+              tier,
+              vehicleId,
             })
           }
           hitSlop={6}

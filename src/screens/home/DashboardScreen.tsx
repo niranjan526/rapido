@@ -15,17 +15,24 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FigmaIcon, showMobileAlert, StatusBadge } from '@/components';
+import {
+  DistancePassBanner,
+  FigmaIcon,
+  RoutePassBanner,
+  showMobileAlert,
+} from '@/components';
 import {
   EXPLORE_CATEGORIES,
   POPULAR_PLACES,
   RECENT_LOCATIONS,
 } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import { useBookingState } from '@/hooks/BookingContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { MainTabParamList, RootStackParamList } from '@/types';
+import { getLocalDateIso } from '@/utils/dailyOtp';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'HomeTab'>,
@@ -49,6 +56,18 @@ export function DashboardScreen({ navigation }: Props) {
     horizontalPadding,
   } = useResponsiveLayout();
   const {
+    activeDistancePass,
+    distancePassSyncError,
+    activeRoutePass,
+    latestRoutePassStatus,
+    routePassDailyRides,
+    refreshRoutePassRideOtp,
+    cancelRoutePassDailyRide,
+  } = useAppState();
+  const [refreshingDailyOtpId, setRefreshingDailyOtpId] = useState<string | null>(
+    null
+  );
+  const {
     pickupAddress,
     favoriteIds,
     toggleFavorite,
@@ -59,7 +78,6 @@ export function DashboardScreen({ navigation }: Props) {
     setPromoApplied,
   } = useBookingState();
 
-  const [scheduleExpanded, setScheduleExpanded] = useState(true);
   const [promoDismissed, setPromoDismissed] = useState(false);
 
   const openDestinationSearch = (focusField: 'pickup' | 'drop') => {
@@ -80,6 +98,11 @@ export function DashboardScreen({ navigation }: Props) {
     });
   };
 
+  const todayIso = getLocalDateIso();
+  const todayRoutePassRides = routePassDailyRides.filter(
+    (ride) => ride.scheduledDateIso === todayIso && ride.status !== 'cancelled'
+  );
+
   const handleCancelScheduled = () => {
     showMobileAlert(
       'Cancel Scheduled Ride',
@@ -89,7 +112,10 @@ export function DashboardScreen({ navigation }: Props) {
         {
           text: 'Cancel Ride',
           style: 'destructive',
-          onPress: cancelScheduledRide,
+          onPress: () => {
+            cancelScheduledRide();
+            todayRoutePassRides.forEach((r) => cancelRoutePassDailyRide(r.id));
+          },
         },
       ]
     );
@@ -240,67 +266,45 @@ export function DashboardScreen({ navigation }: Props) {
             })}
           </View>
 
-          {/* Pass Exclusive Scheduled Ride Card */}
-          {scheduledActive ? (
-            <View style={styles.passCard}>
-              <View style={styles.passTopBadges}>
-                <StatusBadge label="PASS EXCLUSIVE" variant="passExclusive" />
-                <Text style={styles.passBenefitLabel}>Active Pass Benefit</Text>
-              </View>
+          {/* Distance Pass Coverage Summary */}
+          <DistancePassBanner
+            pass={activeDistancePass}
+            syncError={distancePassSyncError}
+            onBuyPassPress={() =>
+              navigation.navigate('MainTabs', { screen: 'PassesTab' })
+            }
+            onViewUsagePress={() => navigation.navigate('PassUsage')}
+          />
 
-              <View style={styles.passContentRow}>
-                <View style={styles.passClockBadge}>
-                  <FigmaIcon name="dash-clock" width={20} height={20} color="#17233C" />
-                </View>
-                <View style={styles.passTextWrap}>
-                  <View style={styles.passTitleRow}>
-                    <Text style={styles.passTitle}>
-                      {`Scheduled with Ultra Pass (${scheduledTime})`}
-                    </Text>
-                    <Pressable
-                      onPress={() => setScheduleExpanded((prev) => !prev)}
-                      hitSlop={8}
-                    >
-                      <Ionicons
-                        name={scheduleExpanded ? 'chevron-up' : 'chevron-down'}
-                        size={18}
-                        color={COLORS.textMuted}
-                      />
-                    </Pressable>
-                  </View>
-                  {scheduleExpanded ? (
-                    <Text style={styles.passDescription}>
-                      This scheduled ride feature is available exclusively for pass
-                      holders. Need to cancel or change the time? You can do it
-                      before 12 hours of the ride time.
-                    </Text>
-                  ) : null}
-                </View>
-              </View>
-
-              <View style={styles.passActionsBar}>
-                <Pressable
-                  onPress={() =>
-                    navigation.navigate('RideScheduleOptions', {
-                      initialTime: scheduledTime,
-                    })
-                  }
-                  style={styles.passActionBtn}
-                >
-                  <FigmaIcon name="dash-clock" width={14} height={14} color="#17233C" />
-                  <Text style={styles.passActionBold}>Change Time</Text>
-                </Pressable>
-                <View style={styles.passVerticalDivider} />
-                <Pressable
-                  onPress={handleCancelScheduled}
-                  style={styles.passActionBtn}
-                >
-                  <FigmaIcon name="dash-cancel" width={14} height={14} />
-                  <Text style={styles.passActionMuted}>Cancel Ride</Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : null}
+          {/* Conditional Active Route Pass Card or Choose Route Pass CTA */}
+          <RoutePassBanner
+            activeRoutePass={activeRoutePass}
+            latestRoutePassStatus={latestRoutePassStatus}
+            scheduledTime={scheduledTime}
+            scheduledActive={scheduledActive}
+            todayRoutePassRides={todayRoutePassRides}
+            refreshingDailyOtpId={refreshingDailyOtpId}
+            onRefreshDailyOtp={(rideId) => {
+              setRefreshingDailyOtpId(rideId);
+              void refreshRoutePassRideOtp(rideId).finally(() =>
+                setRefreshingDailyOtpId(null)
+              );
+            }}
+            onChooseRoutePass={() =>
+              navigation.navigate('PassConfig', {
+                tier: 'daily',
+                vehicleId: 'bike',
+                passType: 'route',
+                ridePref: 'self',
+              })
+            }
+            onChangeTime={() =>
+              navigation.navigate('RideScheduleOptions', {
+                initialTime: scheduledTime,
+              })
+            }
+            onCancelScheduled={handleCancelScheduled}
+          />
 
           {/* Popular Places */}
           <View style={styles.sectionBlock}>
@@ -706,6 +710,9 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     lineHeight: 17,
     color: '#4B5563',
+  },
+  dailyOtpStack: {
+    gap: SPACING.sm,
   },
   passActionsBar: {
     flexDirection: 'row',

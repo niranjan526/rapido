@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { rideOtpService, type VerifyRideOtpResult } from '@/services/backendContract';
 import type { PassTier, VehicleId } from '@/types';
+import { getLocalDateIso } from '@/utils/dailyOtp';
 
 export type RiderRideStatus =
   | 'requested'
@@ -476,10 +477,22 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
+      const scheduledDateIso = target.scheduledAtIso?.slice(0, 10);
+      if (target.isPassRide && scheduledDateIso && scheduledDateIso < getLocalDateIso()) {
+        return {
+          verified: false,
+          status: 'expired',
+          message:
+            'This previous-day Route Pass OTP has expired. Only today’s daily OTP is valid.',
+        };
+      }
+
       const result = await rideOtpService.verifyRiderRideOtp({
         rideId,
         otp: customerOtp,
         riderId: target.assignedRiderId ?? 'RIDER-SELF-01',
+        bookingType: target.isPassRide ? 'route_pass' : 'standard',
+        scheduledDateIso,
       });
 
       if (!result.verified) {

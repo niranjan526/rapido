@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -42,24 +42,37 @@ const NEXT_STEPS = [
  * Captain search & broadcast screen matching Figma `rider request copy` (`3065:190`).
  */
 export function RideSearchingScreen({ navigation, route }: Props) {
-  const { vehicleId, fareInr, pickupAddress, dropAddress, paymentLabel } =
-    route.params;
+  const {
+    vehicleId,
+    fareInr,
+    pickupAddress,
+    dropAddress,
+    paymentLabel,
+    routeDistanceKm,
+    passCoverage,
+  } = route.params;
   const { registerBookedRide } = useAppState();
+  const dispatchedRef = useRef(false);
   const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
 
-  const navigateToAccepted = () => {
+  const navigateToAccepted = useCallback(() => {
+    if (dispatchedRef.current) return;
+    dispatchedRef.current = true;
     const tripId = `TRIP-${Date.now().toString().slice(-5)}`;
     const assignedCaptain = NEARBY_CAPTAINS[0];
-    registerBookedRide({
+    void registerBookedRide({
       id: tripId,
-      pickupAddress,
-      dropAddress,
       vehicleName: vehicle?.name ?? 'Ride',
-      vehicleId,
-      fareInr,
       driverName: assignedCaptain?.name ?? 'Rajesh Kumar',
       assignedRiderId: assignedCaptain?.id ?? 'cap-1',
       vehiclePlate: 'AP 30 UR 4829',
+      vehicleId,
+      fareInr,
+      pickupAddress,
+      dropAddress,
+      paymentLabel,
+      distanceKm: routeDistanceKm,
+      passCoverage,
     });
     navigation.replace('RideAccepted', {
       tripId,
@@ -68,14 +81,26 @@ export function RideSearchingScreen({ navigation, route }: Props) {
       pickupAddress,
       dropAddress,
       paymentLabel,
+      routeDistanceKm,
+      passCoverage,
     });
-  };
+  }, [
+    dropAddress,
+    fareInr,
+    navigation,
+    passCoverage,
+    paymentLabel,
+    pickupAddress,
+    registerBookedRide,
+    routeDistanceKm,
+    vehicle?.name,
+    vehicleId,
+  ]);
 
   useEffect(() => {
     const timer = setTimeout(navigateToAccepted, 3500);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [navigateToAccepted]);
 
   return (
     <ScreenContainer scrollable backgroundColor={COLORS.canvasLight}>
