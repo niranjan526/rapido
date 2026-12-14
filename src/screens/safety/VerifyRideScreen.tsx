@@ -87,7 +87,7 @@ export function VerifyRideScreen({ navigation, route }: Props) {
           {trip.pinCode || trip.vehiclePlate ? (
             <View style={styles.liveSummaryPill}>
               <Text style={styles.liveSummaryText}>
-                {`${trip.vehicleName} · ${trip.vehiclePlate ?? 'AP 30 UR 4829'} · PIN ${trip.pinCode ?? '4829'}`}
+                {`${trip.vehicleName} · ${trip.vehiclePlate ?? 'AP 30 UR 4829'}${trip.pinCode ? ` · OTP ${trip.pinCode}` : ''}`}
               </Text>
             </View>
           ) : null}

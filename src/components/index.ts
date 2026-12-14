@@ -8,6 +8,7 @@ export * from './OtpInput';
 export * from './PassCard';
 export * from './PrimaryButton';
 export * from './RadioOptionRow';
+export * from './RideOtpCard';
 export * from './ScreenContainer';
 export * from './SectionCard';
 export * from './SegmentedToggle';

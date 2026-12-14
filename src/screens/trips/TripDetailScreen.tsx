@@ -1,13 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { FigmaIcon, ScreenContainer } from '@/components';
+import { FigmaIcon, RideOtpCard, ScreenContainer } from '@/components';
 import { VEHICLE_IMAGES } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import type { RootStackParamList, TripStatus } from '@/types';
+import {
+  formatScheduledDateTimeLabel,
+  routePassDailyRideToTripRecord,
+} from '@/utils/dailyOtp';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'TripDetail'>;
 
@@ -26,21 +30,76 @@ const STATUS_STYLE_MAP: Record<
  */
 export function TripDetailScreen({ navigation, route }: Props) {
   const { tripId } = route.params;
-  const { trips } = useAppState();
+  const {
+    trips,
+    routePassDailyRides,
+    refreshRideOtp,
+    refreshRoutePassRideOtp,
+  } = useAppState();
+  const [refreshingOtp, setRefreshingOtp] = useState(false);
 
-  const trip = trips.find((t) => t.id === tripId) ?? trips[0];
+  const matchedDailyRide = routePassDailyRides.find((r) => r.id === tripId);
+  const trip =
+    trips.find((t) => t.id === tripId) ??
+    (matchedDailyRide ? routePassDailyRideToTripRecord(matchedDailyRide) : undefined) ??
+    trips[0];
   const badge = STATUS_STYLE_MAP[trip.status];
   const passCoverage = trip.passCoverage;
   const isPassCovered = Boolean(
     passCoverage?.coveredByDistancePass || trip.coveredByDistancePass
   );
+  const isRoutePassRide = trip.bookingType === 'route_pass';
   const isPartialCoverage = passCoverage?.coverageStatus === 'partially_covered';
+  const scheduleDisplay = formatScheduledDateTimeLabel({
+    scheduledDateIso: trip.scheduledDateIso,
+    scheduledTimeLabel: trip.scheduledTimeLabel,
+    journeySlot: trip.journeySlot,
+  });
   const rideDistanceLabel =
     typeof passCoverage?.rideDistanceKm === 'number'
       ? `${passCoverage.rideDistanceKm} KM`
       : typeof trip.distanceKm === 'number'
         ? `${trip.distanceKm} KM`
         : 'Pending live calculation';
+
+  useEffect(() => {
+    if (trip.status !== 'upcoming' || trip.otpStatus === 'verified') {
+      return;
+    }
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setRefreshingOtp(true);
+      try {
+        if (matchedDailyRide) {
+          await refreshRoutePassRideOtp(trip.id);
+        } else {
+          await refreshRideOtp(trip.id);
+        }
+      } finally {
+        if (active) setRefreshingOtp(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [
+    matchedDailyRide,
+    refreshRideOtp,
+    refreshRoutePassRideOtp,
+    trip.id,
+    trip.otpStatus,
+    trip.status,
+  ]);
+
+  const handleRefreshOtp = () => {
+    setRefreshingOtp(true);
+    const fetcher = matchedDailyRide
+      ? refreshRoutePassRideOtp(trip.id)
+      : refreshRideOtp(trip.id);
+    void fetcher.finally(() => setRefreshingOtp(false));
+  };
 
   return (
     <ScreenContainer scrollable backgroundColor="#F9F9F9" edges={['top', 'bottom']}>
@@ -65,8 +124,14 @@ export function TripDetailScreen({ navigation, route }: Props) {
               {badge.label}
             </Text>
           </View>
-          <Text style={styles.dateText}>{trip.dateLabel}</Text>
+          <Text style={styles.dateText}>{scheduleDisplay ?? trip.dateLabel}</Text>
         </View>
+
+        <RideOtpCard
+          trip={trip}
+          isRefreshing={refreshingOtp}
+          onRefreshOtp={handleRefreshOtp}
+        />
 
         <View style={styles.fareCard}>
           <View style={styles.fareTopRow}>
@@ -159,6 +224,32 @@ export function TripDetailScreen({ navigation, route }: Props) {
                 </Text>
               </View>
             ) : null}
+          </View>
+        ) : isRoutePassRide ? (
+          <View style={styles.passDetailsCard}>
+            <View style={styles.passDetailsHeader}>
+              <Text style={styles.passDetailsTitle}>Route Pass Daily Ride</Text>
+              <View style={styles.passCoveredBadge}>
+                <Ionicons name="checkmark-circle" size={12} color="#166534" />
+                <Text style={styles.passCoveredBadgeText}>DAILY OTP SCOPED</Text>
+              </View>
+            </View>
+            <View style={styles.passDetailRow}>
+              <Text style={styles.passDetailKey}>Booking Type</Text>
+              <Text style={styles.passDetailVal}>Route Pass Ride</Text>
+            </View>
+            {scheduleDisplay ? (
+              <View style={styles.passDetailRow}>
+                <Text style={styles.passDetailKey}>Scheduled Date & Time</Text>
+                <Text style={styles.passDetailVal}>{scheduleDisplay}</Text>
+              </View>
+            ) : null}
+            <View style={styles.passDetailRow}>
+              <Text style={styles.passDetailKey}>OTP Rule</Text>
+              <Text style={styles.passDetailValHighlight}>
+                Unique OTP per scheduled ride
+              </Text>
+            </View>
           </View>
         ) : (
           <View style={styles.standardTypeCard}>

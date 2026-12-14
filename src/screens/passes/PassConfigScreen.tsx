@@ -14,6 +14,7 @@ import {
 import { FigmaIcon, ScreenContainer } from '@/components';
 import { DEFAULT_PICKUP_ADDRESS, VEHICLE_IMAGES } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import { useBookingState } from '@/hooks/BookingContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { RootStackParamList } from '@/types';
@@ -54,6 +55,7 @@ export function PassConfigScreen({ navigation, route }: Props) {
   const { tier, passType = 'route', ridePref = 'self' } = route.params;
   const { pickupAddress, dropAddress, setPickupAddress, setDropAddress } =
     useBookingState();
+  const { scheduleRoutePassDailyRides } = useAppState();
 
   const hasCustomPickup =
     Boolean(pickupAddress?.trim()) &&
@@ -546,6 +548,13 @@ export function PassConfigScreen({ navigation, route }: Props) {
     setRouteError(null);
     setPickupAddress(fromStop.trim());
     setDropAddress(toStop.trim());
+    scheduleRoutePassDailyRides({
+      pickupAddress: fromStop.trim(),
+      dropAddress: toStop.trim(),
+      pickupTime,
+      returnTime,
+      rideCount,
+    });
     navigation.navigate('PassVehicleSelection', {
       tier: rideCount === 2 ? 'weekly' : tier,
       passType: 'route',

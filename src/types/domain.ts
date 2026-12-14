@@ -8,6 +8,19 @@ export type VehicleId =
 
 export type PassTier = 'daily' | 'weekly' | 'monthly';
 
+export type BookingType = 'standard' | 'distance_pass' | 'route_pass';
+
+export type JourneySlot = 'morning' | 'evening' | 'single';
+
+export type RideOtpStatus =
+  | 'active'
+  | 'verified'
+  | 'expired'
+  | 'locked'
+  | 'cancelled'
+  | 'reassigned'
+  | 'unavailable';
+
 export type DistancePassStatus = 'ACTIVE' | 'EXHAUSTED' | 'EXPIRED' | 'INACTIVE';
 
 export type PassCoverageStatus =
@@ -135,13 +148,46 @@ export interface TripRecord {
   vehicleId: VehicleId;
   fareInr: number;
   status: TripStatus;
+  bookingType?: BookingType;
+  passId?: string;
+  scheduledDateIso?: string;
+  scheduledTimeLabel?: string;
+  journeySlot?: JourneySlot;
   driverName?: string;
+  assignedRiderId?: string;
   vehiclePlate?: string;
   pinCode?: string;
+  otpStatus?: RideOtpStatus;
+  otpExpiresAtIso?: string;
+  otpVerifiedAtIso?: string;
+  otpUnavailableReason?: string;
   distanceKm?: number;
   paymentLabel?: string;
   coveredByDistancePass?: boolean;
   passCoverage?: RidePassCoverage;
+}
+
+export interface RoutePassDailyRide {
+  id: string;
+  passId: string;
+  passTitle: string;
+  bookingType: 'route_pass';
+  scheduledDateIso: string;
+  scheduledTimeLabel: string;
+  journeySlot: JourneySlot;
+  pickupAddress: string;
+  dropAddress: string;
+  vehicleId: VehicleId;
+  vehicleName: string;
+  driverName?: string;
+  assignedRiderId?: string;
+  vehiclePlate?: string;
+  status: TripStatus;
+  pinCode?: string;
+  otpStatus: RideOtpStatus;
+  otpExpiresAtIso?: string;
+  otpVerifiedAtIso?: string;
+  otpUnavailableReason?: string;
 }
 
 export interface TrustedContact {

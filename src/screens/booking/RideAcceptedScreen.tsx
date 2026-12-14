@@ -1,18 +1,21 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   AppHeader,
   PrimaryButton,
+  RideOtpCard,
   ScreenContainer,
   SectionCard,
   StatusBadge,
 } from '@/components';
 import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
-import type { RootStackParamList } from '@/types';
+import { useAppState } from '@/hooks/AppStateContext';
+import type { RootStackParamList, TripRecord } from '@/types';
+import { getLocalDateIso } from '@/utils/dailyOtp';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideAccepted'>;
 
@@ -32,8 +35,54 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
     routeDistanceKm,
     passCoverage,
   } = route.params;
+  const { trips, refreshRideOtp } = useAppState();
+  const [refreshingOtp, setRefreshingOtp] = useState(false);
+
   const vehicle =
     VEHICLE_CATALOG.find((v) => v.id === vehicleId) ?? VEHICLE_CATALOG[2];
+
+  const activeTrip: TripRecord = trips.find((t) => t.id === tripId) ?? {
+    id: tripId,
+    dateLabel: 'Today',
+    pickupAddress,
+    dropAddress,
+    vehicleName: vehicle.name,
+    vehicleId,
+    fareInr,
+    status: 'upcoming',
+    bookingType: passCoverage?.coveredByDistancePass
+      ? 'distance_pass'
+      : 'standard',
+    passId: passCoverage?.passId,
+    scheduledDateIso: getLocalDateIso(),
+    driverName: 'Rajesh Kumar',
+    vehiclePlate: 'AP 30 UR 4829',
+    otpStatus: 'unavailable',
+    coveredByDistancePass: Boolean(passCoverage?.coveredByDistancePass),
+    passCoverage,
+  };
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setRefreshingOtp(true);
+      try {
+        await refreshRideOtp(tripId);
+      } finally {
+        if (active) setRefreshingOtp(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [refreshRideOtp, tripId]);
+
+  const handleRefreshOtp = () => {
+    setRefreshingOtp(true);
+    void refreshRideOtp(tripId).finally(() => setRefreshingOtp(false));
+  };
 
   const infoItems = [
     { label: 'Pickup', value: pickupAddress, icon: 'radio-button-on' as const },
@@ -70,6 +119,12 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
       />
 
       <View style={styles.content}>
+        <RideOtpCard
+          trip={activeTrip}
+          isRefreshing={refreshingOtp}
+          onRefreshOtp={handleRefreshOtp}
+        />
+
         {/* Status Visual Graphic */}
         <SectionCard variant="cream" style={styles.heroCard}>
           <View style={styles.visualRow}>
@@ -93,7 +148,7 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
 
           <Text style={styles.headline}>Captain is on the way</Text>
           <Text style={styles.subheadline}>
-            {`Share PIN 4829 with your captain when your ${vehicle.name} arrives.`}
+            {`Verify your captain details when your ${vehicle.name} arrives.`}
           </Text>
         </SectionCard>
 

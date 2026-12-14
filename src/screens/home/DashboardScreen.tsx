@@ -16,7 +16,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { DistancePassBanner, FigmaIcon, StatusBadge } from '@/components';
+import {
+  DistancePassBanner,
+  FigmaIcon,
+  RideOtpCard,
+  StatusBadge,
+} from '@/components';
 import {
   EXPLORE_CATEGORIES,
   POPULAR_PLACES,
@@ -28,6 +33,7 @@ import { useBookingState } from '@/hooks/BookingContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { MainTabParamList, RootStackParamList } from '@/types';
+import { getLocalDateIso } from '@/utils/dailyOtp';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'HomeTab'>,
@@ -53,7 +59,13 @@ export function DashboardScreen({ navigation }: Props) {
   const {
     activeDistancePass,
     distancePassSyncError,
+    routePassDailyRides,
+    refreshRoutePassRideOtp,
+    cancelRoutePassDailyRide,
   } = useAppState();
+  const [refreshingDailyOtpId, setRefreshingDailyOtpId] = useState<string | null>(
+    null
+  );
   const {
     pickupAddress,
     favoriteIds,
@@ -86,6 +98,11 @@ export function DashboardScreen({ navigation }: Props) {
     });
   };
 
+  const todayIso = getLocalDateIso();
+  const todayRoutePassRides = routePassDailyRides.filter(
+    (ride) => ride.scheduledDateIso === todayIso && ride.status !== 'cancelled'
+  );
+
   const handleCancelScheduled = () => {
     Alert.alert(
       'Cancel Scheduled Ride',
@@ -95,7 +112,10 @@ export function DashboardScreen({ navigation }: Props) {
         {
           text: 'Cancel Ride',
           style: 'destructive',
-          onPress: cancelScheduledRide,
+          onPress: () => {
+            cancelScheduledRide();
+            todayRoutePassRides.forEach((r) => cancelRoutePassDailyRide(r.id));
+          },
         },
       ]
     );
@@ -287,12 +307,30 @@ export function DashboardScreen({ navigation }: Props) {
                   {scheduleExpanded ? (
                     <Text style={styles.passDescription}>
                       This scheduled ride feature is available exclusively for pass
-                      holders. Need to cancel or change the time? You can do it
-                      before 12 hours of the ride time.
+                      holders. Each daily ride receives a unique OTP valid only
+                      for its scheduled date and trip.
                     </Text>
                   ) : null}
                 </View>
               </View>
+
+              {todayRoutePassRides.length > 0 ? (
+                <View style={styles.dailyOtpStack}>
+                  {todayRoutePassRides.map((dailyRide) => (
+                    <RideOtpCard
+                      key={dailyRide.id}
+                      trip={dailyRide}
+                      isRefreshing={refreshingDailyOtpId === dailyRide.id}
+                      onRefreshOtp={() => {
+                        setRefreshingDailyOtpId(dailyRide.id);
+                        void refreshRoutePassRideOtp(dailyRide.id).finally(() =>
+                          setRefreshingDailyOtpId(null)
+                        );
+                      }}
+                    />
+                  ))}
+                </View>
+              ) : null}
 
               <View style={styles.passActionsBar}>
                 <Pressable
@@ -722,6 +760,9 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     lineHeight: 17,
     color: '#4B5563',
+  },
+  dailyOtpStack: {
+    gap: SPACING.sm,
   },
   passActionsBar: {
     flexDirection: 'row',
