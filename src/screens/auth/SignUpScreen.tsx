@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
 import {
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -11,6 +10,7 @@ import {
 } from 'react-native';
 
 import {
+  MobileFrameModal,
   PrimaryButton,
   ScreenContainer,
   TextField,
@@ -374,7 +374,7 @@ export function SignUpScreen({ navigation }: Props) {
       </View>
 
       {/* Country Code Picker Modal */}
-      <Modal
+      <MobileFrameModal
         visible={countryPickerOpen}
         transparent
         animationType="fade"
@@ -424,10 +424,10 @@ export function SignUpScreen({ navigation }: Props) {
             })}
           </Pressable>
         </Pressable>
-      </Modal>
+      </MobileFrameModal>
 
       {/* Terms Preview Modal */}
-      <Modal
+      <MobileFrameModal
         visible={termsModalOpen}
         transparent
         animationType="fade"
@@ -462,7 +462,7 @@ export function SignUpScreen({ navigation }: Props) {
             />
           </Pressable>
         </Pressable>
-      </Modal>
+      </MobileFrameModal>
     </ScreenContainer>
   );
 }

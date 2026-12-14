@@ -1,7 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +9,12 @@ import {
   View,
 } from 'react-native';
 
-import { type ExtraFigmaIconName, FigmaIcon, ScreenContainer } from '@/components';
+import {
+  type ExtraFigmaIconName,
+  FigmaIcon,
+  ScreenContainer,
+  showMobileAlert,
+} from '@/components';
 import { COLORS, FONT_FAMILIES } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import type { RootStackParamList } from '@/types';
@@ -267,7 +271,7 @@ export function ChatbotSupportScreen({ navigation }: Props) {
         <View style={styles.composerRow}>
           <Pressable
             onPress={() =>
-              Alert.alert(
+              showMobileAlert(
                 'Attach Screenshot',
                 'Media attachments connect in Stage 6 storage configuration.'
               )
