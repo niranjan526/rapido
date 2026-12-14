@@ -31,8 +31,16 @@ const MAP_BG = require('../../../assets/images/dashboard-map.png');
  */
 export function RideInProgressScreen({ navigation, route }: Props) {
   const { isShortScreen, isTightHeight } = useResponsiveLayout();
-  const { tripId, vehicleId, fareInr, pickupAddress, dropAddress, paymentLabel } =
-    route.params;
+  const {
+    tripId,
+    vehicleId,
+    fareInr,
+    pickupAddress,
+    dropAddress,
+    paymentLabel,
+    routeDistanceKm,
+    passCoverage,
+  } = route.params;
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
 
   const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
@@ -140,20 +148,26 @@ export function RideInProgressScreen({ navigation, route }: Props) {
           </View>
         </SectionCard>
 
-        {/* Ultra Pass Ride Summary */}
-        <SectionCard variant="cream" style={styles.passSummaryCard}>
-          <View style={styles.passHeaderRow}>
-            <Text style={styles.passSummaryTitle}>Ultra Pass Ride Summary</Text>
-            <StatusBadge label="Active" variant="active" />
-          </View>
-          <Text style={styles.passCovered}>Ride covered</Text>
-          <Text style={styles.passNote}>
-            Your pass benefit can be applied when settling this ride.
-          </Text>
-          <View style={styles.progressTrack}>
-            <View style={styles.progressFill} />
-          </View>
-        </SectionCard>
+        {/* Distance Pass Coverage Summary (only when ride is pass-covered) */}
+        {passCoverage?.coveredByDistancePass ? (
+          <SectionCard variant="cream" style={styles.passSummaryCard}>
+            <View style={styles.passHeaderRow}>
+              <Text style={styles.passSummaryTitle}>{passCoverage.passName}</Text>
+              <StatusBadge label="PASS COVERED" variant="passExclusive" />
+            </View>
+            <Text style={styles.passCovered}>
+              {passCoverage.coverageStatus === 'partially_covered'
+                ? 'Partially Covered by Distance Pass'
+                : 'Covered by Distance Pass'}
+            </Text>
+            <Text style={styles.passNote}>
+              Eligible ride distance will be deducted automatically upon ride completion.
+            </Text>
+            <View style={styles.progressTrack}>
+              <View style={styles.progressFill} />
+            </View>
+          </SectionCard>
+        ) : null}
 
         <PrimaryButton
           label="Complete Ride (Preview)"
@@ -165,6 +179,8 @@ export function RideInProgressScreen({ navigation, route }: Props) {
               pickupAddress,
               dropAddress,
               paymentLabel,
+              routeDistanceKm,
+              passCoverage,
             })
           }
         />

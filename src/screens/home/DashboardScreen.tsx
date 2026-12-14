@@ -15,13 +15,19 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FigmaIcon, showMobileAlert, StatusBadge } from '@/components';
+import {
+  DistancePassBanner,
+  FigmaIcon,
+  showMobileAlert,
+  StatusBadge,
+} from '@/components';
 import {
   EXPLORE_CATEGORIES,
   POPULAR_PLACES,
   RECENT_LOCATIONS,
 } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import { useBookingState } from '@/hooks/BookingContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
@@ -48,6 +54,10 @@ export function DashboardScreen({ navigation }: Props) {
     isTightHeight,
     horizontalPadding,
   } = useResponsiveLayout();
+  const {
+    activeDistancePass,
+    distancePassSyncError,
+  } = useAppState();
   const {
     pickupAddress,
     favoriteIds,
@@ -239,6 +249,16 @@ export function DashboardScreen({ navigation }: Props) {
               );
             })}
           </View>
+
+          {/* Distance Pass Coverage Summary */}
+          <DistancePassBanner
+            pass={activeDistancePass}
+            syncError={distancePassSyncError}
+            onBuyPassPress={() =>
+              navigation.navigate('MainTabs', { screen: 'PassesTab' })
+            }
+            onViewUsagePress={() => navigation.navigate('PassUsage')}
+          />
 
           {/* Pass Exclusive Scheduled Ride Card */}
           {scheduledActive ? (

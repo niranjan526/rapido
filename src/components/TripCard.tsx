@@ -26,6 +26,11 @@ export function TripCard({ trip, onPress }: TripCardProps) {
   const isCancelled = trip.status === 'cancelled';
   const isUpcoming = trip.status === 'upcoming';
   const statusInfo = STATUS_LABEL_MAP[trip.status];
+  const passCoverage = trip.passCoverage;
+  const isPassCovered = Boolean(
+    passCoverage?.coveredByDistancePass || trip.coveredByDistancePass
+  );
+  const isPartialCoverage = passCoverage?.coverageStatus === 'partially_covered';
 
   return (
     <Pressable
@@ -87,6 +92,35 @@ export function TripCard({ trip, onPress }: TripCardProps) {
               : 'Ride Start OTP • Tap to view'}
           </Text>
           <Ionicons name="chevron-forward" size={15} color={COLORS.brandGoldText} />
+        </View>
+      ) : null}
+
+      {isPassCovered && passCoverage ? (
+        <View style={styles.passCoverageBox}>
+          <View style={styles.passBadgeRow}>
+            <View style={styles.passCoveredBadge}>
+              <Ionicons name="checkmark-circle" size={12} color="#166534" />
+              <Text style={styles.passCoveredBadgeText}>PASS COVERED</Text>
+            </View>
+            <Text style={styles.passCoverageLabel} numberOfLines={1}>
+              {isPartialCoverage
+                ? 'Partially Covered by Distance Pass'
+                : 'Covered by Distance Pass'}
+            </Text>
+          </View>
+          <Text style={styles.passCoverageMeta}>
+            {`${passCoverage.passName}${
+              typeof passCoverage.coveredDistanceKm === 'number'
+                ? ` • ${passCoverage.coveredDistanceKm} KM covered`
+                : ''
+            }${
+              isPartialCoverage &&
+              typeof passCoverage.uncoveredDistanceKm === 'number' &&
+              passCoverage.uncoveredDistanceKm > 0
+                ? ` • ${passCoverage.uncoveredDistanceKm} KM uncovered`
+                : ''
+            }`}
+          </Text>
         </View>
       ) : null}
 
@@ -209,6 +243,47 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 12,
     color: COLORS.textPrimary,
+  },
+  passCoverageBox: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1.5,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 8,
+    gap: 4,
+  },
+  passBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  passCoveredBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#DCFCE7',
+    borderRadius: RADII.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  passCoveredBadgeText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 10,
+    letterSpacing: 0.4,
+    color: '#166534',
+  },
+  passCoverageLabel: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11.5,
+    color: COLORS.textInk,
+  },
+  passCoverageMeta: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
   },
   footerRow: {
     flexDirection: 'row',

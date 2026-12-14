@@ -1,6 +1,7 @@
 export * from './AppHeader';
 export * from './BottomNavBar';
 export * from './BottomSheetModal';
+export * from './DistancePassBanner';
 export * from './FigmaIcon';
 export * from './ListMenuRow';
 export * from './MobileFramePortal';
