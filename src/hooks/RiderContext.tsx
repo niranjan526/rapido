@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
+import { rideOtpService, type VerifyRideOtpResult } from '@/services/backendContract';
 import type { PassTier, VehicleId } from '@/types';
 
 export type RiderRideStatus =
@@ -88,7 +89,9 @@ export interface RiderRideItem {
   bonusInr: number;
   paymentMode: RiderPaymentMode;
   isPassRide: boolean;
-  customerRidePin?: string;
+  assignedRiderId?: string;
+  otpExpiresAtIso?: string;
+  otpStatusMessage?: string;
   passTier?: PassTier;
   passActivatedAtIso?: string;
   passValidUntilIso?: string;
@@ -112,8 +115,6 @@ export const RIDER_ZONE_HUBS = [
   'RTC Complex Junction • Balaga',
 ] as const;
 
-const SAMPLE_CUSTOMER_RIDE_PIN = '4829';
-
 const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
   {
     id: 'URR-9041',
@@ -130,7 +131,6 @@ const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
     bonusInr: 25,
     paymentMode: 'UPI',
     isPassRide: false,
-    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     vehicleId: 'bike',
     vehicleLabel: 'Bike',
     status: 'requested',
@@ -151,7 +151,6 @@ const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
     bonusInr: 30,
     paymentMode: 'Ultra Pass',
     isPassRide: true,
-    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     passTier: 'monthly',
     passActivatedAtIso: '2026-12-01',
     passValidUntilIso: '2026-12-30',
@@ -224,7 +223,6 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     bonusInr: 20,
     paymentMode: 'Ultra Pass',
     isPassRide: true,
-    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     passTier: 'monthly',
     passActivatedAtIso: '2026-12-01',
     passValidUntilIso: '2026-12-30',
@@ -267,7 +265,6 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     bonusInr: 0,
     paymentMode: 'UPI',
     isPassRide: false,
-    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     vehicleId: 'bike',
     vehicleLabel: 'Bike',
     status: 'completed',
@@ -286,7 +283,6 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     bonusInr: 15,
     paymentMode: 'Ultra Pass',
     isPassRide: true,
-    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     passTier: 'monthly',
     passActivatedAtIso: '2026-12-01',
     passValidUntilIso: '2026-12-30',
@@ -310,7 +306,6 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     bonusInr: 0,
     paymentMode: 'Cash',
     isPassRide: false,
-    customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     vehicleId: 'bike',
     vehicleLabel: 'Bike',
     status: 'cancelled',
@@ -336,7 +331,7 @@ interface RiderContextValue {
   acceptRequest: (requestId: string) => RiderRideItem | null;
   declineRequest: (requestId: string) => void;
   refreshRequests: () => void;
-  startRide: (rideId: string, customerPin: string) => boolean;
+  verifyAndStartRide: (rideId: string, customerOtp: string) => Promise<VerifyRideOtpResult>;
   completeRide: (rideId: string) => void;
   cancelRide: (rideId: string) => void;
   requestPassReassignment: (payload: {
@@ -439,17 +434,61 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
     });
   }, [rides]);
 
-  const startRide = useCallback(
-    (rideId: string, customerPin: string): boolean => {
+  const verifyAndStartRide = useCallback(
+    async (rideId: string, customerOtp: string): Promise<VerifyRideOtpResult> => {
       const target = rides.find((item) => item.id === rideId);
+      if (!target) {
+        return {
+          verified: false,
+          status: 'error',
+          message: 'Ride record could not be found.',
+        };
+      }
+      if (target.assignmentStatus === 'reassigned') {
+        return {
+          verified: false,
+          status: 'unauthorized',
+          message: 'This ride has been reassigned. OTP access is revoked for your account.',
+        };
+      }
+      if (target.status === 'cancelled') {
+        return {
+          verified: false,
+          status: 'cancelled',
+          message: 'This ride was cancelled. OTP verification is no longer valid.',
+        };
+      }
       if (
-        !target ||
         (target.status !== 'active' && target.status !== 'upcoming') ||
-        !target.customerRidePin ||
-        target.customerRidePin !== customerPin ||
         startedRideIds.current.has(rideId)
       ) {
-        return false;
+        return {
+          verified: false,
+          status: 'error',
+          message: 'This ride is already started or completed.',
+        };
+      }
+      if (target.otpExpiresAtIso && Date.parse(target.otpExpiresAtIso) <= Date.now()) {
+        return {
+          verified: false,
+          status: 'expired',
+          message: 'Ride OTP has expired. Ask the customer to refresh their OTP screen.',
+        };
+      }
+
+      const result = await rideOtpService.verifyRiderRideOtp({
+        rideId,
+        otp: customerOtp,
+        riderId: target.assignedRiderId ?? 'RIDER-SELF-01',
+      });
+
+      if (!result.verified) {
+        setRides((prev) =>
+          prev.map((item) =>
+            item.id === rideId ? { ...item, otpStatusMessage: result.message } : item
+          )
+        );
+        return result;
       }
 
       startedRideIds.current.add(rideId);
@@ -460,11 +499,12 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
                 ...item,
                 status: 'in_progress',
                 dateLabel: 'In Progress • Heading to drop-off',
+                otpStatusMessage: result.message,
               }
             : item
         )
       );
-      return true;
+      return result;
     },
     [rides]
   );
@@ -499,6 +539,8 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
               ...item,
               status: 'cancelled',
               dateLabel: 'Cancelled • Rider updated',
+              otpExpiresAtIso: undefined,
+              otpStatusMessage: 'Ride cancelled. OTP invalidated.',
             }
           : item
       )
@@ -529,8 +571,11 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
 
         const updatedRide: RiderRideItem = {
           ...existing,
+          assignedRiderId: undefined,
           assignedRiderName: assignedReplacement,
           assignmentStatus: 'reassigned',
+          otpExpiresAtIso: undefined,
+          otpStatusMessage: 'OTP invalidated for previous rider after reassignment.',
           dateLabel: `Reassigned • ${assignedReplacement.split(' (')[0]}`,
           assignmentHistory: [
             ...(existing.assignmentHistory ?? []),
@@ -581,7 +626,7 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
         acceptRequest,
         declineRequest,
         refreshRequests,
-        startRide,
+        verifyAndStartRide,
         completeRide,
         cancelRide,
         requestPassReassignment,

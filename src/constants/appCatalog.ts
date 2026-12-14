@@ -234,7 +234,9 @@ export const INITIAL_TRIPS: TripRecord[] = [
     status: 'upcoming',
     driverName: 'Rajesh Kumar',
     vehiclePlate: 'AP 30 UR 4829',
-    pinCode: '4829',
+    otpStatus: 'unavailable',
+    otpUnavailableReason:
+      'Ride OTP is not loaded because backend OTP generation is not configured yet.',
   },
   {
     id: 'TRIP-8394',

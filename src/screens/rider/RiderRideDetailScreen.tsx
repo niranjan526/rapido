@@ -9,6 +9,7 @@ import {
   PrimaryButton,
   ScreenContainer,
   StatusBadge,
+  showMobileToast,
   type BadgeVariant,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
@@ -37,7 +38,7 @@ const STATUS_META: Record<
   active: {
     label: 'Active • Accepted',
     variant: 'upcoming',
-    helper: 'Head to pickup and tap Start Trip once customer boards.',
+    helper: 'Head to pickup and verify customer OTP to start the ride.',
   },
   in_progress: {
     label: 'In Progress',
@@ -66,12 +67,19 @@ const STATUS_META: Record<
  */
 export function RiderRideDetailScreen({ navigation, route }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { rides, incomingRequests, startRide, completeRide, cancelRide, acceptRequest } =
-    useRiderState();
+  const {
+    rides,
+    incomingRequests,
+    verifyAndStartRide,
+    completeRide,
+    cancelRide,
+    acceptRequest,
+  } = useRiderState();
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
-  const [startPinOpen, setStartPinOpen] = useState(false);
-  const [customerPin, setCustomerPin] = useState('');
-  const [pinError, setPinError] = useState<string | null>(null);
+  const [customerOtp, setCustomerOtp] = useState('');
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpSuccess, setOtpSuccess] = useState<string | null>(null);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
 
   const ride =
     rides.find((item) => item.id === route.params.rideId) ??
@@ -293,6 +301,103 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
           ) : null}
         </View>
 
+        {/* Highlighted Ride Start OTP Verification (for assigned active/upcoming rides) */}
+        {(ride.status === 'active' || ride.status === 'upcoming') &&
+        ride.assignmentStatus !== 'reassigned' ? (
+          <View style={styles.otpVerifyCard}>
+            <View style={styles.otpRibbon}>
+              <View style={styles.otpRibbonLeft}>
+                <Ionicons name="key" size={15} color={COLORS.brandDarkOnYellow} />
+                <Text style={styles.otpRibbonTitle}>RIDE START OTP VERIFICATION</Text>
+              </View>
+              <View style={styles.otpRibbonPill}>
+                <Text style={styles.otpRibbonPillText}>REQUIRED TO START</Text>
+              </View>
+            </View>
+
+            <View style={styles.otpVerifyBody}>
+              <Text style={styles.otpVerifyLead}>
+                Ask the customer for the 4-digit OTP shown in their app to start this ride.
+              </Text>
+
+              <OtpInput
+                value={customerOtp}
+                onChangeText={(value) => {
+                  setCustomerOtp(value);
+                  setOtpError(null);
+                  setOtpSuccess(null);
+                }}
+                length={4}
+                error={otpError}
+              />
+
+              {otpSuccess ? (
+                <View style={styles.otpVerifiedBanner}>
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={16}
+                    color={COLORS.successGreen}
+                  />
+                  <Text style={styles.otpVerifiedText}>{otpSuccess}</Text>
+                </View>
+              ) : null}
+
+              <PrimaryButton
+                label={verifyingOtp ? 'Verifying OTP...' : 'Verify OTP & Start Ride'}
+                loading={verifyingOtp}
+                disabled={customerOtp.length !== 4 || verifyingOtp}
+                onPress={async () => {
+                  if (customerOtp.length !== 4 || verifyingOtp) return;
+                  setVerifyingOtp(true);
+                  setOtpError(null);
+                  setOtpSuccess(null);
+                  try {
+                    const result = await verifyAndStartRide(ride.id, customerOtp);
+                    if (!result.verified) {
+                      setOtpError(result.message);
+                      showMobileToast({
+                        tone: 'danger',
+                        title:
+                          result.status === 'expired'
+                            ? 'OTP Expired'
+                            : result.status === 'locked'
+                              ? 'OTP Locked'
+                              : result.status === 'unauthorized'
+                                ? 'Unauthorized Rider'
+                                : 'OTP Not Verified',
+                        message: result.message,
+                      });
+                      return;
+                    }
+                    setCustomerOtp('');
+                    setOtpSuccess(result.message);
+                    showMobileToast({
+                      tone: 'success',
+                      title: 'OTP Verified',
+                      message: 'Ride started after server verification.',
+                    });
+                  } finally {
+                    setVerifyingOtp(false);
+                  }
+                }}
+                rightIcon={
+                  <Ionicons name="play" size={16} color={COLORS.textPrimary} />
+                }
+                style={styles.primaryActionBtn}
+              />
+            </View>
+          </View>
+        ) : null}
+
+        {ride.status === 'in_progress' && ride.assignmentStatus !== 'reassigned' ? (
+          <View style={styles.otpVerifiedCard}>
+            <Ionicons name="shield-checkmark" size={18} color={COLORS.successGreen} />
+            <Text style={styles.otpVerifiedText}>
+              {ride.otpStatusMessage ?? 'Customer OTP verified. Ride is in progress.'}
+            </Text>
+          </View>
+        ) : null}
+
         {/* Customer Info Card */}
         <View style={styles.card}>
           <Text style={styles.cardLabel}>CUSTOMER DETAILS</Text>
@@ -359,26 +464,12 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
 
           {(ride.status === 'active' || ride.status === 'upcoming') &&
           ride.assignmentStatus !== 'reassigned' ? (
-            <>
-              <PrimaryButton
-                label="Enter Customer OTP to Start"
-                onPress={() => {
-                  setCustomerPin('');
-                  setPinError(null);
-                  setStartPinOpen(true);
-                }}
-                rightIcon={
-                  <Ionicons name="play" size={16} color={COLORS.textPrimary} />
-                }
-                style={styles.primaryActionBtn}
-              />
-              <PrimaryButton
-                label="Cancel Ride"
-                variant="secondary"
-                onPress={() => setCancelConfirmOpen(true)}
-                style={styles.secondaryActionBtn}
-              />
-            </>
+            <PrimaryButton
+              label="Cancel Ride"
+              variant="secondary"
+              onPress={() => setCancelConfirmOpen(true)}
+              style={styles.secondaryActionBtn}
+            />
           ) : null}
 
           {ride.status === 'in_progress' &&
@@ -429,46 +520,6 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
           ) : null}
         </View>
       </View>
-
-      <BottomSheetModal
-        visible={startPinOpen}
-        onClose={() => {
-          setStartPinOpen(false);
-          setPinError(null);
-        }}
-        title="Enter Customer OTP"
-      >
-        <Text style={styles.modalText}>
-          Ask the customer for the 4-digit ride PIN shown in their app. Verify it
-          before starting the trip.
-        </Text>
-        <OtpInput
-          value={customerPin}
-          onChangeText={(value) => {
-            setCustomerPin(value);
-            setPinError(null);
-          }}
-          length={4}
-          error={pinError}
-        />
-        <Text style={styles.pinDemoNotice}>
-          Sample app PIN verification is local only; server verification is not connected.
-        </Text>
-        <PrimaryButton
-          label="Verify OTP & Start Trip"
-          disabled={customerPin.length !== 4}
-          onPress={() => {
-            const started = startRide(ride.id, customerPin);
-            if (!started) {
-              setPinError('PIN could not be verified. Ask the customer to confirm it.');
-              return;
-            }
-            setStartPinOpen(false);
-            setCustomerPin('');
-          }}
-          style={styles.primaryActionBtn}
-        />
-      </BottomSheetModal>
 
       <BottomSheetModal
         visible={cancelConfirmOpen}
@@ -884,6 +935,81 @@ const styles = StyleSheet.create({
     fontSize: 18,
     color: COLORS.textPrimary,
   },
+  otpVerifyCard: {
+    backgroundColor: '#FFF9DB',
+    borderWidth: 2.5,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.lg,
+    overflow: 'hidden',
+    ...SHADOWS.buttonYellow,
+  },
+  otpRibbon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.brandYellow,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 9,
+  },
+  otpRibbonLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  otpRibbonTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12,
+    letterSpacing: 0.7,
+    color: COLORS.brandDarkOnYellow,
+  },
+  otpRibbonPill: {
+    backgroundColor: COLORS.textPrimary,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  otpRibbonPillText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9.5,
+    letterSpacing: 0.4,
+    color: COLORS.brandYellow,
+  },
+  otpVerifyBody: {
+    padding: SPACING.lg,
+    gap: 12,
+  },
+  otpVerifyLead: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+    lineHeight: 19,
+  },
+  otpVerifiedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    borderRadius: RADII.sm,
+    backgroundColor: '#EAF8EF',
+  },
+  otpVerifiedCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#EAF8EF',
+    borderWidth: 1,
+    borderColor: '#B8E5C8',
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+  },
+  otpVerifiedText: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
+    lineHeight: 18,
+  },
   actionsStack: {
     gap: SPACING.sm,
     marginTop: 4,
@@ -901,13 +1027,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textMuted,
     marginBottom: 16,
-  },
-  pinDemoNotice: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 10,
-    color: COLORS.textMuted,
-    marginTop: SPACING.sm,
-    marginBottom: SPACING.md,
   },
   modalActions: {
     flexDirection: 'row',

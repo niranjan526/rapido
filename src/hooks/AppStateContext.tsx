@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
 import {
   INITIAL_ACTIVE_PASSES,
@@ -11,6 +11,7 @@ import {
   INITIAL_WALLET_TRANSACTIONS,
 } from '@/constants/appCatalog';
 import { RIDE_PAYMENT_METHODS } from '@/constants/rideCatalog';
+import { type RideOtpDetails, rideOtpService } from '@/services/backendContract';
 import type {
   ActivePass,
   AppNotification,
@@ -54,6 +55,7 @@ export interface PendingCustomerSignUp {
 }
 
 const CUSTOMER_SESSION_STORAGE_KEY = 'ultra_rapido_customer_session_v1';
+const CUSTOMER_TRIPS_STORAGE_KEY = 'ultra_rapido_customer_trips_v1';
 
 interface PersistedCustomerSession {
   isAuthenticated: boolean;
@@ -85,6 +87,20 @@ interface AppStateValue {
   updateUserProfile: (updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'>) => void;
 
   trips: TripRecord[];
+  registerBookedRide: (payload: {
+    id: string;
+    pickupAddress: string;
+    dropAddress: string;
+    vehicleName: string;
+    vehicleId: VehicleId;
+    fareInr: number;
+    driverName: string;
+    assignedRiderId?: string;
+    vehiclePlate?: string;
+  }) => void;
+  refreshRideOtp: (tripId: string) => Promise<RideOtpDetails>;
+  markRideOtpVerified: (tripId: string, verifiedAtIso?: string) => void;
+  cancelBookedRide: (tripId: string) => void;
   activePasses: ActivePass[];
   walletBalanceInr: number;
   walletTransactions: WalletTransaction[];
@@ -147,20 +163,30 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [pendingCustomerSignUp, setPendingCustomerSignUp] =
     useState<PendingCustomerSignUp | null>(null);
   const [user, setUser] = useState<CustomerUser>(INITIAL_CUSTOMER_USER);
+  const [trips, setTrips] = useState<TripRecord[]>(INITIAL_TRIPS);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const raw = await AsyncStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY);
-        if (!active || !raw) {
-          return;
+        const [sessionRaw, tripsRaw] = await Promise.all([
+          AsyncStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY),
+          AsyncStorage.getItem(CUSTOMER_TRIPS_STORAGE_KEY),
+        ]);
+        if (!active) return;
+        if (tripsRaw) {
+          const parsedTrips = JSON.parse(tripsRaw) as TripRecord[];
+          if (Array.isArray(parsedTrips) && parsedTrips.length > 0) {
+            setTrips(parsedTrips);
+          }
         }
-        const parsed = JSON.parse(raw) as Partial<PersistedCustomerSession>;
-        if (parsed.isAuthenticated && parsed.user) {
-          setUser(parsed.user);
-          setAppRole(parsed.role === 'captain' ? 'captain' : 'customer');
-          setIsAuthenticated(true);
+        if (sessionRaw) {
+          const parsed = JSON.parse(sessionRaw) as Partial<PersistedCustomerSession>;
+          if (parsed.isAuthenticated && parsed.user) {
+            setUser(parsed.user);
+            setAppRole(parsed.role === 'captain' ? 'captain' : 'customer');
+            setIsAuthenticated(true);
+          }
         }
       } catch {
         // Corrupted or unavailable local session leaves user unauthenticated safely.
@@ -276,7 +302,123 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       // Ignore storage cleanup errors after clearing in-memory auth state.
     }
   };
-  const [trips] = useState<TripRecord[]>(INITIAL_TRIPS);
+
+  const persistTrips = useCallback(async (nextTrips: TripRecord[]) => {
+    try {
+      await AsyncStorage.setItem(
+        CUSTOMER_TRIPS_STORAGE_KEY,
+        JSON.stringify(nextTrips)
+      );
+    } catch {
+      // Ignore non-fatal storage failures while preserving in-memory trip state.
+    }
+  }, []);
+
+  const registerBookedRide: AppStateValue['registerBookedRide'] = useCallback(
+    (payload) => {
+      setTrips((prev) => {
+        if (prev.some((item) => item.id === payload.id)) {
+          return prev;
+        }
+        const newTrip: TripRecord = {
+          id: payload.id,
+          dateLabel: `Today, ${formatNowTime()}`,
+          pickupAddress: payload.pickupAddress,
+          dropAddress: payload.dropAddress,
+          vehicleName: payload.vehicleName,
+          vehicleId: payload.vehicleId,
+          fareInr: payload.fareInr,
+          status: 'upcoming',
+          driverName: payload.driverName,
+          assignedRiderId: payload.assignedRiderId,
+          vehiclePlate: payload.vehiclePlate,
+          otpStatus: 'unavailable',
+          otpUnavailableReason: 'Fetching ride OTP from backend...',
+        };
+        const next = [newTrip, ...prev];
+        void persistTrips(next);
+        return next;
+      });
+    },
+    [persistTrips]
+  );
+
+  const refreshRideOtp: AppStateValue['refreshRideOtp'] = useCallback(
+    async (tripId: string) => {
+      const details = await rideOtpService.fetchCustomerRideOtp(tripId);
+      setTrips((prev) => {
+        const next = prev.map((item) => {
+          if (item.id !== tripId) return item;
+          if (item.status === 'cancelled' || item.status === 'completed') {
+            return { ...item, pinCode: undefined, otpStatus: 'cancelled' as const };
+          }
+          if (details.status === 'verified') {
+            return {
+              ...item,
+              pinCode: undefined,
+              otpStatus: 'verified' as const,
+              otpVerifiedAtIso: details.verifiedAtIso,
+            };
+          }
+          return {
+            ...item,
+            pinCode: details.otpCode ?? undefined,
+            otpStatus: details.status,
+            otpExpiresAtIso: details.expiresAtIso,
+            otpVerifiedAtIso: details.verifiedAtIso,
+            otpUnavailableReason: details.unavailableReason,
+            driverName: details.assignedRiderName ?? item.driverName,
+            assignedRiderId: details.assignedRiderId ?? item.assignedRiderId,
+          };
+        });
+        void persistTrips(next);
+        return next;
+      });
+      return details;
+    },
+    [persistTrips]
+  );
+
+  const markRideOtpVerified: AppStateValue['markRideOtpVerified'] = useCallback(
+    (tripId: string, verifiedAtIso?: string) => {
+      setTrips((prev) => {
+        const next = prev.map((item) =>
+          item.id === tripId
+            ? {
+                ...item,
+                pinCode: undefined,
+                otpStatus: 'verified' as const,
+                otpVerifiedAtIso: verifiedAtIso ?? new Date().toISOString(),
+              }
+            : item
+        );
+        void persistTrips(next);
+        return next;
+      });
+    },
+    [persistTrips]
+  );
+
+  const cancelBookedRide: AppStateValue['cancelBookedRide'] = useCallback(
+    (tripId: string) => {
+      setTrips((prev) => {
+        const next = prev.map((item) =>
+          item.id === tripId
+            ? {
+                ...item,
+                status: 'cancelled' as const,
+                pinCode: undefined,
+                otpStatus: 'cancelled' as const,
+                otpUnavailableReason: 'Ride cancelled; OTP invalidated.',
+              }
+            : item
+        );
+        void persistTrips(next);
+        return next;
+      });
+    },
+    [persistTrips]
+  );
   const [activePasses] = useState<ActivePass[]>(INITIAL_ACTIVE_PASSES);
   const [walletBalanceInr] = useState<number>(1250);
   const [walletTransactions] = useState<WalletTransaction[]>(INITIAL_WALLET_TRANSACTIONS);
@@ -398,6 +540,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         user,
         updateUserProfile,
         trips,
+        registerBookedRide,
+        refreshRideOtp,
+        markRideOtpVerified,
+        cancelBookedRide,
         activePasses,
         walletBalanceInr,
         walletTransactions,
