@@ -34,7 +34,44 @@ export interface RiderAssignmentChange {
   status: RiderAssignmentStatus;
   timestampLabel: string;
   riderName?: string;
+  note?: string;
 }
+
+export interface EligibleColleagueRider {
+  id: string;
+  name: string;
+  rating: number;
+  vehicle: string;
+  distanceKm: number;
+  status: string;
+}
+
+export const ELIGIBLE_COLLEAGUE_RIDERS: EligibleColleagueRider[] = [
+  {
+    id: 'col-1',
+    name: 'Ramesh Yadav',
+    rating: 4.9,
+    vehicle: 'Honda Activa • TS 09 CD 3319',
+    distanceKm: 1.2,
+    status: 'Online nearby',
+  },
+  {
+    id: 'col-2',
+    name: 'Suresh Babu',
+    rating: 4.8,
+    vehicle: 'TVS Jupiter • TS 09 EF 7742',
+    distanceKm: 1.9,
+    status: 'Available for pass',
+  },
+  {
+    id: 'col-3',
+    name: 'Karthik Reddy',
+    rating: 4.9,
+    vehicle: 'Bajaj Pulsar • TS 09 GH 1185',
+    distanceKm: 2.4,
+    status: 'Verified pass captain',
+  },
+];
 
 export interface RiderRideItem {
   id: string;
@@ -116,9 +153,12 @@ const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
     isPassRide: true,
     customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     passTier: 'monthly',
+    passActivatedAtIso: '2026-12-01',
     passValidUntilIso: '2026-12-30',
     passRidesRemaining: 32,
     passTitle: 'Monthly Pro Pass',
+    scheduledAtIso: '2026-12-14T14:30:00',
+    scheduledAtLabel: 'Today • 02:30 PM',
     vehicleId: 'bike_lite',
     vehicleLabel: 'Bike Lite',
     status: 'requested',
@@ -179,20 +219,39 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     dropAddress: 'Mindspace IT Park Gate 4',
     distanceKm: '4.1 km',
     etaMinutes: '12 min',
-    dateLabel: 'Today • Scheduled 05:30 PM',
+    dateLabel: 'Today • Scheduled 06:15 PM',
     fareInr: 164,
     bonusInr: 20,
     paymentMode: 'Ultra Pass',
     isPassRide: true,
     customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     passTier: 'monthly',
+    passActivatedAtIso: '2026-12-01',
     passValidUntilIso: '2026-12-30',
     passRidesRemaining: 32,
     passTitle: 'Monthly Pro Pass',
+    scheduledAtIso: '2026-12-14T18:15:00',
+    scheduledAtLabel: 'Today • 06:15 PM',
+    scheduleChanges: [
+      {
+        previousScheduleLabel: 'Today • 05:30 PM',
+        updatedScheduleLabel: 'Today • 06:15 PM',
+        changedAtLabel: 'Customer updated 12m ago',
+      },
+    ],
+    assignedRiderName: 'Current Captain (You)',
+    assignmentStatus: 'assigned',
+    assignmentHistory: [
+      {
+        status: 'assigned',
+        timestampLabel: 'Assigned when pass slot confirmed',
+        riderName: 'Current Captain (You)',
+      },
+    ],
     vehicleId: 'bike',
     vehicleLabel: 'Bike',
     status: 'upcoming',
-    notes: 'Scheduled pass commute — arrive 5 min early',
+    notes: 'Scheduled pass commute — customer shifted pickup by 45 mins',
   },
   {
     id: 'URT-4821',
@@ -229,6 +288,7 @@ const INITIAL_RIDER_RIDES: RiderRideItem[] = [
     isPassRide: true,
     customerRidePin: SAMPLE_CUSTOMER_RIDE_PIN,
     passTier: 'monthly',
+    passActivatedAtIso: '2026-12-01',
     passValidUntilIso: '2026-12-30',
     passRidesRemaining: 31,
     passTitle: 'Monthly Pro Pass',
@@ -279,6 +339,14 @@ interface RiderContextValue {
   startRide: (rideId: string, customerPin: string) => boolean;
   completeRide: (rideId: string) => void;
   cancelRide: (rideId: string) => void;
+  requestPassReassignment: (payload: {
+    rideId: string;
+    unavailableDate: string;
+    reason: string;
+    mode: 'colleague' | 'dispatcher';
+    targetRiderName?: string;
+    note?: string;
+  }) => RiderRideItem | null;
 }
 
 const RiderContext = createContext<RiderContextValue | null>(null);
@@ -325,6 +393,16 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
         ...target,
         status: 'active',
         dateLabel: 'Active • Accepted just now',
+        assignedRiderName: 'Current Captain (You)',
+        assignmentStatus: 'assigned',
+        assignmentHistory: [
+          ...(target.assignmentHistory ?? []),
+          {
+            status: 'assigned',
+            timestampLabel: 'Accepted just now',
+            riderName: 'Current Captain (You)',
+          },
+        ],
       };
 
       setIncomingRequests((prev) => prev.filter((r) => r.id !== requestId));
@@ -427,8 +505,60 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
     );
   }, []);
 
+  const requestPassReassignment: RiderContextValue['requestPassReassignment'] =
+    useCallback(
+      ({ rideId, unavailableDate, reason, mode, targetRiderName, note }) => {
+        const existing = rides.find((item) => item.id === rideId);
+        if (
+          !existing ||
+          !existing.isPassRide ||
+          existing.status === 'completed' ||
+          existing.status === 'cancelled' ||
+          existing.assignmentStatus === 'reassigned'
+        ) {
+          return null;
+        }
+
+        const assignedReplacement =
+          mode === 'colleague' && targetRiderName?.trim()
+            ? targetRiderName.trim()
+            : `${ELIGIBLE_COLLEAGUE_RIDERS[0].name} (${ELIGIBLE_COLLEAGUE_RIDERS[0].vehicle})`;
+
+        const requestTimestamp = `Requested for ${unavailableDate} • ${reason}`;
+        const reassignedTimestamp = 'Dispatcher reassigned • Customer & new rider notified';
+
+        const updatedRide: RiderRideItem = {
+          ...existing,
+          assignedRiderName: assignedReplacement,
+          assignmentStatus: 'reassigned',
+          dateLabel: `Reassigned • ${assignedReplacement.split(' (')[0]}`,
+          assignmentHistory: [
+            ...(existing.assignmentHistory ?? []),
+            {
+              status: 'reassignment_requested',
+              timestampLabel: requestTimestamp,
+              note: note?.trim() || undefined,
+            },
+            {
+              status: 'reassigned',
+              timestampLabel: reassignedTimestamp,
+              riderName: assignedReplacement,
+            },
+          ],
+        };
+
+        setRides((prev) =>
+          prev.map((item) => (item.id === rideId ? updatedRide : item))
+        );
+        return updatedRide;
+      },
+      [rides]
+    );
+
   const activeRide = rides.find(
-    (r) => r.status === 'active' || r.status === 'in_progress'
+    (r) =>
+      (r.status === 'active' || r.status === 'in_progress') &&
+      r.assignmentStatus !== 'reassigned'
   );
 
   return (
@@ -454,6 +584,7 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
         startRide,
         completeRide,
         cancelRide,
+        requestPassReassignment,
       }}
     >
       {children}

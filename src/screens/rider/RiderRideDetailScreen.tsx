@@ -69,7 +69,6 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
   const { rides, incomingRequests, startRide, completeRide, cancelRide, acceptRequest } =
     useRiderState();
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
-  const [unavailableInfoOpen, setUnavailableInfoOpen] = useState(false);
   const [startPinOpen, setStartPinOpen] = useState(false);
   const [customerPin, setCustomerPin] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
@@ -203,6 +202,11 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
               <Text style={styles.currentScheduleText}>
                 {ride.scheduledAtLabel || ride.dateLabel}
               </Text>
+              {ride.scheduleChanges?.length ? (
+                <Text style={styles.historyMetaText}>
+                  {`Previous schedule: ${ride.scheduleChanges[ride.scheduleChanges.length - 1].previousScheduleLabel}`}
+                </Text>
+              ) : null}
             </View>
             {ride.scheduleChanges?.length ? (
               <View style={styles.card}>
@@ -353,7 +357,8 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
             />
           ) : null}
 
-          {ride.status === 'active' || ride.status === 'upcoming' ? (
+          {(ride.status === 'active' || ride.status === 'upcoming') &&
+          ride.assignmentStatus !== 'reassigned' ? (
             <>
               <PrimaryButton
                 label="Enter Customer OTP to Start"
@@ -376,7 +381,8 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
             </>
           ) : null}
 
-          {ride.status === 'in_progress' ? (
+          {ride.status === 'in_progress' &&
+          ride.assignmentStatus !== 'reassigned' ? (
             <>
               <PrimaryButton
                 label={`Complete Ride • Earn ₹${netEarnings}`}
@@ -399,7 +405,9 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
             </>
           ) : null}
 
-          {ride.status === 'completed' || ride.status === 'cancelled' ? (
+          {ride.status === 'completed' ||
+          ride.status === 'cancelled' ||
+          ride.assignmentStatus === 'reassigned' ? (
             <PrimaryButton
               label="Back to My Rides"
               onPress={() => navigation.goBack()}
@@ -408,11 +416,14 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
           ) : null}
 
           {ride.isPassRide &&
+          ride.assignmentStatus !== 'reassigned' &&
           (ride.status === 'active' || ride.status === 'upcoming') ? (
             <PrimaryButton
               label="Report Unavailable"
               variant="secondary"
-              onPress={() => setUnavailableInfoOpen(true)}
+              onPress={() =>
+                navigation.navigate('RiderRequestSubstitute', { rideId: ride.id })
+              }
               style={styles.secondaryActionBtn}
             />
           ) : null}
@@ -484,23 +495,6 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
             style={styles.modalBtn}
           />
         </View>
-      </BottomSheetModal>
-
-      <BottomSheetModal
-        visible={unavailableInfoOpen}
-        onClose={() => setUnavailableInfoOpen(false)}
-        title="Reassignment unavailable"
-      >
-        <Text style={styles.modalText}>
-          Dispatch reassignment is not connected in this app. No request was sent,
-          and this ride and the customer&apos;s pass remain unchanged. Contact dispatch
-          through your supported channel before leaving the assignment.
-        </Text>
-        <PrimaryButton
-          label="Close"
-          onPress={() => setUnavailableInfoOpen(false)}
-          style={styles.primaryActionBtn}
-        />
       </BottomSheetModal>
     </ScreenContainer>
   );

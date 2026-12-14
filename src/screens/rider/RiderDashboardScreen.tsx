@@ -108,6 +108,10 @@ export function RiderDashboardScreen({ navigation }: Props) {
               height={20}
               color={COLORS.textInk}
             />
+            {incomingRequests.length > 0 ||
+            rides.some((r) => (r.scheduleChanges?.length ?? 0) > 0) ? (
+              <View style={styles.bellBadge} />
+            ) : null}
           </Pressable>
 
           <Pressable
@@ -332,7 +336,12 @@ export function RiderDashboardScreen({ navigation }: Props) {
           </Pressable>
         ) : null}
 
-        {rides.some((ride) => ride.isPassRide && ride.status === 'upcoming') ? (
+        {rides.some(
+          (ride) =>
+            ride.isPassRide &&
+            ride.status === 'upcoming' &&
+            ride.assignmentStatus !== 'reassigned'
+        ) ? (
           <>
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Upcoming pass rides</Text>
@@ -341,7 +350,12 @@ export function RiderDashboardScreen({ navigation }: Props) {
               </Pressable>
             </View>
             {rides
-              .filter((ride) => ride.isPassRide && ride.status === 'upcoming')
+              .filter(
+                (ride) =>
+                  ride.isPassRide &&
+                  ride.status === 'upcoming' &&
+                  ride.assignmentStatus !== 'reassigned'
+              )
               .slice(0, 2)
               .map((ride) => (
                 <Pressable
@@ -386,7 +400,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
                     </View>
                     <Text style={styles.passUpdateCustomer}>{`${ride.customerName} • ${ride.id}`}</Text>
                     <Text style={styles.passUpdateSchedule}>
-                      {`${latestChange?.previousScheduleLabel} → ${latestChange?.updatedScheduleLabel}`}
+                      {`Updated: ${latestChange?.updatedScheduleLabel} (Previous: ${latestChange?.previousScheduleLabel})`}
                     </Text>
                     <Text style={styles.passUpdateCustomer}>
                       {`${ride.pickupAddress} → ${ride.dropAddress} • ${ride.status.toUpperCase()}`}

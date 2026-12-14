@@ -53,7 +53,13 @@ const STATUS_META: Record<
 function matchesFilter(ride: RiderRideItem, filter: RideCategoryFilter): boolean {
   if (filter === 'all') return true;
   if (filter === 'active') {
-    return ride.status === 'active' || ride.status === 'in_progress';
+    return (
+      (ride.status === 'active' || ride.status === 'in_progress') &&
+      ride.assignmentStatus !== 'reassigned'
+    );
+  }
+  if (filter === 'upcoming') {
+    return ride.status === 'upcoming' && ride.assignmentStatus !== 'reassigned';
   }
   return ride.status === filter;
 }
@@ -70,9 +76,13 @@ export function RiderMyRidesScreen({ navigation }: Props) {
     () => ({
       all: rides.length,
       active: rides.filter(
-        (r) => r.status === 'active' || r.status === 'in_progress'
+        (r) =>
+          (r.status === 'active' || r.status === 'in_progress') &&
+          r.assignmentStatus !== 'reassigned'
       ).length,
-      upcoming: rides.filter((r) => r.status === 'upcoming').length,
+      upcoming: rides.filter(
+        (r) => r.status === 'upcoming' && r.assignmentStatus !== 'reassigned'
+      ).length,
       completed: rides.filter((r) => r.status === 'completed').length,
       cancelled: rides.filter((r) => r.status === 'cancelled').length,
     }),
@@ -240,6 +250,11 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                     <Text style={styles.passScheduleText}>
                       {ride.scheduledAtLabel || ride.dateLabel}
                     </Text>
+                    {ride.scheduleChanges?.length ? (
+                      <Text style={styles.passBookingMeta}>
+                        {`Previous: ${ride.scheduleChanges[ride.scheduleChanges.length - 1].previousScheduleLabel}`}
+                      </Text>
+                    ) : null}
                   </View>
                 ) : null}
 
