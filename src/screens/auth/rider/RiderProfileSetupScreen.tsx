@@ -4,7 +4,6 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
 import {
   Image,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -13,6 +12,7 @@ import {
 } from 'react-native';
 
 import {
+  MobileFrameModal,
   PrimaryButton,
   ScreenContainer,
   TextField,
@@ -345,7 +345,7 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
         }}
       />
 
-      <Modal
+      <MobileFrameModal
         visible={countryOpen}
         transparent
         animationType="fade"
@@ -385,7 +385,7 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
             })}
           </Pressable>
         </Pressable>
-      </Modal>
+      </MobileFrameModal>
     </ScreenContainer>
   );
 }

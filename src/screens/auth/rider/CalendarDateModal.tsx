@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,6 +8,7 @@ import {
   View,
 } from 'react-native';
 
+import { MobileFrameModal } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { SHADOWS } from '@/styles/shadows';
 
@@ -103,7 +103,7 @@ export function CalendarDateModal({
   };
 
   return (
-    <Modal
+    <MobileFrameModal
       visible={visible}
       transparent
       animationType="fade"
@@ -227,7 +227,7 @@ export function CalendarDateModal({
           )}
         </Pressable>
       </Pressable>
-    </Modal>
+    </MobileFrameModal>
   );
 }
 

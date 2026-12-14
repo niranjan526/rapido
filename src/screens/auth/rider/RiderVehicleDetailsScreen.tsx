@@ -4,7 +4,6 @@ import * as ImagePicker from 'expo-image-picker';
 import React, { useMemo, useState } from 'react';
 import {
   Image,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +12,7 @@ import {
 } from 'react-native';
 
 import {
+  MobileFrameModal,
   PrimaryButton,
   ScreenContainer,
   TextField,
@@ -521,7 +521,7 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
       </View>
 
       {/* Vehicle Type Picker Modal */}
-      <Modal
+      <MobileFrameModal
         visible={typeModalOpen}
         transparent
         animationType="fade"
@@ -575,10 +575,10 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
             })}
           </Pressable>
         </Pressable>
-      </Modal>
+      </MobileFrameModal>
 
       {/* Manufacturing Year Picker Modal */}
-      <Modal
+      <MobileFrameModal
         visible={yearModalOpen}
         transparent
         animationType="fade"
@@ -626,7 +626,7 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
             </ScrollView>
           </Pressable>
         </Pressable>
-      </Modal>
+      </MobileFrameModal>
     </ScreenContainer>
   );
 }

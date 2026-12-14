@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -11,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { SHADOWS } from '@/styles/shadows';
+import { MobileFrameModal } from './MobileFramePortal';
 
 interface BottomSheetModalProps {
   visible: boolean;
@@ -21,7 +21,7 @@ interface BottomSheetModalProps {
 }
 
 /**
- * Android-safe modal bottom sheet with rounded 24px top corners and drag handle.
+ * Mobile-frame-constrained modal bottom sheet with rounded 24px top corners and drag handle.
  */
 export function BottomSheetModal({
   visible,
@@ -33,7 +33,7 @@ export function BottomSheetModal({
   const insets = useSafeAreaInsets();
 
   return (
-    <Modal
+    <MobileFrameModal
       visible={visible}
       transparent
       animationType="slide"
@@ -56,20 +56,32 @@ export function BottomSheetModal({
           {children}
         </View>
       </View>
-    </Modal>
+    </MobileFrameModal>
   );
 }
 
 const styles = StyleSheet.create({
   overlay: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    width: '100%',
+    height: '100%',
     justifyContent: 'flex-end',
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
   },
   backdrop: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
   sheet: {
+    width: '100%',
+    maxHeight: '88%',
     backgroundColor: COLORS.white,
     borderTopLeftRadius: RADII.sheet,
     borderTopRightRadius: RADII.sheet,

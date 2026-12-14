@@ -5,7 +5,6 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useState } from 'react';
 import {
-  Alert,
   Image,
   ImageBackground,
   Pressable,
@@ -16,7 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FigmaIcon, StatusBadge } from '@/components';
+import { FigmaIcon, showMobileAlert, StatusBadge } from '@/components';
 import {
   EXPLORE_CATEGORIES,
   POPULAR_PLACES,
@@ -82,7 +81,7 @@ export function DashboardScreen({ navigation }: Props) {
   };
 
   const handleCancelScheduled = () => {
-    Alert.alert(
+    showMobileAlert(
       'Cancel Scheduled Ride',
       'Are you sure you want to cancel your Ultra Pass scheduled ride?',
       [
