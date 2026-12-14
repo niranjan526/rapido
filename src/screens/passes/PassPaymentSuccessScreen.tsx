@@ -17,7 +17,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'PassPaymentSuccess'>;
  */
 export function PassPaymentSuccessScreen({ navigation, route }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { planId, tier } = route.params;
+  const { planId, tier, passType, kmLimit } = route.params;
 
   const plan =
     PASS_PLANS_CATALOG.find((item) => item.id === planId) ?? PASS_PLANS_CATALOG[0];
@@ -54,13 +54,19 @@ export function PassPaymentSuccessScreen({ navigation, route }: Props) {
 
           <Text style={styles.title}>Payment Successful</Text>
           <Text style={styles.subtitle}>
-            {`${vehicleLabel} ${tierLabel} Pass preview is active`}
+            {passType === 'distance' && kmLimit
+              ? `${vehicleLabel} Distance Pass (${kmLimit} KM) is active`
+              : `${vehicleLabel} ${tierLabel} Pass preview is active`}
           </Text>
 
           <View style={styles.summaryCard}>
             <View style={[styles.summaryRow, styles.summaryRowBorder]}>
               <Text style={styles.rowLabel}>Pass Type</Text>
-              <Text style={styles.rowValue}>{`${vehicleLabel} ${tierLabel}`}</Text>
+              <Text style={styles.rowValue}>
+                {passType === 'distance' && kmLimit
+                  ? `Distance Pass (${kmLimit} KM)`
+                  : `${vehicleLabel} ${tierLabel}`}
+              </Text>
             </View>
             <View style={[styles.summaryRow, styles.summaryRowBorder]}>
               <Text style={styles.rowLabel}>Price</Text>

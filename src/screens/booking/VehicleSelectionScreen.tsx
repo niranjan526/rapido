@@ -15,10 +15,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PrimaryButton } from '@/components';
 import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import { useBookingState } from '@/hooks/BookingContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { RootStackParamList, VehicleId } from '@/types';
+import { evaluateRidePassCoverage } from '@/utils/distancePass';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'VehicleSelection'>;
 
@@ -31,6 +33,7 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
   const { isShortScreen, isTightHeight } = useResponsiveLayout();
   const { pickupAddress, dropAddress, preselectedVehicleId } = route.params;
   const { promoApplied, setPromoApplied } = useBookingState();
+  const { activeDistancePass, getEligibleDistancePassForVehicle } = useAppState();
   const [selectedId, setSelectedId] = useState<VehicleId>(
     preselectedVehicleId ?? 'auto'
   );
@@ -42,6 +45,17 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
     promoApplied ? Math.max(0, baseFare - 20) : baseFare;
 
   const finalFare = computeFare(selectedVehicle.fareInr);
+  const eligibleDistancePass = getEligibleDistancePassForVehicle(selectedId);
+  const passCoverage = evaluateRidePassCoverage(eligibleDistancePass, {
+    vehicleId: selectedId,
+    baseFareInr: finalFare,
+  });
+  const isPassExhausted = activeDistancePass?.status === 'EXHAUSTED';
+  const effectivePayableFare =
+    passCoverage?.coveredByDistancePass &&
+    typeof passCoverage.uncoveredFareInr === 'number'
+      ? passCoverage.uncoveredFareInr
+      : finalFare;
 
   const mapHeight = isTightHeight ? 150 : isShortScreen ? 175 : 220;
 
@@ -84,6 +98,29 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
           >
+            {eligibleDistancePass && passCoverage ? (
+              <View style={styles.distancePassCallout}>
+                <View style={styles.distancePassIcon}>
+                  <Ionicons name="speedometer" size={16} color={COLORS.textInk} />
+                </View>
+                <View style={styles.distancePassTextCol}>
+                  <Text style={styles.distancePassTitle}>
+                    Covered by Distance Pass
+                  </Text>
+                  <Text style={styles.distancePassSub}>
+                    {`${eligibleDistancePass.passName} • ${eligibleDistancePass.remainingKm} KM remaining (Auto-applied)`}
+                  </Text>
+                </View>
+              </View>
+            ) : isPassExhausted ? (
+              <View style={styles.exhaustedCallout}>
+                <Ionicons name="alert-circle-outline" size={16} color="#991B1B" />
+                <Text style={styles.exhaustedCalloutText}>
+                  Your Distance Pass has been fully used. Standard fares apply.
+                </Text>
+              </View>
+            ) : null}
+
             <Pressable
               onPress={() => setPromoApplied(!promoApplied)}
               style={styles.promoBanner}
@@ -141,7 +178,14 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
                     </View>
 
                     <View style={styles.fareColumn}>
-                      <Text style={styles.fareText}>{`₹${displayFare}`}</Text>
+                      {eligibleDistancePass && isSelected ? (
+                        <Text style={styles.coveredFareTag}>PASS COVERED</Text>
+                      ) : null}
+                      <Text style={styles.fareText}>
+                        {eligibleDistancePass && isSelected
+                          ? `₹${effectivePayableFare}`
+                          : `₹${displayFare}`}
+                      </Text>
                       {strikeFare ? (
                         <Text style={styles.strikeFareText}>
                           {`₹${strikeFare}`}
@@ -172,13 +216,18 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
             </View>
 
             <PrimaryButton
-              label="Book Ride"
+              label={
+                passCoverage?.coveredByDistancePass
+                  ? 'Book Ride • Covered by Distance Pass'
+                  : 'Book Ride'
+              }
               onPress={() =>
                 navigation.navigate('RidePaymentSelection', {
                   vehicleId: selectedVehicle.id,
-                  fareInr: finalFare,
+                  fareInr: effectivePayableFare,
                   pickupAddress,
                   dropAddress,
+                  passCoverage: passCoverage ?? undefined,
                 })
               }
               style={styles.bookBtn}
@@ -263,6 +312,66 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     paddingBottom: SPACING.lg,
     gap: SPACING.lg,
+  },
+  distancePassCallout: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1.5,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  distancePassIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: COLORS.brandYellow,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  distancePassTextCol: {
+    flex: 1,
+    gap: 1,
+  },
+  distancePassTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 13,
+    color: '#166534',
+  },
+  distancePassSub: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+  },
+  exhaustedCallout: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  exhaustedCalloutText: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 12,
+    color: '#991B1B',
+  },
+  coveredFareTag: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9.5,
+    color: '#166534',
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+    marginBottom: 2,
   },
   promoBanner: {
     backgroundColor: COLORS.promoBgGreen,

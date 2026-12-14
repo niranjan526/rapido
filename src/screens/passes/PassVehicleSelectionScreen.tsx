@@ -82,6 +82,10 @@ export function PassVehicleSelectionScreen({ navigation, route }: Props) {
       navigation.navigate('PassPayment', {
         planId: selectedPlan.id,
         amountInr: selectedPlan.priceInr,
+        passType,
+        kmLimit,
+        tier: selectedTier,
+        vehicleId: selectedVehicleId,
       });
       return;
     }

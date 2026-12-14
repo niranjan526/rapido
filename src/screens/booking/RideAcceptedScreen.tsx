@@ -22,8 +22,16 @@ const CAPTAIN_IMG = require('../../../assets/images/captain-lalith.png');
  * Captain accepted screen matching Figma `request accept model` (`3065:4`).
  */
 export function RideAcceptedScreen({ navigation, route }: Props) {
-  const { tripId, vehicleId, fareInr, pickupAddress, dropAddress, paymentLabel } =
-    route.params;
+  const {
+    tripId,
+    vehicleId,
+    fareInr,
+    pickupAddress,
+    dropAddress,
+    paymentLabel,
+    routeDistanceKm,
+    passCoverage,
+  } = route.params;
   const vehicle =
     VEHICLE_CATALOG.find((v) => v.id === vehicleId) ?? VEHICLE_CATALOG[2];
 
@@ -31,7 +39,13 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
     { label: 'Pickup', value: pickupAddress, icon: 'radio-button-on' as const },
     { label: 'Drop', value: dropAddress, icon: 'location' as const },
     { label: 'Vehicle', value: vehicle.name, icon: 'car-outline' as const },
-    { label: 'Fare', value: `₹${fareInr}`, icon: 'cash-outline' as const },
+    {
+      label: 'Fare',
+      value: passCoverage?.coveredByDistancePass
+        ? `₹${fareInr} (Covered by Distance Pass)`
+        : `₹${fareInr}`,
+      icon: 'cash-outline' as const,
+    },
     { label: 'Payment', value: paymentLabel, icon: 'wallet-outline' as const },
   ];
 
@@ -82,6 +96,26 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
             {`Share PIN 4829 with your captain when your ${vehicle.name} arrives.`}
           </Text>
         </SectionCard>
+
+        {passCoverage?.coveredByDistancePass ? (
+          <View style={styles.passCoveredCard}>
+            <View style={styles.passCoveredTopRow}>
+              <StatusBadge label="PASS COVERED" variant="passExclusive" />
+              <Text style={styles.passCoveredTitle}>
+                {passCoverage.coverageStatus === 'partially_covered'
+                  ? 'Partially Covered by Distance Pass'
+                  : 'Covered by Distance Pass'}
+              </Text>
+            </View>
+            <Text style={styles.passCoveredMeta}>
+              {`${passCoverage.passName}${
+                typeof passCoverage.coveredDistanceKm === 'number'
+                  ? ` • ${passCoverage.coveredDistanceKm} KM covered`
+                  : ''
+              }`}
+            </Text>
+          </View>
+        ) : null}
 
         {/* Rider Captain Details Card */}
         <SectionCard padded={false}>
@@ -153,6 +187,8 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
               pickupAddress,
               dropAddress,
               paymentLabel,
+              routeDistanceKm,
+              passCoverage,
             })
           }
           rightIcon={
@@ -239,6 +275,30 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     color: COLORS.textSecondary,
     textAlign: 'center',
+  },
+  passCoveredCard: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1.5,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+    gap: 4,
+  },
+  passCoveredTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  passCoveredTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 13,
+    color: '#166534',
+  },
+  passCoveredMeta: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
   },
   captainBanner: {
     backgroundColor: COLORS.creamSurface,

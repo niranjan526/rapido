@@ -3,7 +3,12 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { FigmaIcon, PrimaryButton, ScreenContainer } from '@/components';
+import {
+  DistancePassBanner,
+  FigmaIcon,
+  PrimaryButton,
+  ScreenContainer,
+} from '@/components';
 import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
@@ -45,8 +50,8 @@ const RECENT_PASS_ACTIVITY: PassActivityRow[] = [
  */
 export function PassUsageScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { activePasses } = useAppState();
-  const pass = activePasses[0];
+  const { activePasses, activeDistancePass, distancePassSyncError } = useAppState();
+  const pass = activePasses.find((item) => item.passType !== 'distance') ?? activePasses[0];
 
   const usedRides = pass ? Math.max(0, pass.totalRides - pass.ridesRemaining) : 0;
   const tierLabel = pass
@@ -74,6 +79,14 @@ export function PassUsageScreen({ navigation }: Props) {
       </View>
 
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
+        <DistancePassBanner
+          pass={activeDistancePass}
+          syncError={distancePassSyncError}
+          onBuyPassPress={() =>
+            navigation.navigate('MainTabs', { screen: 'PassesTab' })
+          }
+        />
+
         {pass ? (
           <>
             {/* Top Summary Card matching Figma 1463:323 */}

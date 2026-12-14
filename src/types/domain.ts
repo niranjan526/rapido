@@ -8,6 +8,13 @@ export type VehicleId =
 
 export type PassTier = 'daily' | 'weekly' | 'monthly';
 
+export type DistancePassStatus = 'ACTIVE' | 'EXHAUSTED' | 'EXPIRED' | 'INACTIVE';
+
+export type PassCoverageStatus =
+  | 'covered_by_pass'
+  | 'partially_covered'
+  | 'not_covered';
+
 export type TripStatus = 'upcoming' | 'completed' | 'cancelled' | 'pending';
 
 export type PaymentMethodType = 'wallet' | 'upi' | 'card' | 'pass' | 'cash';
@@ -56,14 +63,50 @@ export interface PassPlan {
 export interface ActivePass {
   id: string;
   planId: string;
+  passType?: 'route' | 'distance';
+  passName?: string;
   tier: PassTier;
   vehicleId: VehicleId;
   sourceLabel: string;
   destinationLabel: string;
   ridesRemaining: number;
   totalRides: number;
+  purchasedAtIso?: string;
+  activatedAtIso?: string;
   validUntilIso: string;
   savingsInr: number;
+  totalKm?: number;
+  usedKm?: number;
+  remainingKm?: number;
+  status?: DistancePassStatus;
+}
+
+export interface DistancePassRecord extends ActivePass {
+  passType: 'distance';
+  passName: string;
+  purchasedAtIso: string;
+  activatedAtIso: string;
+  totalKm: number;
+  usedKm: number;
+  remainingKm: number;
+  status: DistancePassStatus;
+}
+
+export interface RidePassCoverage {
+  passId: string;
+  passName: string;
+  coverageStatus: PassCoverageStatus;
+  coveredByDistancePass: boolean;
+  bookingTypeLabel: 'Distance Pass Ride' | 'Standard Ride';
+  rideDistanceKm?: number;
+  coveredDistanceKm?: number;
+  deductedDistanceKm: number;
+  uncoveredDistanceKm?: number;
+  coveredFareInr?: number;
+  uncoveredFareInr?: number | null;
+  remainingPassKmAfterRide?: number;
+  deductionIdempotencyKey?: string;
+  deductedAtIso?: string;
 }
 
 export interface PaymentMethodItem {
@@ -95,6 +138,10 @@ export interface TripRecord {
   driverName?: string;
   vehiclePlate?: string;
   pinCode?: string;
+  distanceKm?: number;
+  paymentLabel?: string;
+  coveredByDistancePass?: boolean;
+  passCoverage?: RidePassCoverage;
 }
 
 export interface TrustedContact {

@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 
 import {
   INITIAL_ACTIVE_PASSES,
@@ -9,19 +17,36 @@ import {
   INITIAL_TRUSTED_CONTACTS,
   INITIAL_WALLET_TRANSACTIONS,
 } from '@/constants/appCatalog';
-import { RIDE_PAYMENT_METHODS } from '@/constants/rideCatalog';
+import { RIDE_PAYMENT_METHODS, VEHICLE_CATALOG } from '@/constants/rideCatalog';
+import {
+  BackendNotConfiguredError,
+  backendConfig,
+  distancePassService,
+} from '@/services/backendContract';
 import type {
   ActivePass,
   AppNotification,
   ChatMessage,
   CustomerUser,
+  DistancePassRecord,
+  PassTier,
   PaymentMethodItem,
+  RidePassCoverage,
   SupportIssueTopic,
   TripRecord,
   TrustedContact,
   VehicleId,
   WalletTransaction,
 } from '@/types';
+import {
+  findEligibleDistancePass,
+  isDistancePass,
+  normalizeDistancePass,
+} from '@/utils/distancePass';
+
+const TRIPS_STORAGE_KEY = 'ultra_rapido_dashboard_trips_v1';
+const DISTANCE_PASSES_STORAGE_KEY = 'ultra_rapido_distance_passes_v1';
+const DEDUCTED_TRIPS_STORAGE_KEY = 'ultra_rapido_pass_deducted_trips_v1';
 
 export interface NotificationPrefs {
   pushNotifications: boolean;
@@ -52,6 +77,37 @@ interface AppStateValue {
 
   trips: TripRecord[];
   activePasses: ActivePass[];
+  distancePasses: DistancePassRecord[];
+  activeDistancePass: DistancePassRecord | undefined;
+  distancePassSyncError: string | null;
+  getEligibleDistancePassForVehicle: (vehicleId?: VehicleId) => DistancePassRecord | undefined;
+  refreshDistancePasses: () => Promise<void>;
+  purchaseDistancePass: (payload: {
+    planId: string;
+    tier: PassTier;
+    vehicleId: VehicleId;
+    kmLimit: number;
+    paymentMethodId: string;
+  }) => Promise<{ ok: boolean; pass?: DistancePassRecord; error?: string }>;
+  registerBookedRide: (payload: {
+    id: string;
+    vehicleId: VehicleId;
+    fareInr: number;
+    pickupAddress: string;
+    dropAddress: string;
+    paymentLabel: string;
+    distanceKm?: number;
+    passCoverage?: RidePassCoverage;
+  }) => Promise<{ syncedWithBackend: boolean; error?: string }>;
+  completeBookedRide: (payload: {
+    tripId: string;
+    actualDistanceKm?: number;
+  }) => Promise<{
+    deductedDistanceKm: number;
+    syncedWithBackend: boolean;
+    error?: string;
+  }>;
+  cancelBookedRide: (tripId: string, reason?: string) => Promise<void>;
   walletBalanceInr: number;
   walletTransactions: WalletTransaction[];
   paymentMethods: PaymentMethodItem[];
@@ -108,8 +164,15 @@ function buildAssistantReply(input: string): string {
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<CustomerUser>(INITIAL_CUSTOMER_USER);
-  const [trips] = useState<TripRecord[]>(INITIAL_TRIPS);
-  const [activePasses] = useState<ActivePass[]>(INITIAL_ACTIVE_PASSES);
+  const [trips, setTrips] = useState<TripRecord[]>(INITIAL_TRIPS);
+  const [routePasses] = useState<ActivePass[]>(INITIAL_ACTIVE_PASSES);
+  const [distancePasses, setDistancePasses] = useState<DistancePassRecord[]>([]);
+  const [distancePassSyncError, setDistancePassSyncError] = useState<string | null>(
+    null
+  );
+  const [processedDeductionTripIds, setProcessedDeductionTripIds] = useState<
+    string[]
+  >([]);
   const [walletBalanceInr] = useState<number>(1250);
   const [walletTransactions] = useState<WalletTransaction[]>(INITIAL_WALLET_TRANSACTIONS);
   const [paymentMethods] = useState<PaymentMethodItem[]>(RIDE_PAYMENT_METHODS);
@@ -139,6 +202,380 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     useState<SubmittedIssueTicket | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(
     INITIAL_CHAT_MESSAGES
+  );
+
+  const persistTrips = useCallback(async (nextTrips: TripRecord[]) => {
+    try {
+      await AsyncStorage.setItem(TRIPS_STORAGE_KEY, JSON.stringify(nextTrips));
+    } catch {
+      // Ignore storage persistence errors while keeping runtime state consistent.
+    }
+  }, []);
+
+  const persistDistancePasses = useCallback(
+    async (nextPasses: DistancePassRecord[]) => {
+      try {
+        await AsyncStorage.setItem(
+          DISTANCE_PASSES_STORAGE_KEY,
+          JSON.stringify(nextPasses)
+        );
+      } catch {
+        // Ignore storage persistence errors while keeping runtime state consistent.
+      }
+    },
+    []
+  );
+
+  const persistProcessedDeductions = useCallback(async (nextIds: string[]) => {
+    try {
+      await AsyncStorage.setItem(
+        DEDUCTED_TRIPS_STORAGE_KEY,
+        JSON.stringify(nextIds)
+      );
+    } catch {
+      // Ignore storage persistence errors.
+    }
+  }, []);
+
+  const refreshDistancePasses = useCallback(async () => {
+    if (!backendConfig.isConfigured) {
+      setDistancePassSyncError(
+        'Distance Pass backend API is not configured (EXPO_PUBLIC_API_BASE_URL unset).'
+      );
+      return;
+    }
+
+    try {
+      const serverPasses = await distancePassService.fetchDistancePasses();
+      const normalized = serverPasses
+        .filter(isDistancePass)
+        .map((item) => normalizeDistancePass(item));
+      setDistancePasses(normalized);
+      setDistancePassSyncError(null);
+      await persistDistancePasses(normalized);
+    } catch (error) {
+      setDistancePassSyncError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to sync Distance Pass balance from backend.'
+      );
+    }
+  }, [persistDistancePasses]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [tripsRaw, passesRaw, deductedRaw] = await Promise.all([
+          AsyncStorage.getItem(TRIPS_STORAGE_KEY),
+          AsyncStorage.getItem(DISTANCE_PASSES_STORAGE_KEY),
+          AsyncStorage.getItem(DEDUCTED_TRIPS_STORAGE_KEY),
+        ]);
+        if (!active) return;
+
+        if (tripsRaw) {
+          const parsedTrips = JSON.parse(tripsRaw) as TripRecord[];
+          if (Array.isArray(parsedTrips) && parsedTrips.length > 0) {
+            setTrips(parsedTrips);
+          }
+        }
+        if (passesRaw) {
+          const parsedPasses = JSON.parse(passesRaw) as DistancePassRecord[];
+          if (Array.isArray(parsedPasses)) {
+            setDistancePasses(
+              parsedPasses.map((item) => normalizeDistancePass(item))
+            );
+          }
+        }
+        if (deductedRaw) {
+          const parsedIds = JSON.parse(deductedRaw) as string[];
+          if (Array.isArray(parsedIds)) {
+            setProcessedDeductionTripIds(parsedIds);
+          }
+        }
+      } catch {
+        // Ignore corrupted local cache safely.
+      }
+      if (active) {
+        await refreshDistancePasses();
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [refreshDistancePasses]);
+
+  const normalizedDistancePasses = useMemo(
+    () => distancePasses.map((item) => normalizeDistancePass(item)),
+    [distancePasses]
+  );
+
+  const activeDistancePass = useMemo(() => {
+    const activeMatch = normalizedDistancePasses.find(
+      (item) => item.status === 'ACTIVE' && item.remainingKm > 0
+    );
+    if (activeMatch) return activeMatch;
+    return (
+      normalizedDistancePasses.find((item) => item.status === 'EXHAUSTED') ??
+      normalizedDistancePasses[0]
+    );
+  }, [normalizedDistancePasses]);
+
+  const activePasses = useMemo(
+    () => [...normalizedDistancePasses, ...routePasses],
+    [normalizedDistancePasses, routePasses]
+  );
+
+  const getEligibleDistancePassForVehicle = useCallback(
+    (vehicleId?: VehicleId) =>
+      findEligibleDistancePass(normalizedDistancePasses, vehicleId),
+    [normalizedDistancePasses]
+  );
+
+  const purchaseDistancePass: AppStateValue['purchaseDistancePass'] = useCallback(
+    async (payload) => {
+      try {
+        const purchased = await distancePassService.purchaseDistancePass(payload);
+        const normalized = normalizeDistancePass(purchased);
+        setDistancePasses((prev) => {
+          const next = [
+            normalized,
+            ...prev.filter((item) => item.id !== normalized.id),
+          ];
+          void persistDistancePasses(next);
+          return next;
+        });
+        setDistancePassSyncError(null);
+        return { ok: true, pass: normalized };
+      } catch (error) {
+        const message =
+          error instanceof BackendNotConfiguredError
+            ? 'Distance Pass checkout requires a configured backend ledger API (EXPO_PUBLIC_API_BASE_URL). No pass or KM balance was fabricated locally.'
+            : error instanceof Error
+              ? error.message
+              : 'Unable to purchase Distance Pass.';
+        return { ok: false, error: message };
+      }
+    },
+    [persistDistancePasses]
+  );
+
+  const registerBookedRide: AppStateValue['registerBookedRide'] = useCallback(
+    async (payload) => {
+      const eligiblePass = findEligibleDistancePass(
+        normalizedDistancePasses,
+        payload.vehicleId
+      );
+      const effectiveCoverage =
+        payload.passCoverage &&
+        eligiblePass &&
+        payload.passCoverage.passId === eligiblePass.id
+          ? payload.passCoverage
+          : undefined;
+
+      if (backendConfig.isConfigured) {
+        try {
+          const response = await distancePassService.bookRideWithDistancePass({
+            pickupAddress: payload.pickupAddress,
+            dropAddress: payload.dropAddress,
+            vehicleId: payload.vehicleId,
+            paymentMethodId: effectiveCoverage ? 'pass' : 'cash',
+            quotedFareInr: payload.fareInr,
+            routeDistanceKm: payload.distanceKm,
+            passId: effectiveCoverage?.passId,
+          });
+          setTrips((prev) => {
+            const next = [
+              response.trip,
+              ...prev.filter((item) => item.id !== response.trip.id),
+            ];
+            void persistTrips(next);
+            return next;
+          });
+          if (response.updatedPass) {
+            const updatedPass = normalizeDistancePass(response.updatedPass);
+            setDistancePasses((prev) => {
+              const next = prev.map((item) =>
+                item.id === updatedPass.id ? updatedPass : item
+              );
+              void persistDistancePasses(next);
+              return next;
+            });
+          }
+          return { syncedWithBackend: true };
+        } catch (error) {
+          return {
+            syncedWithBackend: false,
+            error:
+              error instanceof Error
+                ? error.message
+                : 'Backend booking sync failed.',
+          };
+        }
+      }
+
+      const vehicleName =
+        VEHICLE_CATALOG.find((v) => v.id === payload.vehicleId)?.name ?? 'Ride';
+      const localRecord: TripRecord = {
+        id: payload.id,
+        dateLabel: `Today, ${formatNowTime()}`,
+        pickupAddress: payload.pickupAddress,
+        dropAddress: payload.dropAddress,
+        vehicleName,
+        vehicleId: payload.vehicleId,
+        fareInr:
+          effectiveCoverage?.coveredByDistancePass &&
+          effectiveCoverage.uncoveredFareInr !== null &&
+          typeof effectiveCoverage.uncoveredFareInr === 'number'
+            ? effectiveCoverage.uncoveredFareInr
+            : payload.fareInr,
+        status: 'upcoming',
+        driverName: 'Rajesh Kumar',
+        vehiclePlate: 'AP 30 UR 4829',
+        distanceKm: payload.distanceKm,
+        paymentLabel: effectiveCoverage?.coveredByDistancePass
+          ? 'Distance Pass'
+          : payload.paymentLabel,
+        coveredByDistancePass: Boolean(effectiveCoverage?.coveredByDistancePass),
+        passCoverage: effectiveCoverage,
+      };
+
+      setTrips((prev) => {
+        if (prev.some((item) => item.id === payload.id)) {
+          return prev;
+        }
+        const next = [localRecord, ...prev];
+        void persistTrips(next);
+        return next;
+      });
+      return {
+        syncedWithBackend: false,
+        error: 'Backend booking ledger API is not configured.',
+      };
+    },
+    [normalizedDistancePasses, persistDistancePasses, persistTrips]
+  );
+
+  const completeBookedRide: AppStateValue['completeBookedRide'] = useCallback(
+    async ({ tripId, actualDistanceKm }) => {
+      if (processedDeductionTripIds.includes(tripId)) {
+        return {
+          deductedDistanceKm: 0,
+          syncedWithBackend: backendConfig.isConfigured,
+        };
+      }
+
+      if (!backendConfig.isConfigured) {
+        setTrips((prev) => {
+          const next = prev.map((item) =>
+            item.id === tripId
+              ? {
+                  ...item,
+                  status: 'completed' as const,
+                }
+              : item
+          );
+          void persistTrips(next);
+          return next;
+        });
+        return {
+          deductedDistanceKm: 0,
+          syncedWithBackend: false,
+          error:
+            'Ride marked completed in UI preview only. Backend KM deduction API is not configured, so no Distance Pass KM was deducted locally.',
+        };
+      }
+
+      try {
+        const result = await distancePassService.completeRideWithPassDeduction({
+          rideId: tripId,
+          actualDistanceKm,
+          idempotencyKey: `complete-${tripId}`,
+        });
+
+        setTrips((prev) => {
+          const next = prev.map((item) =>
+            item.id === tripId ? result.trip : item
+          );
+          void persistTrips(next);
+          return next;
+        });
+
+        if (result.updatedPass) {
+          const updatedPass = normalizeDistancePass(result.updatedPass);
+          setDistancePasses((prev) => {
+            const next = prev.map((item) =>
+              item.id === updatedPass.id ? updatedPass : item
+            );
+            void persistDistancePasses(next);
+            return next;
+          });
+        }
+
+        setProcessedDeductionTripIds((prev) => {
+          if (prev.includes(tripId)) return prev;
+          const next = [...prev, tripId];
+          void persistProcessedDeductions(next);
+          return next;
+        });
+
+        return {
+          deductedDistanceKm: result.deductedDistanceKm,
+          syncedWithBackend: true,
+        };
+      } catch (error) {
+        return {
+          deductedDistanceKm: 0,
+          syncedWithBackend: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Failed to record ride completion on backend.',
+        };
+      }
+    },
+    [
+      persistDistancePasses,
+      persistProcessedDeductions,
+      persistTrips,
+      processedDeductionTripIds,
+    ]
+  );
+
+  const cancelBookedRide: AppStateValue['cancelBookedRide'] = useCallback(
+    async (tripId, reason = 'Cancelled by customer') => {
+      if (backendConfig.isConfigured) {
+        try {
+          await distancePassService.cancelRideWithoutDeduction({
+            rideId: tripId,
+            reason,
+          });
+        } catch {
+          // Keep cancellation failure surfaced cleanly on local list without deducting pass KM.
+        }
+      }
+
+      setTrips((prev) => {
+        const next = prev.map((item) =>
+          item.id === tripId
+            ? {
+                ...item,
+                status: 'cancelled' as const,
+                passCoverage: item.passCoverage
+                  ? {
+                      ...item.passCoverage,
+                      deductedDistanceKm: 0,
+                    }
+                  : undefined,
+              }
+            : item
+        );
+        void persistTrips(next);
+        return next;
+      });
+    },
+    [persistTrips]
   );
 
   const updateUserProfile = (
@@ -216,6 +653,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         updateUserProfile,
         trips,
         activePasses,
+        distancePasses: normalizedDistancePasses,
+        activeDistancePass,
+        distancePassSyncError,
+        getEligibleDistancePassForVehicle,
+        refreshDistancePasses,
+        purchaseDistancePass,
+        registerBookedRide,
+        completeBookedRide,
+        cancelBookedRide,
         walletBalanceInr,
         walletTransactions,
         paymentMethods,

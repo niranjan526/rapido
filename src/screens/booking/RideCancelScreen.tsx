@@ -13,6 +13,7 @@ import {
 } from '@/components';
 import { CANCEL_REASONS } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import type { RootStackParamList } from '@/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideCancel'>;
@@ -23,11 +24,13 @@ type Props = NativeStackScreenProps<RootStackParamList, 'RideCancel'>;
 export function RideCancelScreen({ navigation, route }: Props) {
   const { tripId, pickupAddress, dropAddress, fareInr, vehicleName } =
     route.params;
+  const { cancelBookedRide } = useAppState();
   const [selectedReason, setSelectedReason] = useState<string>(
     CANCEL_REASONS[0]
   );
 
   const handleConfirmCancel = () => {
+    void cancelBookedRide(tripId, selectedReason);
     navigation.reset({
       index: 0,
       routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }],
