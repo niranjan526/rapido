@@ -169,4 +169,18 @@ export type RootStackParamList = {
   ContactSupport: undefined;
   SupportIssueDetail: { topic: SupportIssueTopic };
   EmergencyAlert: { mode?: 'standard' | 'direct' };
+
+  // Rider Earnings & Profile
+  RiderAllOrders: { initialVehicle?: 'All' | 'Bike' | 'Auto' | 'Cab' } | undefined;
+  RiderRateCard: undefined;
+  RiderEarningsGuide: undefined;
+  RiderIncentives: undefined;
+  RiderEditProfile: undefined;
+  RiderVehicleInfo: undefined;
+  RiderDocuments: undefined;
+  RiderIdCard: undefined;
+  RiderSettings: undefined;
+  RiderLanguageSettings: undefined;
+  RiderSupportHub: undefined;
+  RiderRaiseIssue: undefined;
 };

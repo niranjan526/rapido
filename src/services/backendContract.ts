@@ -34,6 +34,8 @@ export const PENDING_BACKEND_FEATURES = [
   'Rider pass validation and acceptance ledger synchronization',
   'Rider-assigned pass schedule updates, notifications, and schedule history',
   'Rider unavailability requests and dispatch-authorized driver reassignment',
+  'Rider earnings aggregation, incentive milestones, wallet payouts, and bank/UPI withdrawals',
+  'Rider profile updates, vehicle details, and KYC document re-verification',
   'Trip history persistence and customer support / safety incident submission',
   'Emergency SOS alert dispatch and live ride-sharing links',
   'Push notifications and automated support chatbot responses',

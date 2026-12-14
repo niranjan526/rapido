@@ -5,6 +5,24 @@ import React from 'react';
 import { AppStateProvider, useAppState } from '@/hooks/AppStateContext';
 import { BookingProvider } from '@/hooks/BookingContext';
 import { RiderProvider } from '@/hooks/RiderContext';
+import { RiderProfileProvider } from '@/hooks/RiderProfileContext';
+import {
+  RiderAllOrdersScreen,
+  RiderDocumentsScreen,
+  RiderEarningsGuideScreen,
+  RiderEditProfileScreen,
+  RiderIdCardScreen,
+  RiderIncentivesScreen,
+  RiderLanguageSettingsScreen,
+  RiderNotificationsScreen,
+  RiderRaiseIssueScreen,
+  RiderRateCardScreen,
+  RiderRequestSubstituteScreen,
+  RiderRideDetailScreen,
+  RiderSettingsScreen,
+  RiderSupportHubScreen,
+  RiderVehicleInfoScreen,
+} from '@/screens/rider';
 import {
   LocationSearchScreen,
   RideAcceptedScreen,
@@ -54,11 +72,6 @@ import {
   TermsAndConditionsScreen,
 } from '@/screens/support';
 import { ReportSubmittedScreen, TripDetailScreen } from '@/screens/trips';
-import {
-  RiderNotificationsScreen,
-  RiderRequestSubstituteScreen,
-  RiderRideDetailScreen,
-} from '@/screens/rider';
 import type { RootStackParamList } from '@/types';
 import { AuthNavigator } from './AuthNavigator';
 import { MainTabNavigator } from './MainTabNavigator';
@@ -177,6 +190,23 @@ function RootRoutes() {
               component={SupportIssueDetailScreen}
             />
             <RootStack.Screen name="EmergencyAlert" component={EmergencyAlertScreen} />
+
+            {/* Rider Earnings & Profile */}
+            <RootStack.Screen name="RiderAllOrders" component={RiderAllOrdersScreen} />
+            <RootStack.Screen name="RiderRateCard" component={RiderRateCardScreen} />
+            <RootStack.Screen name="RiderEarningsGuide" component={RiderEarningsGuideScreen} />
+            <RootStack.Screen name="RiderIncentives" component={RiderIncentivesScreen} />
+            <RootStack.Screen name="RiderEditProfile" component={RiderEditProfileScreen} />
+            <RootStack.Screen name="RiderVehicleInfo" component={RiderVehicleInfoScreen} />
+            <RootStack.Screen name="RiderDocuments" component={RiderDocumentsScreen} />
+            <RootStack.Screen name="RiderIdCard" component={RiderIdCardScreen} />
+            <RootStack.Screen name="RiderSettings" component={RiderSettingsScreen} />
+            <RootStack.Screen
+              name="RiderLanguageSettings"
+              component={RiderLanguageSettingsScreen}
+            />
+            <RootStack.Screen name="RiderSupportHub" component={RiderSupportHubScreen} />
+            <RootStack.Screen name="RiderRaiseIssue" component={RiderRaiseIssueScreen} />
           </>
         ) : (
           <RootStack.Screen name="Auth" component={AuthNavigator} />
@@ -191,7 +221,9 @@ export function RootNavigator() {
     <AppStateProvider>
       <BookingProvider>
         <RiderProvider>
-          <RootRoutes />
+          <RiderProfileProvider>
+            <RootRoutes />
+          </RiderProfileProvider>
         </RiderProvider>
       </BookingProvider>
     </AppStateProvider>
