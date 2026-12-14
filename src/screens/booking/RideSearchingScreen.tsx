@@ -12,6 +12,7 @@ import {
 } from '@/components';
 import { NEARBY_CAPTAINS, VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
 import type { RootStackParamList } from '@/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideSearching'>;
@@ -43,11 +44,25 @@ const NEXT_STEPS = [
 export function RideSearchingScreen({ navigation, route }: Props) {
   const { vehicleId, fareInr, pickupAddress, dropAddress, paymentLabel } =
     route.params;
+  const { registerBookedRide } = useAppState();
   const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
 
   const navigateToAccepted = () => {
+    const tripId = `TRIP-${Date.now().toString().slice(-5)}`;
+    const assignedCaptain = NEARBY_CAPTAINS[0];
+    registerBookedRide({
+      id: tripId,
+      pickupAddress,
+      dropAddress,
+      vehicleName: vehicle?.name ?? 'Ride',
+      vehicleId,
+      fareInr,
+      driverName: assignedCaptain?.name ?? 'Rajesh Kumar',
+      assignedRiderId: assignedCaptain?.id ?? 'cap-1',
+      vehiclePlate: 'AP 30 UR 4829',
+    });
     navigation.replace('RideAccepted', {
-      tripId: `TRIP-${Date.now().toString().slice(-5)}`,
+      tripId,
       vehicleId,
       fareInr,
       pickupAddress,
