@@ -1,0 +1,97 @@
+import { Router } from 'express';
+import { validateBody } from '../../middlewares/validate.js';
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import {
+  loginSchema,
+  oauthSchema,
+  passwordResetConfirmSchema,
+  passwordResetRequestSchema,
+  refreshTokenSchema,
+  registerSchema,
+  sendOtpSchema,
+  verifyOtpSchema,
+} from './auth.schemas.js';
+import * as authService from './auth.service.js';
+
+export const authRouter = Router();
+
+authRouter.post(
+  '/register',
+  validateBody(registerSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.registerUser(req.body);
+    res.status(201).json(result);
+  })
+);
+
+authRouter.post(
+  '/login',
+  validateBody(loginSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.loginUser(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/oauth',
+  validateBody(oauthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.oauthSignIn(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/otp/send',
+  validateBody(sendOtpSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.sendOtpChallenge(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/otp/verify',
+  validateBody(verifyOtpSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.verifyOtpChallenge(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/password-reset/request',
+  validateBody(passwordResetRequestSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.requestPasswordReset(req.body.target);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/password-reset/confirm',
+  validateBody(passwordResetConfirmSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.confirmPasswordReset(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/refresh',
+  validateBody(refreshTokenSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.refreshAccessToken(req.body.refreshToken);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/logout',
+  validateBody(refreshTokenSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.revokeRefreshToken(req.body.refreshToken);
+    res.json(result);
+  })
+);
