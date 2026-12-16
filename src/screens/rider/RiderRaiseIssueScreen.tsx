@@ -22,10 +22,10 @@ const ISSUE_TYPES = [
 
 export function RiderRaiseIssueScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { submitSupportTicket, profile } = useRiderProfile();
+  const { submitSupportTicket, profile, isSyncing } = useRiderProfile();
   const [issueType, setIssueType] = useState<string>(ISSUE_TYPES[0]);
-  const [txnId, setTxnId] = useState('URT-4821');
-  const [amountInr, setAmountInr] = useState('180');
+  const [txnId, setTxnId] = useState('');
+  const [amountInr, setAmountInr] = useState('');
   const [description, setDescription] = useState('');
   const [attachmentName, setAttachmentName] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -45,20 +45,26 @@ export function RiderRaiseIssueScreen({ navigation }: Props) {
     }
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!txnId.trim() || !description.trim()) {
       setError('Please enter the Order/Transaction ID and describe your issue.');
       return;
     }
     setError(null);
-    const ticket = submitSupportTicket({
+    const res = await submitSupportTicket({
       issueType,
       txnId: txnId.trim(),
       amountInr: amountInr.trim() || '0',
       description: description.trim(),
       attachmentName,
     });
-    setSubmittedId(ticket.id);
+    if (!res.ok || !res.data) {
+      setError(
+        res.error ?? 'Unable to submit support ticket without backend connectivity.'
+      );
+      return;
+    }
+    setSubmittedId(res.data.id);
   };
 
   return (
@@ -95,7 +101,9 @@ export function RiderRaiseIssueScreen({ navigation }: Props) {
           <>
             <View style={styles.walletStrip}>
               <StatusBadge label="PAYMENT & WALLET SUPPORT" variant="promo" />
-              <Text style={styles.capText}>{`Captain ID: ${profile.captainId}`}</Text>
+              <Text style={styles.capText}>
+              {`Captain ID: ${profile.captainId || 'Pending'}`}
+            </Text>
             </View>
 
             <Text style={styles.label}>Select Issue Type</Text>
@@ -119,14 +127,14 @@ export function RiderRaiseIssueScreen({ navigation }: Props) {
                 label="Order / Transaction ID"
                 value={txnId}
                 onChangeText={setTxnId}
-                placeholder="URT-4821"
+                placeholder="Enter order or transaction reference"
               />
               <TextField
                 label="Disputed Amount (₹)"
                 value={amountInr}
                 onChangeText={setAmountInr}
                 keyboardType="numeric"
-                placeholder="180"
+                placeholder="Enter amount"
               />
               <View style={styles.textAreaWrap}>
                 <Text style={styles.label}>Issue Details</Text>
@@ -151,7 +159,11 @@ export function RiderRaiseIssueScreen({ navigation }: Props) {
 
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-            <PrimaryButton label="Submit Issue Ticket" onPress={handleSubmit} />
+            <PrimaryButton
+              label="Submit Issue Ticket"
+              loading={isSyncing}
+              onPress={() => void handleSubmit()}
+            />
           </>
         )}
       </View>

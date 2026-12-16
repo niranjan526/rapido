@@ -1,31 +1,36 @@
 import { Ionicons } from '@expo/vector-icons';
-import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
 import {
+  AppHeader,
   BottomSheetModal,
   PrimaryButton,
   ScreenContainer,
   SegmentedToggle,
   StatusBadge,
+  showMobileToast,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useRiderProfile } from '@/hooks/RiderProfileContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
-import type { MainTabParamList, RootStackParamList } from '@/types';
+import type { RootStackParamList } from '@/types';
 
-type Props = CompositeScreenProps<
-  BottomTabScreenProps<MainTabParamList, 'EarningsTab'>,
-  NativeStackScreenProps<RootStackParamList>
->;
+type Props = NativeStackScreenProps<RootStackParamList, 'RiderEarnings'>;
 
 type HubTab = 'earnings' | 'wallet';
 type PeriodKey = 'Today' | 'Week' | 'Month' | 'Total';
-type TxFilter = 'All' | 'Credits' | 'Transfers' | 'Pending';
+type TxSubTab = 'All Transactions' | 'Pending';
+type TxKindFilter = 'All' | 'Credits' | 'Debits';
 
 const HUB_OPTIONS = [
   { key: 'earnings', label: 'My Earnings' },
@@ -34,25 +39,28 @@ const HUB_OPTIONS = [
 
 const PERIODS: PeriodKey[] = ['Today', 'Week', 'Month', 'Total'];
 
-const WEEK_CHART = [
-  { day: 'M', height: 26, active: false },
-  { day: 'T', height: 36, active: false },
-  { day: 'W', height: 42, active: false },
-  { day: 'T', height: 52, active: true },
-  { day: 'F', height: 44, active: false },
-  { day: 'S', height: 60, active: false },
-  { day: 'S', height: 28, active: false },
-];
+function fmtInr(val: number | null | undefined): string {
+  if (val === null || val === undefined) return '—';
+  return `₹${val.toLocaleString('en-IN')}`;
+}
 
-export function RiderEarningsScreen({ navigation }: Props) {
+export function RiderEarningsScreen({ navigation, route }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
   const {
+    isLoading,
+    isSyncing,
+    backendError,
+    reloadProfile,
     todayEarningsInr,
     weeklyEarningsInr,
     monthlyEarningsInr,
     totalEarningsInr,
+    completedRidesToday,
+    completedRidesTotal,
     incentivesEarnedInr,
+    commissionTotalInr,
     walletBalanceInr,
+    transfersRemaining,
     payoutAccountLabel,
     orders,
     earningsHistory,
@@ -60,71 +68,82 @@ export function RiderEarningsScreen({ navigation }: Props) {
     withdrawFromWallet,
   } = useRiderProfile();
 
-  const [hubTab, setHubTab] = useState<HubTab>('earnings');
+  const [hubTab, setHubTab] = useState<HubTab>(
+    route.params?.initialTab ?? 'earnings'
+  );
   const [period, setPeriod] = useState<PeriodKey>('Today');
-  const [txFilter, setTxFilter] = useState<TxFilter>('All');
+  const [txSubTab, setTxSubTab] = useState<TxSubTab>('All Transactions');
+  const [txFilter, setTxFilter] = useState<TxKindFilter>('All');
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('500');
   const [withdrawDest, setWithdrawDest] = useState(payoutAccountLabel);
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
-  const [withdrawSuccess, setWithdrawSuccess] = useState<string | null>(null);
 
-  const periodStats = useMemo(() => {
+  const periodAmount = useMemo(() => {
     switch (period) {
       case 'Today':
-        return { amount: todayEarningsInr, trips: 12, distance: '42 km', avg: 104 };
+        return todayEarningsInr;
       case 'Week':
-        return { amount: weeklyEarningsInr, trips: 86, distance: '298 km', avg: 101 };
+        return weeklyEarningsInr;
       case 'Month':
-        return { amount: monthlyEarningsInr, trips: 342, distance: '1,184 km', avg: 96 };
+        return monthlyEarningsInr;
       case 'Total':
-        return { amount: totalEarningsInr, trips: 1520, distance: '5,410 km', avg: 98 };
+        return totalEarningsInr;
     }
   }, [period, todayEarningsInr, weeklyEarningsInr, monthlyEarningsInr, totalEarningsInr]);
 
-  const breakdown = useMemo(() => {
-    const base = Math.round(periodStats.amount * 0.88);
-    const incentives = period === 'Today' ? 120 : period === 'Week' ? 680 : incentivesEarnedInr;
-    const fee = Math.max(0, Math.round(periodStats.amount * 0.08));
-    return { base, incentives, fee };
-  }, [period, periodStats.amount, incentivesEarnedInr]);
+  const periodTrips = useMemo(() => {
+    if (period === 'Today') return completedRidesToday;
+    if (period === 'Total') return completedRidesTotal;
+    return null;
+  }, [period, completedRidesToday, completedRidesTotal]);
 
   const filteredTx = useMemo(() => {
     return walletTransactions.filter((tx) => {
+      if (txSubTab === 'Pending' && tx.status !== 'Pending') return false;
       if (txFilter === 'Credits') return tx.type === 'credit';
-      if (txFilter === 'Transfers') return tx.type === 'debit';
-      if (txFilter === 'Pending') return tx.status === 'Pending';
+      if (txFilter === 'Debits') return tx.type === 'debit';
       return true;
     });
-  }, [txFilter, walletTransactions]);
+  }, [txSubTab, txFilter, walletTransactions]);
 
-  const handleConfirmWithdraw = () => {
+  const handleConfirmWithdraw = async () => {
     const amt = Number(withdrawAmount);
-    const res = withdrawFromWallet(amt, withdrawDest);
+    if (!withdrawDest.trim()) {
+      setWithdrawError('Destination bank / UPI account is required.');
+      return;
+    }
+    const res = await withdrawFromWallet(amt, withdrawDest.trim());
     if (!res.ok) {
       setWithdrawError(res.error ?? 'Unable to withdraw.');
       return;
     }
     setWithdrawError(null);
     setWithdrawOpen(false);
-    setWithdrawSuccess(`₹${amt.toLocaleString('en-IN')} withdrawal initiated to ${withdrawDest}.`);
+    showMobileToast({
+      title: 'Withdrawal Submitted',
+      message: `₹${amt.toLocaleString('en-IN')} transfer initiated.`,
+      tone: 'success',
+    });
   };
 
   return (
-    <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top']}>
-      <View style={[styles.header, { paddingHorizontal: horizontalPadding }]}>
-        <View>
-          <Text style={styles.title}>My Earnings</Text>
-          <Text style={styles.subtitle}>Sample earnings & wallet ledger • Sync pending</Text>
-        </View>
-        <Pressable
-          onPress={() => navigation.navigate('RiderAllOrders')}
-          style={styles.ordersPill}
-        >
-          <Ionicons name="receipt-outline" size={14} color={COLORS.brandGoldText} />
-          <Text style={styles.ordersPillText}>All Orders</Text>
-        </Pressable>
-      </View>
+    <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top', 'bottom']}>
+      <AppHeader
+        title={hubTab === 'wallet' ? 'Wallet' : 'My Earnings'}
+        onBackPress={() => navigation.goBack()}
+        backgroundColor={COLORS.white}
+        showBottomBorder
+        rightElement={
+          <Pressable
+            onPress={() => navigation.navigate('RiderAllOrders')}
+            style={styles.ordersPill}
+          >
+            <Ionicons name="receipt-outline" size={14} color={COLORS.brandGoldText} />
+            <Text style={styles.ordersPillText}>History</Text>
+          </Pressable>
+        }
+      />
 
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
         <SegmentedToggle
@@ -133,9 +152,25 @@ export function RiderEarningsScreen({ navigation }: Props) {
           onSelect={setHubTab}
         />
 
+        {isLoading ? (
+          <View style={styles.loadingCard}>
+            <ActivityIndicator size="small" color={COLORS.brandGoldText} />
+            <Text style={styles.loadingText}>Loading live earnings & wallet...</Text>
+          </View>
+        ) : backendError ? (
+          <View style={styles.backendNoticeCard}>
+            <Ionicons name="cloud-offline-outline" size={18} color={COLORS.brandGoldText} />
+            <Text style={styles.backendNoticeText}>
+              Live earnings & wallet data is not connected yet.
+            </Text>
+            <Pressable onPress={() => void reloadProfile()} style={styles.retryChip}>
+              <Text style={styles.retryChipText}>Refresh</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         {hubTab === 'earnings' ? (
           <>
-            {/* Period Selector: Today | Week | Month | Total */}
             <View style={styles.periodRow}>
               {PERIODS.map((item) => {
                 const active = period === item;
@@ -153,116 +188,61 @@ export function RiderEarningsScreen({ navigation }: Props) {
               })}
             </View>
 
-            {/* Dark Hero Summary Card */}
             <View style={styles.heroCard}>
               <View style={styles.heroTop}>
                 <View>
-                  <Text style={styles.heroLabel}>{`${period} earnings`}</Text>
-                  <Text style={styles.heroAmount}>
-                    {`₹${periodStats.amount.toLocaleString('en-IN')}`}
-                  </Text>
+                  <Text style={styles.heroLabel}>{`${period} Net Earnings`}</Text>
+                  <Text style={styles.heroAmount}>{fmtInr(periodAmount)}</Text>
                 </View>
                 <View style={styles.settlementPill}>
-                  <Text style={styles.settlementText}>Auto-settle 11:59 PM</Text>
+                  <Text style={styles.settlementText}>
+                    {backendError ? 'Sync Pending' : 'Backend Synced'}
+                  </Text>
                 </View>
               </View>
 
               <View style={styles.heroStats}>
                 <View style={styles.heroStat}>
-                  <Text style={styles.heroStatVal}>{periodStats.trips}</Text>
-                  <Text style={styles.heroStatLbl}>Trips</Text>
+                  <Text style={styles.heroStatVal}>
+                    {periodTrips === null ? '—' : periodTrips}
+                  </Text>
+                  <Text style={styles.heroStatLbl}>Completed Rides</Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStat}>
-                  <Text style={styles.heroStatVal}>{`₹${periodStats.avg}`}</Text>
-                  <Text style={styles.heroStatLbl}>Avg / trip</Text>
+                  <Text style={styles.heroStatVal}>{fmtInr(incentivesEarnedInr)}</Text>
+                  <Text style={styles.heroStatLbl}>Incentives</Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStat}>
-                  <Text style={styles.heroStatVal}>{periodStats.distance}</Text>
-                  <Text style={styles.heroStatLbl}>Distance</Text>
+                  <Text style={styles.heroStatVal}>{fmtInr(commissionTotalInr)}</Text>
+                  <Text style={styles.heroStatLbl}>Deductions</Text>
                 </View>
               </View>
             </View>
 
-            {/* Earnings Breakdown + 7-Day Overview */}
+            {/* Earnings Breakdown */}
             <View style={styles.card}>
               <View style={styles.cardHead}>
                 <Text style={styles.cardTitle}>Earnings Breakdown</Text>
                 <StatusBadge label={period} variant="pending" />
               </View>
               <View style={styles.breakRow}>
-                <Text style={styles.breakKey}>Trip Fares</Text>
-                <Text style={styles.breakVal}>{`₹${breakdown.base.toLocaleString('en-IN')}`}</Text>
+                <Text style={styles.breakKey}>Net Payout Earnings</Text>
+                <Text style={styles.breakVal}>{fmtInr(periodAmount)}</Text>
               </View>
               <View style={styles.breakRow}>
                 <Text style={styles.breakKey}>Incentives & Pass Bonuses</Text>
                 <Text style={[styles.breakVal, { color: COLORS.successGreen }]}>
-                  {`+₹${breakdown.incentives.toLocaleString('en-IN')}`}
+                  {incentivesEarnedInr === null ? '—' : `+${fmtInr(incentivesEarnedInr)}`}
                 </Text>
               </View>
               <View style={styles.breakRow}>
-                <Text style={styles.breakKey}>Platform / Access Adjustments</Text>
+                <Text style={styles.breakKey}>Commission / Adjustments</Text>
                 <Text style={[styles.breakVal, { color: COLORS.dangerRed }]}>
-                  {`-₹${breakdown.fee.toLocaleString('en-IN')}`}
+                  {commissionTotalInr === null ? '—' : `-${fmtInr(commissionTotalInr)}`}
                 </Text>
               </View>
-
-              <View style={styles.chartRow}>
-                {WEEK_CHART.map((bar, idx) => (
-                  <View key={`${bar.day}-${idx}`} style={styles.barCol}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        {
-                          height: bar.height,
-                          backgroundColor: bar.active ? COLORS.brandYellow : COLORS.borderLight,
-                        },
-                      ]}
-                    />
-                    <Text style={[styles.barLbl, bar.active && styles.barLblActive]}>
-                      {bar.day}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            {/* Incentives Banner */}
-            <Pressable
-              onPress={() => navigation.navigate('RiderIncentives')}
-              style={({ pressed }) => [styles.incentiveCard, pressed && styles.pressed]}
-            >
-              <View style={styles.incentiveIcon}>
-                <Ionicons name="gift-outline" size={20} color={COLORS.brandGoldText} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.incentiveTitle}>Daily & Weekly Incentives</Text>
-                <Text style={styles.incentiveSub}>
-                  {`₹${incentivesEarnedInr.toLocaleString('en-IN')} earned • 3 rides left for ₹300 bonus`}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={COLORS.brandGoldText} />
-            </Pressable>
-
-            {/* Quick Links: Rate Card & Earnings Guide */}
-            <View style={styles.quickRow}>
-              <Pressable
-                onPress={() => navigation.navigate('RiderRateCard')}
-                style={({ pressed }) => [styles.quickTile, pressed && styles.pressed]}
-              >
-                <Ionicons name="calculator-outline" size={20} color={COLORS.textPrimary} />
-                <Text style={styles.quickTileTitle}>Rate Card</Text>
-                <Text style={styles.quickTileSub}>Fare split & estimator</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => navigation.navigate('RiderEarningsGuide')}
-                style={({ pressed }) => [styles.quickTile, pressed && styles.pressed]}
-              >
-                <Ionicons name="book-outline" size={20} color={COLORS.textPrimary} />
-                <Text style={styles.quickTileTitle}>Earnings Guide</Text>
-                <Text style={styles.quickTileSub}>Payout rules & FAQs</Text>
-              </Pressable>
             </View>
 
             {/* Ride-wise Earnings */}
@@ -273,84 +253,107 @@ export function RiderEarningsScreen({ navigation }: Props) {
               </Pressable>
             </View>
 
-            {orders.slice(0, 3).map((order) => (
-              <Pressable
-                key={order.id}
-                onPress={() => navigation.navigate('RiderAllOrders')}
-                style={({ pressed }) => [styles.tripCard, pressed && styles.pressed]}
-              >
-                <View style={styles.tripIcon}>
-                  <Ionicons name="bicycle" size={18} color={COLORS.textPrimary} />
-                </View>
-                <View style={styles.tripCopy}>
-                  <Text style={styles.tripRoute} numberOfLines={1}>
-                    {`${order.pickup} → ${order.drop}`}
-                  </Text>
-                  <Text style={styles.tripMeta}>
-                    {`${order.dateTime} • ${order.orderCode} • ${order.paymentMode}`}
-                  </Text>
-                </View>
-                <View style={styles.tripRight}>
-                  <Text style={styles.tripAmt}>{`₹${order.netEarningInr}`}</Text>
-                  <Text style={styles.tripStatus}>{order.status}</Text>
-                </View>
-              </Pressable>
-            ))}
+            {orders.length > 0 ? (
+              orders.slice(0, 4).map((order) => (
+                <Pressable
+                  key={order.id}
+                  onPress={() => navigation.navigate('RiderAllOrders')}
+                  style={({ pressed }) => [styles.tripCard, pressed && styles.pressed]}
+                >
+                  <View style={styles.tripIcon}>
+                    <Ionicons name="bicycle" size={18} color={COLORS.textPrimary} />
+                  </View>
+                  <View style={styles.tripCopy}>
+                    <Text style={styles.tripRoute} numberOfLines={1}>
+                      {`${order.pickup} → ${order.drop}`}
+                    </Text>
+                    <Text style={styles.tripMeta}>
+                      {`${order.dateTime} • ${order.orderCode} • Fee -₹${order.platformFeeInr}`}
+                    </Text>
+                  </View>
+                  <View style={styles.tripRight}>
+                    <Text style={styles.tripAmt}>{`₹${order.netEarningInr}`}</Text>
+                    <Text style={styles.tripStatus}>{order.status}</Text>
+                  </View>
+                </Pressable>
+              ))
+            ) : (
+              <View style={styles.emptyCard}>
+                <Ionicons name="receipt-outline" size={28} color={COLORS.textMuted} />
+                <Text style={styles.emptyTitle}>No ride-wise earnings synced</Text>
+                <Text style={styles.emptySub}>
+                  Individual ride fares, commissions, and net payouts appear once synced with the backend.
+                </Text>
+              </View>
+            )}
 
             {/* Earnings History */}
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Earnings History</Text>
-              {earningsHistory.map((item) => (
-                <View key={item.id} style={styles.historyRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.historyTitle}>{item.title}</Text>
-                    <Text style={styles.historySub}>{item.subtitle}</Text>
+              {earningsHistory.length > 0 ? (
+                earningsHistory.map((item) => (
+                  <View key={item.id} style={styles.historyRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.historyTitle}>{item.title}</Text>
+                      <Text style={styles.historySub}>{item.subtitle}</Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.historyAmt,
+                        { color: item.isDeduction ? COLORS.dangerRed : COLORS.successGreen },
+                      ]}
+                    >
+                      {`${item.isDeduction ? '-' : '+'}₹${Math.abs(item.amountInr).toLocaleString('en-IN')}`}
+                    </Text>
                   </View>
-                  <Text
-                    style={[
-                      styles.historyAmt,
-                      { color: item.isDeduction ? COLORS.dangerRed : COLORS.successGreen },
-                    ]}
-                  >
-                    {`${item.isDeduction ? '-' : '+'}₹${item.amountInr.toLocaleString('en-IN')}`}
-                  </Text>
-                </View>
-              ))}
+                ))
+              ) : (
+                <Text style={styles.emptyHistoryText}>No earnings ledger entries yet.</Text>
+              )}
             </View>
           </>
         ) : (
           <>
-            {/* Wallet Balance Card */}
+            {/* Video 2 Wallet View */}
             <View style={styles.walletCard}>
-              <View style={styles.cardHead}>
-                <Text style={styles.walletLbl}>Available Wallet Balance</Text>
-                <StatusBadge label="KYC Verified" variant="promo" />
-              </View>
-              <Text style={styles.walletAmount}>
-                {`₹${walletBalanceInr.toLocaleString('en-IN')}.00`}
+              <Text style={styles.walletBalanceBig}>
+                {walletBalanceInr === null
+                  ? '—'
+                  : `₹ ${walletBalanceInr.toLocaleString('en-IN', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}`}
               </Text>
-              <Text style={styles.walletMeta}>
-                {`Linked Payout Account: ${payoutAccountLabel} • Min withdrawal ₹100`}
-              </Text>
+              <Text style={styles.walletSubLbl}>Your wallet balance</Text>
 
-              {withdrawSuccess ? (
-                <View style={styles.successBanner}>
-                  <Ionicons name="checkmark-circle" size={16} color={COLORS.successGreen} />
-                  <Text style={styles.successBannerText}>{withdrawSuccess}</Text>
+              <View style={styles.walletActionGrid}>
+                <Pressable
+                  onPress={() => {
+                    setWithdrawError(null);
+                    setWithdrawOpen(true);
+                  }}
+                  style={styles.walletActionCol}
+                >
+                  <Ionicons name="business-outline" size={20} color={COLORS.textPrimary} />
+                  <Text style={styles.walletActionTitle}>Money Transfer</Text>
+                </Pressable>
+                <View style={styles.walletGridDivider} />
+                <View style={styles.walletActionCol}>
+                  <Ionicons name="speedometer-outline" size={20} color={COLORS.textPrimary} />
+                  <Text style={styles.walletActionTitle}>
+                    {`Transfer Left: ${transfersRemaining === null ? '—' : transfersRemaining}`}
+                  </Text>
                 </View>
-              ) : null}
+              </View>
 
-              <PrimaryButton
-                label="Withdraw to Bank / UPI"
-                onPress={() => {
-                  setWithdrawError(null);
-                  setWithdrawOpen(true);
-                }}
-                leftIcon={<Ionicons name="business-outline" size={18} color={COLORS.textPrimary} />}
-              />
+              <Text style={styles.walletMeta}>
+                {payoutAccountLabel
+                  ? `Linked Payout Account: ${payoutAccountLabel} • Min withdrawal ₹100`
+                  : 'Linked payout account awaiting KYC / backend verification'}
+              </Text>
             </View>
 
-            {/* Transaction History */}
+            {/* Transaction History Header & Video 2 Sub-tabs */}
             <View style={styles.sectionHead}>
               <Text style={styles.sectionTitle}>Transaction History</Text>
               <Pressable onPress={() => navigation.navigate('RiderRaiseIssue')}>
@@ -358,105 +361,113 @@ export function RiderEarningsScreen({ navigation }: Props) {
               </Pressable>
             </View>
 
-            <View style={styles.txFilterRow}>
-              {(['All', 'Credits', 'Transfers', 'Pending'] as const).map((filter) => {
-                const active = txFilter === filter;
+            <View style={styles.subTabBar}>
+              {(['All Transactions', 'Pending'] as const).map((tab) => {
+                const active = txSubTab === tab;
                 return (
                   <Pressable
-                    key={filter}
-                    onPress={() => setTxFilter(filter)}
-                    style={[styles.txChip, active && styles.txChipActive]}
+                    key={tab}
+                    onPress={() => setTxSubTab(tab)}
+                    style={[styles.subTabBtn, active && styles.subTabBtnActive]}
                   >
-                    <Text style={[styles.txChipText, active && styles.txChipTextActive]}>
-                      {filter}
+                    <Text style={[styles.subTabText, active && styles.subTabTextActive]}>
+                      {tab}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
 
-            {filteredTx.map((tx) => (
-              <View key={tx.id} style={styles.txCard}>
-                <View
-                  style={[
-                    styles.txIcon,
-                    { backgroundColor: tx.type === 'credit' ? '#ECFDF5' : COLORS.surfaceMuted },
-                  ]}
-                >
-                  <Ionicons
-                    name={tx.type === 'credit' ? 'arrow-down-outline' : 'arrow-up-outline'}
-                    size={18}
-                    color={tx.type === 'credit' ? COLORS.successGreen : COLORS.textPrimary}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.txTitle}>{tx.title}</Text>
-                  <Text style={styles.txSub}>{tx.subtitle}</Text>
-                </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text
+            <View style={styles.filterChipRow}>
+              {(['All', 'Credits', 'Debits'] as const).map((kind) => {
+                const active = txFilter === kind;
+                return (
+                  <Pressable
+                    key={kind}
+                    onPress={() => setTxFilter(kind)}
+                    style={[styles.filterChip, active && styles.filterChipActive]}
+                  >
+                    <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                      {kind}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {filteredTx.length > 0 ? (
+              filteredTx.map((tx) => (
+                <View key={tx.id} style={styles.txCard}>
+                  <View
                     style={[
-                      styles.txAmt,
-                      { color: tx.type === 'credit' ? COLORS.successGreen : COLORS.textPrimary },
+                      styles.txIcon,
+                      { backgroundColor: tx.type === 'credit' ? '#DCFCE7' : '#FEE2E2' },
                     ]}
                   >
-                    {`${tx.type === 'credit' ? '+' : '-'}₹${tx.amountInr}`}
-                  </Text>
-                  <Text style={styles.txStatus}>{tx.status}</Text>
+                    <Ionicons
+                      name={tx.type === 'credit' ? 'arrow-down' : 'arrow-up'}
+                      size={16}
+                      color={tx.type === 'credit' ? COLORS.successGreen : COLORS.dangerRed}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.txTitle}>{tx.title}</Text>
+                    <Text style={styles.txSub}>{`${tx.dateGroup} • ${tx.subtitle}`}</Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text
+                      style={[
+                        styles.txAmt,
+                        { color: tx.type === 'credit' ? COLORS.successGreen : COLORS.textPrimary },
+                      ]}
+                    >
+                      {`${tx.type === 'credit' ? '+' : '-'} ₹${tx.amountInr.toLocaleString('en-IN')}`}
+                    </Text>
+                    <Text style={styles.txStatus}>{tx.status}</Text>
+                  </View>
                 </View>
+              ))
+            ) : (
+              <View style={styles.emptyCard}>
+                <Ionicons name="wallet-outline" size={28} color={COLORS.textMuted} />
+                <Text style={styles.emptyTitle}>No wallet transactions</Text>
+                <Text style={styles.emptySub}>
+                  Credits, bank payouts, and pending transfers will sync automatically from the backend.
+                </Text>
               </View>
-            ))}
+            )}
           </>
         )}
       </View>
 
+      {/* Withdrawal Bottom Sheet inside MobileFrame */}
       <BottomSheetModal
         visible={withdrawOpen}
         onClose={() => setWithdrawOpen(false)}
-        title="Withdraw Wallet Balance"
+        title="Money Transfer / Withdrawal"
       >
         <View style={styles.modalBody}>
-          <Text style={styles.modalSub}>
-            {`Available balance: ₹${walletBalanceInr.toLocaleString('en-IN')}.00`}
-          </Text>
-          <View style={styles.destRow}>
-            {[payoutAccountLabel, 'captain@upi'].map((dest) => {
-              const active = withdrawDest === dest;
-              return (
-                <Pressable
-                  key={dest}
-                  onPress={() => setWithdrawDest(dest)}
-                  style={[styles.destChip, active && styles.destChipActive]}
-                >
-                  <Text style={[styles.destText, active && styles.destTextActive]}>{dest}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <Text style={styles.modalLabel}>Amount (₹)</Text>
           <TextInput
             value={withdrawAmount}
-            onChangeText={(v) => {
-              setWithdrawAmount(v);
-              setWithdrawError(null);
-            }}
+            onChangeText={setWithdrawAmount}
             keyboardType="numeric"
-            placeholder="Enter amount (min ₹100)"
-            placeholderTextColor={COLORS.textPlaceholder}
-            style={styles.amountInput}
+            placeholder="500"
+            style={styles.modalInput}
           />
-          <View style={styles.presetRow}>
-            {['200', '500', '1000'].map((amt) => (
-              <Pressable
-                key={amt}
-                onPress={() => setWithdrawAmount(amt)}
-                style={styles.presetBtn}
-              >
-                <Text style={styles.presetBtnText}>{`₹${amt}`}</Text>
-              </Pressable>
-            ))}
-          </View>
-          {withdrawError ? <Text style={styles.errorText}>{withdrawError}</Text> : null}
-          <PrimaryButton label="Confirm Withdrawal" onPress={handleConfirmWithdraw} />
+          <Text style={styles.modalLabel}>Bank Account or UPI ID</Text>
+          <TextInput
+            value={withdrawDest}
+            onChangeText={setWithdrawDest}
+            placeholder="Enter verified UPI ID or bank reference"
+            style={styles.modalInput}
+          />
+          {withdrawError ? <Text style={styles.modalErr}>{withdrawError}</Text> : null}
+          <PrimaryButton
+            label="Confirm Withdrawal"
+            loading={isSyncing}
+            onPress={() => void handleConfirmWithdraw()}
+          />
         </View>
       </BottomSheetModal>
     </ScreenContainer>
@@ -466,26 +477,65 @@ export function RiderEarningsScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: 18,
-    paddingBottom: 10,
+    justifyContent: 'space-between',
+    minHeight: 70,
+    paddingVertical: SPACING.md,
+    backgroundColor: COLORS.white,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderSubtle,
   },
-  title: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 24, color: COLORS.textPrimary },
+  title: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 22, color: COLORS.textPrimary },
   subtitle: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11, color: COLORS.textMuted },
   ordersPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     backgroundColor: COLORS.creamTag,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
     borderRadius: RADII.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
   },
-  ordersPillText: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 11.5, color: COLORS.brandGoldText },
-  content: { paddingTop: 6, paddingBottom: 28, gap: 14 },
+  ordersPillText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11.5,
+    color: COLORS.brandGoldText,
+  },
+  content: { paddingTop: SPACING.md, paddingBottom: SPACING.xxl, gap: SPACING.md },
+  loadingCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.md,
+    padding: 12,
+  },
+  loadingText: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 12, color: COLORS.textSecondary },
+  backendNoticeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.md,
+    padding: 12,
+  },
+  backendNoticeText: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11,
+    color: COLORS.textSecondary,
+  },
+  retryChip: {
+    backgroundColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  retryChipText: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 11, color: COLORS.textPrimary },
   periodRow: {
     flexDirection: 'row',
     backgroundColor: COLORS.white,
@@ -494,190 +544,192 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderLight,
     padding: 4,
   },
-  periodBtn: { flex: 1, height: 36, borderRadius: RADII.pill, alignItems: 'center', justifyContent: 'center' },
+  periodBtn: {
+    flex: 1,
+    height: 36,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   periodBtnActive: { backgroundColor: COLORS.brandYellow },
-  periodText: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 11.5, color: COLORS.textMuted },
+  periodText: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12, color: COLORS.textSecondary },
   periodTextActive: { color: COLORS.textPrimary },
-  heroCard: { backgroundColor: COLORS.textPrimary, borderRadius: 18, padding: 18 },
-  heroTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  heroLabel: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 13, color: '#D1D5DB' },
-  heroAmount: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 34, color: COLORS.brandYellow, marginTop: 2 },
-  settlementPill: { backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: RADII.pill, paddingHorizontal: 10, paddingVertical: 5 },
-  settlementText: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 10, color: COLORS.white },
-  heroStats: { flexDirection: 'row', marginTop: 14, borderTopWidth: 1, borderTopColor: '#454545', paddingTop: 14 },
+  heroCard: {
+    backgroundColor: COLORS.textPrimary,
+    borderRadius: RADII.lg,
+    padding: 18,
+    gap: 14,
+    ...SHADOWS.card,
+  },
+  heroTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  heroLabel: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 12, color: '#D1D5DB' },
+  heroAmount: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 30, color: COLORS.brandYellow },
+  settlementPill: {
+    backgroundColor: '#2B2B2B',
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  settlementText: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 10.5, color: COLORS.white },
+  heroStats: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.14)',
+    paddingTop: 12,
+  },
   heroStat: { flex: 1, alignItems: 'center' },
+  heroDivider: { width: 1, backgroundColor: 'rgba(255,255,255,0.16)' },
   heroStatVal: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 15, color: COLORS.white },
-  heroStatLbl: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 10, color: '#C7C7C7' },
-  heroDivider: { width: 1, height: 30, backgroundColor: '#454545' },
+  heroStatLbl: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 10.5, color: '#9CA3AF' },
   card: {
     backgroundColor: COLORS.white,
-    borderRadius: RADII.lg,
+    borderRadius: RADII.md,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    padding: SPACING.lg,
+    padding: SPACING.md,
     gap: 10,
-    ...SHADOWS.cardSoft,
   },
   cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   cardTitle: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 15, color: COLORS.textPrimary },
   breakRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   breakKey: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 12.5, color: COLORS.textSecondary },
-  breakVal: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 13, color: COLORS.textPrimary },
-  chartRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', height: 76, paddingTop: 10 },
-  barCol: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', gap: 5 },
-  barFill: { width: 14, borderRadius: 7 },
-  barLbl: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 10.5, color: COLORS.textMuted },
-  barLblActive: { fontFamily: FONT_FAMILIES.poppinsBold, color: COLORS.textPrimary },
-  incentiveCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: COLORS.creamTag,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: 16,
-    padding: 14,
-  },
-  incentiveIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: COLORS.brandYellow,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  incentiveTitle: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 13.5, color: COLORS.textPrimary },
-  incentiveSub: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11, color: COLORS.textMuted, marginTop: 1 },
-  quickRow: { flexDirection: 'row', gap: 10 },
-  quickTile: {
-    flex: 1,
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    borderRadius: RADII.md,
-    padding: SPACING.md,
-    gap: 3,
-    ...SHADOWS.cardSoft,
-  },
-  quickTileTitle: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 13, color: COLORS.textPrimary, marginTop: 4 },
-  quickTileSub: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11, color: COLORS.textMuted },
-  sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
-  sectionTitle: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 17, color: COLORS.textPrimary },
-  viewAll: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12, color: COLORS.brandGoldText },
+  breakVal: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 13.5, color: COLORS.textPrimary },
+  sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  sectionTitle: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 16, color: COLORS.textPrimary },
+  viewAll: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12.5, color: COLORS.brandGoldText },
   tripCard: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
     backgroundColor: COLORS.white,
+    borderRadius: RADII.md,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    borderRadius: 14,
-    padding: 12,
+    padding: 14,
   },
   tripIcon: {
     width: 38,
     height: 38,
-    borderRadius: 19,
+    borderRadius: 12,
     backgroundColor: COLORS.creamTag,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tripCopy: { flex: 1, marginHorizontal: 10 },
-  tripRoute: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12, color: COLORS.textPrimary },
-  tripMeta: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 10, color: COLORS.textMuted, marginTop: 2 },
+  tripCopy: { flex: 1 },
+  tripRoute: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 13, color: COLORS.textPrimary },
+  tripMeta: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11, color: COLORS.textMuted },
   tripRight: { alignItems: 'flex-end' },
-  tripAmt: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 13.5, color: COLORS.textPrimary },
-  tripStatus: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 9.5, color: COLORS.successGreen },
+  tripAmt: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 14.5, color: COLORS.successGreen },
+  tripStatus: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 10.5, color: COLORS.textMuted },
   historyRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderSubtle,
+    justifyContent: 'space-between',
+    gap: 8,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderSubtle,
+    paddingTop: 8,
   },
   historyTitle: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12.5, color: COLORS.textPrimary },
-  historySub: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11, color: COLORS.textMuted },
+  historySub: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 10.5, color: COLORS.textMuted },
   historyAmt: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 13.5 },
+  emptyHistoryText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    paddingVertical: 8,
+  },
   walletCard: {
     backgroundColor: COLORS.white,
     borderRadius: RADII.lg,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     padding: SPACING.lg,
+    alignItems: 'center',
     gap: 10,
     ...SHADOWS.card,
   },
-  walletLbl: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 13, color: COLORS.textMuted },
-  walletAmount: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 32, color: COLORS.textPrimary },
-  walletMeta: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11.5, color: COLORS.textSecondary },
-  successBanner: {
+  walletBalanceBig: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 30, color: COLORS.successGreen },
+  walletSubLbl: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 12, color: COLORS.textSecondary },
+  walletActionGrid: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#ECFDF5',
-    borderRadius: RADII.sm,
-    padding: SPACING.sm,
+    width: '100%',
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    paddingVertical: 12,
   },
-  successBannerText: { flex: 1, fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 11.5, color: '#065F46' },
-  txFilterRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  txChip: {
-    backgroundColor: COLORS.white,
+  walletActionCol: { flex: 1, alignItems: 'center', gap: 4 },
+  walletGridDivider: { width: 1, backgroundColor: COLORS.borderSubtle },
+  walletActionTitle: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12, color: COLORS.textPrimary },
+  walletMeta: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11, color: COLORS.textMuted, textAlign: 'center' },
+  subTabBar: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLight,
+  },
+  subTabBtn: { flex: 1, paddingVertical: 10, alignItems: 'center' },
+  subTabBtnActive: { borderBottomWidth: 2.5, borderBottomColor: COLORS.textPrimary },
+  subTabText: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 13, color: COLORS.textMuted },
+  subTabTextActive: { fontFamily: FONT_FAMILIES.poppinsBold, color: COLORS.textPrimary },
+  filterChipRow: { flexDirection: 'row', gap: 8 },
+  filterChip: {
+    borderRadius: RADII.pill,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 12,
+    backgroundColor: COLORS.white,
+    paddingHorizontal: 14,
     paddingVertical: 6,
   },
-  txChipActive: { backgroundColor: COLORS.textPrimary, borderColor: COLORS.textPrimary },
-  txChipText: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 11.5, color: COLORS.textMuted },
-  txChipTextActive: { color: COLORS.white },
+  filterChipActive: { backgroundColor: COLORS.brandYellow, borderColor: COLORS.brandYellow },
+  filterChipText: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 11.5, color: COLORS.textSecondary },
+  filterChipTextActive: { color: COLORS.textPrimary },
   txCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     backgroundColor: COLORS.white,
+    borderRadius: RADII.md,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    borderRadius: RADII.md,
-    padding: SPACING.md,
+    padding: 13,
   },
-  txIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  txTitle: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12.5, color: COLORS.textPrimary },
-  txSub: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 10.5, color: COLORS.textMuted },
-  txAmt: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 13.5 },
-  txStatus: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 10, color: COLORS.textMuted },
-  modalBody: { gap: SPACING.md },
-  modalSub: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 12.5, color: COLORS.textMuted },
-  destRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  destChip: {
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  destChipActive: { backgroundColor: COLORS.creamTag, borderColor: COLORS.brandYellow },
-  destText: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 11.5, color: COLORS.textMuted },
-  destTextActive: { color: COLORS.textPrimary },
-  amountInput: {
-    height: 48,
-    borderWidth: 1,
-    borderColor: COLORS.borderInput,
-    borderRadius: RADII.md,
-    paddingHorizontal: SPACING.md,
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 18,
-    color: COLORS.textPrimary,
-  },
-  presetRow: { flexDirection: 'row', gap: 8 },
-  presetBtn: {
-    flex: 1,
-    height: 36,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.surfaceMuted,
+  txIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  presetBtnText: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12, color: COLORS.textPrimary },
-  errorText: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 12, color: COLORS.dangerRed },
-  pressed: { opacity: 0.85 },
+  txTitle: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12.5, color: COLORS.textPrimary },
+  txSub: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 10.5, color: COLORS.textMuted },
+  txAmt: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 13.5 },
+  txStatus: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 10, color: COLORS.textMuted },
+  emptyCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    padding: SPACING.lg,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyTitle: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 14, color: COLORS.textPrimary },
+  emptySub: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11.5, color: COLORS.textSecondary, textAlign: 'center' },
+  modalBody: { gap: 10 },
+  modalLabel: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12.5, color: COLORS.textPrimary },
+  modalInput: {
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.sm,
+    paddingHorizontal: 12,
+    height: 44,
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    backgroundColor: COLORS.white,
+  },
+  modalErr: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 12, color: COLORS.dangerRed },
+  pressed: { opacity: 0.88 },
 });
