@@ -1,120 +1,56 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { COLORS, FONT_FAMILIES, RADII } from '@/constants/theme';
+import { AppHeader, PrimaryButton, ScreenContainer } from '@/components';
+import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useRiderState } from '@/hooks/RiderContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 
-const PERIODS = ['Today', 'Week', 'Month'] as const;
-
 /**
- * Lightweight dashboard earnings summary tab for `rider/dashboard`.
- * Full earnings breakdown, commission ledger, and wallet live in `rider/profile`.
+ * Stack-routed Today's Earnings screen on `rider/dashboard`.
  */
 export function RiderEarningsScreen() {
+  const navigation = useNavigation();
   const { horizontalPadding } = useResponsiveLayout();
   const {
     todayEarningsInr,
     completedCount,
-    totalDistanceKm,
     rides,
     backendError,
     reloadDashboard,
   } = useRiderState();
-  const [period, setPeriod] = useState<(typeof PERIODS)[number]>('Today');
 
-  const recentTrips = rides.filter((ride) => ride.status === 'completed').slice(0, 3);
-  const averagePerTrip =
-    todayEarningsInr !== null && completedCount && completedCount > 0
-      ? Math.round(todayEarningsInr / completedCount)
-      : null;
-  const isToday = period === 'Today';
+  const recentTrips = rides.filter((ride) => ride.status === 'completed').slice(0, 5);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.content, { paddingHorizontal: horizontalPadding }]}
-      >
-        <Text style={styles.title}>Earnings Summary</Text>
+    <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top', 'bottom']}>
+      <AppHeader
+        title="Today's Earnings"
+        onBackPress={navigation.canGoBack() ? () => navigation.goBack() : undefined}
+        backgroundColor={COLORS.white}
+        showBottomBorder
+      />
 
-        <View style={styles.periodRow}>
-          {PERIODS.map((item) => (
-            <Pressable
-              key={item}
-              onPress={() => setPeriod(item)}
-              style={[styles.periodButton, period === item && styles.periodButtonActive]}
-            >
-              <Text
-                style={[styles.periodText, period === item && styles.periodTextActive]}
-              >
-                {item}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
+      <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
         <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>
-            {`${period} earnings • ${backendError ? 'backend sync unavailable' : isToday ? 'live summary' : 'available on Earnings & Wallet'}`}
-          </Text>
+          <Text style={styles.summaryLabel}>Today&apos;s Earnings</Text>
           <Text style={styles.summaryAmount}>
-            {isToday && todayEarningsInr !== null
-              ? `₹${todayEarningsInr.toLocaleString('en-IN')}`
-              : '—'}
+            {todayEarningsInr === null
+              ? '—'
+              : `₹${todayEarningsInr.toLocaleString('en-IN')}`}
           </Text>
-          <View style={styles.summaryStats}>
-            <View style={styles.summaryStat}>
-              <Text style={styles.summaryStatValue}>
-                {isToday && completedCount !== null ? completedCount : '—'}
-              </Text>
-              <Text style={styles.summaryStatLabel}>Trips</Text>
-            </View>
-            <View style={styles.summaryStat}>
-              <Text style={styles.summaryStatValue}>
-                {isToday && averagePerTrip !== null ? `₹${averagePerTrip}` : '—'}
-              </Text>
-              <Text style={styles.summaryStatLabel}>Avg / trip</Text>
-            </View>
-            <View style={styles.summaryStat}>
-              <Text style={styles.summaryStatValue}>
-                {isToday && totalDistanceKm !== null ? `${totalDistanceKm} km` : '—'}
-              </Text>
-              <Text style={styles.summaryStatLabel}>Distance</Text>
-            </View>
-          </View>
+          <Text style={styles.tripsText}>
+            {completedCount === null
+              ? 'Completed rides: —'
+              : `Completed rides: ${completedCount}`}
+          </Text>
         </View>
 
-        <Pressable
-          onPress={() => void reloadDashboard()}
-          style={styles.incentiveCard}
-        >
-          <View style={styles.incentiveIcon}>
-            <Ionicons
-              name="information-circle-outline"
-              size={22}
-              color={COLORS.brandGoldText}
-            />
-          </View>
-          <View style={styles.incentiveCopy}>
-            <Text style={styles.incentiveTitle}>Wallet & Full Ledger</Text>
-            <Text style={styles.incentiveText}>
-              {backendError
-                ? backendError
-                : 'Detailed earnings history and wallet payouts live in the Rider Earnings module.'}
-            </Text>
-          </View>
-          <Ionicons name="refresh" size={16} color={COLORS.textMuted} />
-        </Pressable>
+        <Text style={styles.sectionTitle}>Completed Rides Today</Text>
 
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Recent completed rides</Text>
-          <Text style={styles.viewAll}>{recentTrips.length} synced</Text>
-        </View>
-
-        {recentTrips.length ? (
+        {recentTrips.length > 0 ? (
           recentTrips.map((trip) => (
             <View key={trip.id} style={styles.tripCard}>
               <View style={styles.tripIcon}>
@@ -124,63 +60,46 @@ export function RiderEarningsScreen() {
                 <Text style={styles.tripRoute} numberOfLines={1}>
                   {`${trip.pickupAddress} → ${trip.dropAddress}`}
                 </Text>
-                <Text style={styles.tripMeta}>
-                  {`${trip.dateLabel} • ${trip.id}${trip.isPassRide ? ' • Pass ride' : ''}`}
-                </Text>
+                <Text style={styles.tripMeta}>{trip.dateLabel}</Text>
               </View>
-              <View style={styles.tripAmountCol}>
-                <Text style={styles.tripAmount}>
-                  {`₹${trip.fareInr + trip.bonusInr}`}
-                </Text>
-                <Text style={styles.tripStatus}>Synced</Text>
-              </View>
+              <Text style={styles.tripAmount}>
+                {`₹${trip.fareInr + trip.bonusInr}`}
+              </Text>
             </View>
           ))
         ) : (
           <View style={styles.emptyCard}>
-            <Text style={styles.tripMeta}>No completed ride records synced yet.</Text>
+            <Text style={styles.emptyText}>
+              {backendError
+                ? 'Live earnings are not connected yet.'
+                : 'No completed rides recorded today.'}
+            </Text>
+            {backendError ? (
+              <PrimaryButton
+                label="Refresh"
+                variant="secondary"
+                onPress={() => void reloadDashboard()}
+                style={{ width: '100%' }}
+              />
+            ) : null}
           </View>
         )}
-      </ScrollView>
-    </SafeAreaView>
+      </View>
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F7F7F5' },
-  content: { paddingTop: 18, paddingBottom: 28, gap: 14 },
-  title: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 22, color: COLORS.textPrimary },
-  periodRow: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.white,
-    borderRadius: RADII.pill,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    padding: 4,
-  },
-  periodButton: {
-    flex: 1,
-    height: 38,
-    borderRadius: RADII.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  periodButtonActive: { backgroundColor: COLORS.brandYellow },
-  periodText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 13,
-    color: COLORS.textSecondary,
-  },
-  periodTextActive: { color: COLORS.textPrimary },
+  content: { paddingTop: SPACING.md, paddingBottom: SPACING.xxl, gap: SPACING.md },
   summaryCard: {
     backgroundColor: COLORS.textPrimary,
     borderRadius: RADII.lg,
     padding: 20,
-    gap: 12,
+    gap: 6,
   },
   summaryLabel: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
+    fontSize: 13,
     color: '#D1D5DB',
   },
   summaryAmount: {
@@ -188,68 +107,15 @@ const styles = StyleSheet.create({
     fontSize: 32,
     color: COLORS.brandYellow,
   },
-  summaryStats: {
-    flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.14)',
-    paddingTop: 12,
-  },
-  summaryStat: { flex: 1 },
-  summaryStatValue: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 16,
+  tripsText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12.5,
     color: COLORS.white,
-  },
-  summaryStatLabel: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11,
-    color: '#9CA3AF',
-  },
-  incentiveCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFDF2',
-    borderWidth: 1,
-    borderColor: '#F6E08B',
-    borderRadius: RADII.md,
-    padding: 14,
-    gap: 12,
-  },
-  incentiveIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: COLORS.creamTag,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  incentiveCopy: { flex: 1 },
-  incentiveTitle: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 13.5,
-    color: COLORS.textPrimary,
-  },
-  incentiveText: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11.5,
-    color: COLORS.textMuted,
-    marginTop: 2,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 4,
   },
   sectionTitle: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 16,
+    fontSize: 15,
     color: COLORS.textPrimary,
-  },
-  viewAll: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 12,
-    color: COLORS.brandGoldText,
   },
   tripCard: {
     flexDirection: 'row',
@@ -279,18 +145,11 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.poppinsRegular,
     fontSize: 11.5,
     color: COLORS.textMuted,
-    marginTop: 2,
   },
-  tripAmountCol: { alignItems: 'flex-end' },
   tripAmount: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 14.5,
+    fontSize: 15,
     color: COLORS.successGreen,
-  },
-  tripStatus: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 10.5,
-    color: COLORS.textMuted,
   },
   emptyCard: {
     backgroundColor: COLORS.white,
@@ -299,5 +158,12 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
     padding: 18,
     alignItems: 'center',
+    gap: 10,
+  },
+  emptyText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
   },
 });

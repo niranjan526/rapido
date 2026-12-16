@@ -40,8 +40,8 @@ export function RiderNotificationsScreen({ navigation }: Props) {
     const requestItems: RiderNotificationItem[] = incomingRequests.map((ride) => ({
       id: `request-${ride.id}`,
       rideId: ride.id,
-      title: ride.isPassRide ? 'Pass ride request' : 'Ride request',
-      detail: `${ride.customerName} • ${ride.pickupAddress} → ${ride.dropAddress}`,
+      title: 'New Ride Request',
+      detail: `${ride.pickupAddress} → ${ride.dropAddress}`,
       timestampLabel: ride.dateLabel,
       kind: 'request',
     }));
@@ -50,31 +50,31 @@ export function RiderNotificationsScreen({ navigation }: Props) {
       (ride.scheduleChanges ?? []).map((change, index) => ({
         id: `schedule-${ride.id}-${index}`,
         rideId: ride.id,
-        title: ride.isPassRide ? 'Pass ride schedule updated' : 'Ride schedule updated',
-        detail: `${ride.customerName} • ${change.previousScheduleLabel} → ${change.updatedScheduleLabel}`,
+        title: 'Ride Schedule Updated',
+        detail: `${change.previousScheduleLabel} → ${change.updatedScheduleLabel}`,
         timestampLabel: change.changedAtLabel,
         kind: 'schedule',
       }))
     );
 
-    const assignmentItems: RiderNotificationItem[] = rides.flatMap((ride) =>
-      (ride.assignmentHistory ?? []).map((change, index) => ({
-        id: `assignment-${ride.id}-${index}`,
+    const assignmentItems: RiderNotificationItem[] = rides
+      .filter((ride) => ride.assignmentStatus === 'reassigned')
+      .map((ride) => ({
+        id: `reassigned-${ride.id}`,
         rideId: ride.id,
-        title: change.status.replace(/_/g, ' ').toUpperCase(),
-        detail: `${ride.customerName} • ${ride.id}${change.riderName ? ` • ${change.riderName}` : ''}`,
-        timestampLabel: change.timestampLabel,
+        title: 'Ride Reassigned',
+        detail: `${ride.pickupAddress} → ${ride.dropAddress}`,
+        timestampLabel: ride.dateLabel,
         kind: 'assignment',
-      }))
-    );
+      }));
 
     const cancellationItems: RiderNotificationItem[] = rides
       .filter((ride) => ride.status === 'cancelled')
       .map((ride) => ({
         id: `cancelled-${ride.id}`,
         rideId: ride.id,
-        title: 'Ride cancelled',
-        detail: `${ride.customerName} • ${ride.pickupAddress} → ${ride.dropAddress}`,
+        title: 'Ride Cancelled',
+        detail: `${ride.pickupAddress} → ${ride.dropAddress}`,
         timestampLabel: ride.dateLabel,
         kind: 'cancelled',
       }));
@@ -93,12 +93,7 @@ export function RiderNotificationsScreen({ navigation }: Props) {
         >
           <Ionicons name="arrow-back" size={19} color={COLORS.textPrimary} />
         </Pressable>
-        <View style={styles.headerCopy}>
-          <Text style={styles.title}>Rider Notifications</Text>
-          <Text style={styles.subtitle}>
-            {backendError ? 'Dispatch push sync pending' : 'Requests, schedule changes & payouts'}
-          </Text>
-        </View>
+        <Text style={styles.title}>Notifications</Text>
         <Pressable onPress={() => void reloadDashboard()} style={styles.refreshBtn}>
           <Ionicons name="refresh" size={16} color={COLORS.textPrimary} />
         </Pressable>
@@ -133,11 +128,11 @@ export function RiderNotificationsScreen({ navigation }: Props) {
         ) : (
           <View style={styles.emptyCard}>
             <Ionicons name="notifications-off-outline" size={30} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>No rider notifications</Text>
+            <Text style={styles.emptyTitle}>No notifications</Text>
             <Text style={styles.emptyDetail}>
               {backendError
-                ? backendError
-                : 'New ride requests, customer reschedules, reassignments, earnings, and KYC updates will appear here.'}
+                ? 'Live alerts are not connected yet.'
+                : 'New ride requests, schedule changes, and updates will appear here.'}
             </Text>
           </View>
         )}
@@ -150,8 +145,8 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.md,
-    minHeight: 72,
+    justifyContent: 'space-between',
+    minHeight: 68,
     paddingVertical: SPACING.md,
     backgroundColor: COLORS.white,
     borderBottomWidth: 1,
@@ -165,29 +160,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerCopy: {
-    flex: 1,
-  },
   title: {
     fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 18,
     color: COLORS.textPrimary,
   },
-  subtitle: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 10.5,
-    color: COLORS.textMuted,
-  },
   refreshBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: COLORS.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
   content: {
-    paddingTop: SPACING.lg,
+    paddingTop: SPACING.md,
     paddingBottom: SPACING.xxl,
     gap: SPACING.sm,
   },
@@ -215,17 +202,17 @@ const styles = StyleSheet.create({
   },
   notificationTitle: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 12.5,
+    fontSize: 13,
     color: COLORS.textPrimary,
   },
   notificationDetail: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11,
+    fontSize: 12,
     color: COLORS.textSecondary,
   },
   timestamp: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 9.5,
+    fontSize: 10.5,
     color: COLORS.textMuted,
   },
   emptyCard: {
@@ -245,7 +232,7 @@ const styles = StyleSheet.create({
   },
   emptyDetail: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11.5,
+    fontSize: 12,
     color: COLORS.textSecondary,
     textAlign: 'center',
     lineHeight: 17,

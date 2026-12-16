@@ -55,7 +55,9 @@ import {
 } from '@/screens/support';
 import { ReportSubmittedScreen, TripDetailScreen } from '@/screens/trips';
 import {
+  RiderEarningsScreen,
   RiderNotificationsScreen,
+  RiderPassesScreen,
   RiderRequestSubstituteScreen,
   RiderRideDetailScreen,
 } from '@/screens/rider';
@@ -130,6 +132,8 @@ function RootRoutes() {
               name="RiderNotifications"
               component={RiderNotificationsScreen}
             />
+            <RootStack.Screen name="RiderPasses" component={RiderPassesScreen} />
+            <RootStack.Screen name="RiderEarnings" component={RiderEarningsScreen} />
             <RootStack.Screen name="ReportIssue" component={ReportIssueScreen} />
             <RootStack.Screen name="ReportSubmitted" component={ReportSubmittedScreen} />
             <RootStack.Screen name="EditProfile" component={EditProfileScreen} />

@@ -170,9 +170,12 @@ export type RootStackParamList = {
 
   // Trips & Issue Reporting
   TripDetail: { tripId: string };
+  // Rider Stack Routes
   RiderRideDetail: { rideId: string };
   RiderRequestSubstitute: { rideId: string };
   RiderNotifications: undefined;
+  RiderPasses: undefined;
+  RiderEarnings: { initialTab?: 'earnings' | 'wallet' } | undefined;
   ReportIssue: { tripId?: string; vehicleId?: VehicleId };
   ReportSubmitted: undefined;
 

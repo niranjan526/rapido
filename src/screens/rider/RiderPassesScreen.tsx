@@ -1,11 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
+  AppHeader,
   PrimaryButton,
   ScreenContainer,
   SegmentedToggle,
@@ -21,12 +20,9 @@ import {
 } from '@/hooks/RiderContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
-import type { MainTabParamList, RootStackParamList } from '@/types';
+import type { RootStackParamList } from '@/types';
 
-type Props = CompositeScreenProps<
-  BottomTabScreenProps<MainTabParamList, 'PassesTab'>,
-  NativeStackScreenProps<RootStackParamList>
->;
+type Props = NativeStackScreenProps<RootStackParamList, 'RiderPasses'>;
 
 type PassTabKey = 'requests' | 'active' | 'completed';
 
@@ -183,19 +179,13 @@ export function RiderPassesScreen({ navigation }: Props) {
   );
 
   return (
-    <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top']}>
-      <View style={[styles.header, { paddingHorizontal: horizontalPadding }]}>
-        <View>
-          <Text style={styles.title}>Passes</Text>
-          <Text style={styles.subtitle}>Customer pass rides & schedule tracking</Text>
-        </View>
-        <View style={styles.summaryPill}>
-          <Ionicons name="ticket-outline" size={14} color={COLORS.brandGoldText} />
-          <Text style={styles.summaryPillText}>
-            {passesAcceptedToday === null ? '— accepted' : `${passesAcceptedToday} accepted`}
-          </Text>
-        </View>
-      </View>
+    <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top', 'bottom']}>
+      <AppHeader
+        title="Pass Rides"
+        onBackPress={() => navigation.goBack()}
+        backgroundColor={COLORS.white}
+        showBottomBorder
+      />
 
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
         <View style={styles.summaryCard}>
