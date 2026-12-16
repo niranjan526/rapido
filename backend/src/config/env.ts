@@ -6,27 +6,31 @@ dotenv.config();
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
-  API_PREFIX: z.string().default('/api/v1'),
-  CORS_ORIGINS: z.string().default('http://localhost:8081,http://localhost:19006,http://localhost:3000'),
-  DATABASE_URL: z.string().default('postgresql://postgres:postgres@localhost:5432/ultra_rapido'),
-  DB_POOL_MAX: z.coerce.number().int().positive().default(20),
-  DB_SSL: z
+  API_PREFIX: z.string().default('/api/driver'),
+  CORS_ORIGINS: z
     .string()
-    .optional()
-    .transform((v) => v === 'true'),
+    .default('http://localhost:8081,http://localhost:19006,http://localhost:3000'),
+  DATABASE_URL: z
+    .string()
+    .default('postgresql://postgres:postgres@localhost:5432/ultra_rapido_driver'),
   JWT_ACCESS_SECRET: z
     .string()
     .min(16)
-    .default('ultra-rapido-dev-access-secret-32chars'),
+    .default('ultra-rapido-driver-access-secret-32chars'),
   JWT_REFRESH_SECRET: z
     .string()
     .min(16)
-    .default('ultra-rapido-dev-refresh-secret-32chars'),
+    .default('ultra-rapido-driver-refresh-secret-32chars'),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('30d'),
   OTP_EXPIRY_MINUTES: z.coerce.number().int().positive().default(10),
-  RIDE_OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  OTP_MAX_RESENDS: z.coerce.number().int().positive().default(3),
+  RIDE_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(45),
+  GPS_MIN_UPDATE_INTERVAL_MS: z.coerce.number().int().nonnegative().default(2000),
+  STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
   UPLOAD_DIR: z.string().default('./uploads'),
+  STORAGE_PUBLIC_BASE_URL: z.string().default('http://localhost:4000/uploads'),
   MAX_UPLOAD_FILE_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(300),

@@ -1,32 +1,54 @@
-# Ultra Rapido Driver / Captain Backend — API Documentation
+# Ultra Rapido — Driver Backend Complete API Inventory (`v2.0.0`)
 
-Base URL (default): `http://localhost:4000/api/v1`  
-Compatibility alias for `RiderContext` (`src/services/backendContract.ts`): `/rides/*` is also mounted at root `/`.
+- **Interactive Swagger UI**: `http://localhost:4000/api-docs`
+- **OpenAPI 3.0 Spec JSON**: `http://localhost:4000/api-docs.json`
+- **Postman Collection**: [Postman_Collection.json](./docs/Postman_Collection.json)
+- **Financial Formulas & Examples**: [FINANCIAL_FORMULAS.md](./docs/FINANCIAL_FORMULAS.md)
+- **Frontend Integration Guide**: [FRONTEND_INTEGRATION.md](./docs/FRONTEND_INTEGRATION.md)
 
-Authentication: Pass `Authorization: Bearer <accessToken>` with role `'captain'`.
+## Complete Endpoint Inventory
 
-## Endpoints
-- `GET /health` — Server and PostgreSQL health check
-- **Captain Auth (`/api/v1/auth`)**: `POST /login` (`role: "captain"`), `POST /oauth`, `POST /otp/send`, `POST /otp/verify`, `POST /password-reset/request`, `POST /password-reset/confirm`, `POST /refresh`, `POST /logout`
-- **KYC Onboarding (`/api/v1/rider/onboarding`)**:
-  - `POST /applications` (age ≥ 18 check, generates `APP-...` & `RP-CAP-...`)
-  - `POST /documents` (`multipart/form-data`, ≤ 10 MB, 5 KYC doc types)
-  - `POST /vehicle` (`multipart/form-data` photos `frontView`/`sideView`/`rearView`, year ≥ 2008)
-  - `GET /status/:applicationId`
-- **Dispatch & Availability (`/api/v1/rider`)**:
-  - `GET /dashboard` / `PATCH /availability` (`isOnline`, `currentHubId`)
-  - `POST /requests/:rideId/accept` (atomic lock prevents double-accept) / `POST /requests/:rideId/decline`
-  - `POST /rides/:rideId/complete` / `POST /rides/:rideId/cancel`
-- **Ride OTP & Completion (`/api/v1/rides`)**:
-  - `POST /rides/:rideId/verify-otp` (`200` started | `403` wrong rider | `409` cancelled/started | `410` expired | `422` incorrect | `429` locked)
-  - `POST /rides/:rideId/complete` / `POST /rides/:rideId/cancel`
-- **Route Pass Handover (`/api/v1/rider/passes`)**:
-  - `GET /` (assigned passes, daily pass rides, eligible colleague captains)
-  - `POST /reassignment` (`colleague` | `dispatcher` handover; invalidates old rider OTP & issues new rider OTP)
-- **Earnings, Wallet, Profile & Support (`/api/v1/rider`)**:
-  - `GET /earnings?period=` / `GET /orders` / `GET /rate-card`
-  - `POST /access-pass/activate` (₹29 daily ₹0-commission Access Pass)
-  - `POST /wallet/withdraw` (min ₹100)
-  - `GET /profile` / `PATCH /profile` / `GET /id-card` / `PATCH /services` / `PATCH /settings`
-  - `GET /notifications` / `PATCH /notifications/:id/read`
-  - `GET /tickets` / `POST /tickets` (`multipart/form-data` optional `attachment`)
+### Health & Docs
+- `GET /health` — Server + PostgreSQL connectivity
+- `GET /api-docs` / `GET /api-docs.json` — Swagger UI & OpenAPI spec
+
+### Auth & Sessions (`/api/driver/auth`)
+- `POST /register` — Register driver (password optional per 3-step UI) + send SMS OTP
+- `POST /send-otp` / `POST /verify-otp` — Hashed OTP challenges w/ expiry & resend limits
+- `POST /login` — Identifier + password login returning JWT + refresh token
+- `POST /refresh` — Refresh token rotation
+- `POST /logout` / `POST /logout-all` — Revoke current or all device sessions
+- `GET /sessions` / `DELETE /sessions/:sessionId` — Device session tracking
+- `POST /forgot-password` / `POST /reset-password` / `POST /change-password`
+
+### Profile, KYC Documents, Vehicles & Availability
+- `GET/PUT/PATCH /api/driver/profile`, `POST /api/driver/profile/photo`
+- `GET /api/driver/id-card`, `GET/PATCH /api/driver/settings`
+- `GET /api/driver/onboarding/status`, `POST /api/driver/onboarding/submit`
+- `GET/POST /api/driver/documents`, `PUT /api/driver/documents/:documentId` (≤10 MB)
+- `GET/POST /api/driver/vehicles`, `PUT /api/driver/vehicles/:vehicleId`, `POST /api/driver/vehicles/:vehicleId/images`
+- `PATCH /api/driver/services` — Toggle service categories (`locked` protected)
+- `GET/PATCH /api/driver/availability` — `online`/`offline`/`busy`, hub cycling, GPS validation, online duration
+
+### Rides, Live GPS & Pass Fulfillment
+- `GET /api/driver/dashboard` — Stats, active ride, pass counts, eligible requests
+- `GET /api/driver/rides/requests`, `GET /api/driver/rides`, `GET /api/driver/rides/:rideId`, `GET /api/driver/rides/:rideId/receipt`
+- `POST /api/driver/rides/:rideId/accept` (blocks multiple active assignments), `/reject`, `/arrived`, `/verify-otp`, `/start`, `/complete`, `/cancel`
+- `POST /api/driver/location`, `GET /api/driver/location/history`, `POST /api/driver/rides/:rideId/location`, `GET /api/driver/rides/:rideId/locations`
+- **Socket.IO Events**: `driver:location_update` → `trip:driver_location`, `ride:arrived`, `ride:started`, `ride:completed`, `ride:cancelled`, `pass:reassigned`, `otp:invalidated`, `earning:credited`, `wallet:payout_requested`, `wallet:payout_updated`
+- `GET /api/driver/passes`, `/available`, `/accepted`, `/history`, `/:passId`, `/:passId/usage`, `/eligible-colleagues`
+- `POST /api/driver/passes/:passId/accept`, `/:passId/reject`, `/:passId/reassignment`
+
+### Financial Calculation Engine, Wallet & Payouts
+- `GET /api/driver/earnings`, `/earnings/daily`, `/earnings/weekly`, `/earnings/monthly`
+- `GET /api/driver/orders` (searchable & paginated), `GET /api/driver/financial-summary`
+- `GET /api/driver/wallet`, `GET /api/driver/wallet/transactions`, `POST /api/driver/wallet/payout-accounts`
+- `POST /api/driver/payouts` (idempotent, min ₹100, pending until settlement), `GET /api/driver/payouts`, `GET /api/driver/passes/payments`
+- `GET /api/driver/rate-card`, `POST /api/driver/rate-card/estimate`
+- `GET /api/driver/incentives`, `POST /api/driver/incentives/access-pass/activate`
+
+### Notifications, Ratings, Support & Admin Ops
+- `GET /api/driver/notifications`, `PATCH /api/driver/notifications/:id/read`, `POST /api/driver/notifications/read-all`
+- `GET /api/driver/ratings`
+- `GET /api/driver/support/categories`, `GET/POST /api/driver/support/tickets`, `GET /api/driver/support/tickets/:ticketId`, `POST /api/driver/support/tickets/:ticketId/responses`
+- `PATCH /api/admin/drivers/:driverId/verify`, `PATCH /api/admin/documents/:documentId/verify`, `PATCH /api/admin/vehicles/:vehicleId/verify`, `PUT /api/admin/pricing-configs/:vehicleCategory`, `POST /api/admin/payouts/:payoutId/process`, `POST /api/admin/drivers/:driverId/adjustments`

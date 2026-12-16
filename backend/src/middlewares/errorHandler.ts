@@ -46,14 +46,24 @@ export function errorHandler(
     return;
   }
 
-  const pgErr = err as { code?: string; detail?: string; message?: string };
-  if (pgErr?.code === '23505') {
+  const prismaErr = err as { code?: string; meta?: unknown; message?: string };
+  if (prismaErr?.code === 'P2002') {
     res.status(409).json({
       message: 'A record with these unique details already exists.',
       error: {
         code: 'DUPLICATE_CONFLICT',
         message: 'A record with these unique details already exists.',
-        ...(env.NODE_ENV !== 'production' ? { detail: pgErr.detail } : {}),
+        ...(env.NODE_ENV !== 'production' ? { meta: prismaErr.meta } : {}),
+      },
+    });
+    return;
+  }
+  if (prismaErr?.code === 'P2025') {
+    res.status(404).json({
+      message: 'Requested record was not found.',
+      error: {
+        code: 'NOT_FOUND',
+        message: 'Requested record was not found.',
       },
     });
     return;
@@ -62,7 +72,9 @@ export function errorHandler(
   const message =
     env.NODE_ENV === 'production'
       ? 'Internal server error.'
-      : (err instanceof Error ? err.message : 'Unexpected server error.');
+      : err instanceof Error
+        ? err.message
+        : 'Unexpected server error.';
 
   if (env.NODE_ENV !== 'test') {
     console.error('[UnhandledError]', err);
