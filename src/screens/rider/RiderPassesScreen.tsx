@@ -5,7 +5,13 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { PrimaryButton, ScreenContainer, SegmentedToggle } from '@/components';
+import {
+  PrimaryButton,
+  ScreenContainer,
+  SegmentedToggle,
+  showMobileAlert,
+  showMobileToast,
+} from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import {
   getRiderPassValidity,
@@ -45,6 +51,7 @@ export function RiderPassesScreen({ navigation }: Props) {
     incomingRequests,
     rides,
     passesAcceptedToday,
+    isSyncing,
     acceptRequest,
     declineRequest,
   } = useRiderState();
@@ -78,13 +85,18 @@ export function RiderPassesScreen({ navigation }: Props) {
     [rides]
   );
 
-  const handleAccept = (ride: RiderRideItem) => {
+  const handleAccept = async (ride: RiderRideItem) => {
     const validity = getRiderPassValidity(ride);
     if (validity !== 'active' && validity !== 'expiring_soon') return;
-    const accepted = acceptRequest(ride.id);
-    if (accepted) {
-      navigation.navigate('RiderRideDetail', { rideId: accepted.id });
+    const res = await acceptRequest(ride.id);
+    if (res.ok && res.data) {
+      navigation.navigate('RiderRideDetail', { rideId: res.data.id });
+      return;
     }
+    showMobileAlert(
+      'Unable to Accept Pass Ride',
+      res.error ?? 'Dispatch confirmation from server is required.'
+    );
   };
 
   const renderPassMeta = (ride: RiderRideItem, validity: RiderPassValidity, valid: boolean) => (
@@ -179,7 +191,9 @@ export function RiderPassesScreen({ navigation }: Props) {
         </View>
         <View style={styles.summaryPill}>
           <Ionicons name="ticket-outline" size={14} color={COLORS.brandGoldText} />
-          <Text style={styles.summaryPillText}>{passesAcceptedToday} accepted</Text>
+          <Text style={styles.summaryPillText}>
+            {passesAcceptedToday === null ? '— accepted' : `${passesAcceptedToday} accepted`}
+          </Text>
         </View>
       </View>
 
@@ -196,7 +210,9 @@ export function RiderPassesScreen({ navigation }: Props) {
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryItem}>
-            <Text style={styles.summaryValue}>{passesAcceptedToday}</Text>
+            <Text style={styles.summaryValue}>
+              {passesAcceptedToday === null ? '—' : passesAcceptedToday}
+            </Text>
             <Text style={styles.summaryLabel}>Accepted today</Text>
           </View>
         </View>
@@ -235,13 +251,25 @@ export function RiderPassesScreen({ navigation }: Props) {
                     <PrimaryButton
                       label="Reject"
                       variant="secondary"
-                      onPress={() => declineRequest(ride.id)}
+                      disabled={isSyncing}
+                      onPress={() => {
+                        void declineRequest(ride.id).then((res) => {
+                          if (!res.ok) {
+                            showMobileToast({
+                              title: 'Reject Failed',
+                              message: res.error ?? 'Backend dispatch unavailable.',
+                              tone: 'danger',
+                            });
+                          }
+                        });
+                      }}
                       style={styles.rejectButton}
                     />
                     <PrimaryButton
                       label="Accept Pass Ride"
-                      onPress={() => handleAccept(ride)}
-                      disabled={!valid}
+                      loading={isSyncing}
+                      onPress={() => void handleAccept(ride)}
+                      disabled={!valid || isSyncing}
                       style={styles.acceptButton}
                     />
                   </View>

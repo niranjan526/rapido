@@ -1,17 +1,41 @@
-import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
-import { rideOtpService, type VerifyRideOtpResult } from '@/services/backendContract';
-import type { PassTier, VehicleId } from '@/types';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+
+import { useAppState } from '@/hooks/AppStateContext';
+import {
+  BackendNotConfiguredError,
+  backendConfig,
+  rideOtpService,
+  riderDashboardService,
+  type RiderColleagueDto,
+  type RiderDashboardRideDto,
+  type RiderNotificationDto,
+  type RiderSummaryDto,
+  type VerifyRideOtpResult,
+} from '@/services/backendContract';
 import { getLocalDateIso } from '@/utils/dailyOtp';
 
-export type RiderRideStatus =
-  | 'requested'
-  | 'active'
-  | 'in_progress'
-  | 'upcoming'
-  | 'completed'
-  | 'cancelled';
+export type RiderRideStatus = RiderDashboardRideDto['status'];
+export type RiderPaymentMode = RiderDashboardRideDto['paymentMode'];
+export type RiderAssignmentStatus = NonNullable<
+  RiderDashboardRideDto['assignmentStatus']
+>;
+export type RiderScheduleChange = NonNullable<
+  RiderDashboardRideDto['scheduleChanges']
+>[number];
+export type RiderAssignmentChange = NonNullable<
+  RiderDashboardRideDto['assignmentHistory']
+>[number];
+export type RiderRideItem = RiderDashboardRideDto;
+export type EligibleColleagueRider = RiderColleagueDto;
+export type RiderNotificationItem = RiderNotificationDto;
 
-export type RiderPaymentMode = 'Cash' | 'UPI' | 'Ultra Pass';
 export type RiderPassValidity =
   | 'active'
   | 'expiring_soon'
@@ -19,421 +43,362 @@ export type RiderPassValidity =
   | 'invalid'
   | 'exhausted'
   | 'unverified';
-export type RiderAssignmentStatus =
-  | 'assigned'
-  | 'reassignment_requested'
-  | 'reassignment_in_progress'
-  | 'reassigned'
-  | 'cancelled';
 
-export interface RiderScheduleChange {
-  previousScheduleLabel: string;
-  updatedScheduleLabel: string;
-  changedAtLabel: string;
+export interface RiderActionResult<T = RiderRideItem> {
+  ok: boolean;
+  data?: T;
+  missed?: boolean;
+  error?: string;
 }
 
-export interface RiderAssignmentChange {
-  status: RiderAssignmentStatus;
-  timestampLabel: string;
-  riderName?: string;
-  note?: string;
+const EMPTY_SUMMARY: RiderSummaryDto = {
+  isOnline: false,
+  currentZone: '',
+  todayEarningsInr: null,
+  completedCount: null,
+  acceptedCount: null,
+  totalDistanceKm: null,
+  riderRating: null,
+  passesAcceptedToday: null,
+  passesAcceptedMonth: null,
+  passesAcceptedTotal: null,
+  lowWalletBalanceInr: null,
+};
+
+function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const parsed = new Date(year, month - 1, day);
+  return (
+    parsed.getFullYear() === year &&
+    parsed.getMonth() === month - 1 &&
+    parsed.getDate() === day
+  );
 }
 
-export interface EligibleColleagueRider {
-  id: string;
-  name: string;
-  rating: number;
-  vehicle: string;
-  distanceKm: number;
-  status: string;
-}
-
-export const ELIGIBLE_COLLEAGUE_RIDERS: EligibleColleagueRider[] = [
-  {
-    id: 'col-1',
-    name: 'Ramesh Yadav',
-    rating: 4.9,
-    vehicle: 'Honda Activa • TS 09 CD 3319',
-    distanceKm: 1.2,
-    status: 'Online nearby',
-  },
-  {
-    id: 'col-2',
-    name: 'Suresh Babu',
-    rating: 4.8,
-    vehicle: 'TVS Jupiter • TS 09 EF 7742',
-    distanceKm: 1.9,
-    status: 'Available for pass',
-  },
-  {
-    id: 'col-3',
-    name: 'Karthik Reddy',
-    rating: 4.9,
-    vehicle: 'Bajaj Pulsar • TS 09 GH 1185',
-    distanceKm: 2.4,
-    status: 'Verified pass captain',
-  },
-];
-
-export interface RiderRideItem {
-  id: string;
-  customerName: string;
-  customerRating: number;
-  maskedPhone: string;
-  pickupAddress: string;
-  dropAddress: string;
-  distanceKm: string;
-  etaMinutes: string;
-  pickupDistanceKm?: string;
-  dateLabel: string;
-  fareInr: number;
-  bonusInr: number;
-  paymentMode: RiderPaymentMode;
-  isPassRide: boolean;
-  assignedRiderId?: string;
-  otpExpiresAtIso?: string;
-  otpStatusMessage?: string;
-  passTier?: PassTier;
-  passActivatedAtIso?: string;
-  passValidUntilIso?: string;
-  passRidesRemaining?: number;
-  passTitle?: string;
-  scheduledAtIso?: string;
-  scheduledAtLabel?: string;
-  scheduleChanges?: RiderScheduleChange[];
-  assignedRiderName?: string;
-  assignmentStatus?: RiderAssignmentStatus;
-  assignmentHistory?: RiderAssignmentChange[];
-  vehicleId: VehicleId;
-  vehicleLabel: string;
-  status: RiderRideStatus;
-  notes?: string;
-}
-
-export const RIDER_ZONE_HUBS = [
-  'Hitech City, Madhapur • Hyderabad',
-  '215, A.P.H.B. Colony • Srikakulam',
-  'RTC Complex Junction • Balaga',
-] as const;
-
-const SAMPLE_INCOMING_REQUESTS: RiderRideItem[] = [
-  {
-    id: 'URR-9041',
-    customerName: 'Sneha Reddy',
-    customerRating: 4.9,
-    maskedPhone: '+91 ••••••4218',
-    pickupAddress: 'Hitech City Metro Station',
-    dropAddress: 'Inorbit Mall Road, Mindspace',
-    distanceKm: '5.6 km',
-    etaMinutes: '14 min',
-    pickupDistanceKm: '2.4 km away',
-    dateLabel: 'Sample request • Just now',
-    fareInr: 248,
-    bonusInr: 25,
-    paymentMode: 'UPI',
-    isPassRide: false,
-    vehicleId: 'bike',
-    vehicleLabel: 'Bike',
-    status: 'requested',
-    notes: 'Gate 2 pickup near metro escalator',
-  },
-  {
-    id: 'URR-9042',
-    customerName: 'Kiran Verma',
-    customerRating: 4.8,
-    maskedPhone: '+91 ••••••7731',
-    pickupAddress: 'Durgam Cheruvu Metro',
-    dropAddress: 'Cyber Towers Junction',
-    distanceKm: '3.8 km',
-    etaMinutes: '11 min',
-    pickupDistanceKm: '1.3 km away',
-    dateLabel: 'Sample pass request • 1m ago',
-    fareInr: 175,
-    bonusInr: 30,
-    paymentMode: 'Ultra Pass',
-    isPassRide: true,
-    passTier: 'monthly',
-    passActivatedAtIso: '2026-12-01',
-    passValidUntilIso: '2026-12-30',
-    passRidesRemaining: 32,
-    passTitle: 'Monthly Pro Pass',
-    scheduledAtIso: '2026-12-14T14:30:00',
-    scheduledAtLabel: 'Today • 02:30 PM',
-    vehicleId: 'bike_lite',
-    vehicleLabel: 'Bike Lite',
-    status: 'requested',
-    notes: 'Monthly Route Pass commute trip',
-  },
-];
-
+/**
+ * Computes pass validity strictly from backend-supplied pass metadata without
+ * fabricating pass balances or expiry dates.
+ */
 export function getRiderPassValidity(
   ride: RiderRideItem,
   scheduledAtIso = ride.scheduledAtIso
 ): RiderPassValidity {
   if (!ride.isPassRide) return 'unverified';
+
+  if (
+    ride.bookingType === 'distance_pass' &&
+    ride.passRemainingKm !== undefined &&
+    ride.passRemainingKm <= 0
+  ) {
+    return 'exhausted';
+  }
+
   if (ride.passRidesRemaining !== undefined && ride.passRidesRemaining <= 0) {
     return 'exhausted';
   }
-  if (!ride.passValidUntilIso || ride.passRidesRemaining === undefined) {
+
+  if (
+    !ride.passValidUntilIso &&
+    ride.passRidesRemaining === undefined &&
+    ride.passRemainingKm === undefined
+  ) {
     return 'unverified';
   }
 
-  const validityDate =
-    scheduledAtIso?.slice(0, 10) ??
-    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`;
-  const isIsoDate = (value: string) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-    const [year, month, day] = value.split('-').map(Number);
-    const parsed = new Date(year, month - 1, day);
-    return (
-      parsed.getFullYear() === year &&
-      parsed.getMonth() === month - 1 &&
-      parsed.getDate() === day
-    );
-  };
-  if (!isIsoDate(ride.passValidUntilIso) || !isIsoDate(validityDate)) {
-    return 'invalid';
+  if (ride.passValidUntilIso) {
+    const validityDate = scheduledAtIso?.slice(0, 10) ?? getLocalDateIso();
+    if (!isValidIsoDate(ride.passValidUntilIso) || !isValidIsoDate(validityDate)) {
+      return 'invalid';
+    }
+    if (ride.passActivatedAtIso && !isValidIsoDate(ride.passActivatedAtIso)) {
+      return 'invalid';
+    }
+    if (ride.passActivatedAtIso && ride.passActivatedAtIso > validityDate) {
+      return 'invalid';
+    }
+    if (ride.passValidUntilIso < validityDate) {
+      return 'expired';
+    }
+    if (ride.passValidUntilIso === validityDate) {
+      return 'expiring_soon';
+    }
   }
-  if (ride.passActivatedAtIso && !isIsoDate(ride.passActivatedAtIso)) {
-    return 'invalid';
-  }
-  if (ride.passActivatedAtIso && ride.passActivatedAtIso > validityDate) {
-    return 'invalid';
-  }
-  if (ride.passValidUntilIso < validityDate) {
-    return 'expired';
-  }
-  if (ride.passValidUntilIso === validityDate) {
-    return 'expiring_soon';
-  }
+
   return 'active';
 }
 
-const INITIAL_RIDER_RIDES: RiderRideItem[] = [
-  {
-    id: 'URT-5018',
-    customerName: 'Ananya Rao',
-    customerRating: 4.9,
-    maskedPhone: '+91 ••••••8104',
-    pickupAddress: 'Madhapur Image Hospital',
-    dropAddress: 'Mindspace IT Park Gate 4',
-    distanceKm: '4.1 km',
-    etaMinutes: '12 min',
-    dateLabel: 'Today • Scheduled 06:15 PM',
-    fareInr: 164,
-    bonusInr: 20,
-    paymentMode: 'Ultra Pass',
-    isPassRide: true,
-    passTier: 'monthly',
-    passActivatedAtIso: '2026-12-01',
-    passValidUntilIso: '2026-12-30',
-    passRidesRemaining: 32,
-    passTitle: 'Monthly Pro Pass',
-    scheduledAtIso: '2026-12-14T18:15:00',
-    scheduledAtLabel: 'Today • 06:15 PM',
-    scheduleChanges: [
-      {
-        previousScheduleLabel: 'Today • 05:30 PM',
-        updatedScheduleLabel: 'Today • 06:15 PM',
-        changedAtLabel: 'Customer updated 12m ago',
-      },
-    ],
-    assignedRiderName: 'Current Captain (You)',
-    assignmentStatus: 'assigned',
-    assignmentHistory: [
-      {
-        status: 'assigned',
-        timestampLabel: 'Assigned when pass slot confirmed',
-        riderName: 'Current Captain (You)',
-      },
-    ],
-    vehicleId: 'bike',
-    vehicleLabel: 'Bike',
-    status: 'upcoming',
-    notes: 'Scheduled pass commute — customer shifted pickup by 45 mins',
-  },
-  {
-    id: 'URT-4821',
-    customerName: 'Vikram Nair',
-    customerRating: 4.8,
-    maskedPhone: '+91 ••••••5520',
-    pickupAddress: 'Hitech City Junction',
-    dropAddress: 'Gachibowli Circle',
-    distanceKm: '6.4 km',
-    etaMinutes: '18 min',
-    dateLabel: 'Today • 10:42 AM',
-    fareInr: 248,
-    bonusInr: 0,
-    paymentMode: 'UPI',
-    isPassRide: false,
-    vehicleId: 'bike',
-    vehicleLabel: 'Bike',
-    status: 'completed',
-  },
-  {
-    id: 'URT-4819',
-    customerName: 'Priya Sharma',
-    customerRating: 4.7,
-    maskedPhone: '+91 ••••••3912',
-    pickupAddress: 'Kondapur Botanical Garden',
-    dropAddress: 'Madhapur Police Station',
-    distanceKm: '4.9 km',
-    etaMinutes: '15 min',
-    dateLabel: 'Today • 09:58 AM',
-    fareInr: 186,
-    bonusInr: 15,
-    paymentMode: 'Ultra Pass',
-    isPassRide: true,
-    passTier: 'monthly',
-    passActivatedAtIso: '2026-12-01',
-    passValidUntilIso: '2026-12-30',
-    passRidesRemaining: 31,
-    passTitle: 'Monthly Pro Pass',
-    vehicleId: 'bike',
-    vehicleLabel: 'Bike',
-    status: 'completed',
-  },
-  {
-    id: 'URT-4805',
-    customerName: 'Manoj K.',
-    customerRating: 4.5,
-    maskedPhone: '+91 ••••••1980',
-    pickupAddress: 'Jubilee Hills Checkpost',
-    dropAddress: 'Banjara Hills Road No. 12',
-    distanceKm: '5.2 km',
-    etaMinutes: '16 min',
-    dateLabel: 'Yesterday • 06:15 PM',
-    fareInr: 195,
-    bonusInr: 0,
-    paymentMode: 'Cash',
-    isPassRide: false,
-    vehicleId: 'bike',
-    vehicleLabel: 'Bike',
-    status: 'cancelled',
-    notes: 'Cancelled by customer prior to pickup',
-  },
-];
-
 interface RiderContextValue {
+  isLoading: boolean;
+  isSyncing: boolean;
+  isBackendConfigured: boolean;
+  backendError: string | null;
+  lastMissedNotice: string | null;
+  clearMissedNotice: () => void;
   isOnline: boolean;
-  setIsOnline: (online: boolean) => void;
-  toggleOnline: () => void;
-  zoneIndex: number;
+  toggleOnline: () => Promise<RiderActionResult<boolean>>;
   currentZone: string;
-  cycleZone: () => void;
-  todayEarningsInr: number;
-  completedCount: number;
-  totalDistanceKm: number;
-  riderRating: number;
-  passesAcceptedToday: number;
+  todayEarningsInr: number | null;
+  completedCount: number | null;
+  acceptedCount: number | null;
+  totalDistanceKm: number | null;
+  riderRating: number | null;
+  passesAcceptedToday: number | null;
+  passesAcceptedMonth: number | null;
+  passesAcceptedTotal: number | null;
+  lowWalletBalanceInr: number | null;
   incomingRequests: RiderRideItem[];
   rides: RiderRideItem[];
+  notifications: RiderNotificationItem[];
+  eligibleColleagues: EligibleColleagueRider[];
   activeRide: RiderRideItem | undefined;
-  acceptRequest: (requestId: string) => RiderRideItem | null;
-  declineRequest: (requestId: string) => void;
-  refreshRequests: () => void;
+  reloadDashboard: () => Promise<void>;
+  acceptRequest: (requestId: string) => Promise<RiderActionResult>;
+  declineRequest: (requestId: string) => Promise<RiderActionResult<boolean>>;
+  markArrivedAtPickup: (rideId: string) => Promise<RiderActionResult>;
   verifyAndStartRide: (rideId: string, customerOtp: string) => Promise<VerifyRideOtpResult>;
-  completeRide: (rideId: string) => void;
-  cancelRide: (rideId: string) => void;
+  completeRide: (
+    rideId: string,
+    collectionMethod?: 'qr' | 'cash' | 'pass'
+  ) => Promise<RiderActionResult>;
+  cancelRide: (rideId: string, reason?: string) => Promise<RiderActionResult>;
   requestPassReassignment: (payload: {
     rideId: string;
     unavailableDate: string;
     reason: string;
     mode: 'colleague' | 'dispatcher';
+    targetRiderId?: string;
     targetRiderName?: string;
     note?: string;
-  }) => RiderRideItem | null;
+  }) => Promise<RiderActionResult>;
 }
 
 const RiderContext = createContext<RiderContextValue | null>(null);
 
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof BackendNotConfiguredError) {
+    return `${err.message}. Configure EXPO_PUBLIC_API_BASE_URL to connect live rider dispatch.`;
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message;
+  }
+  return fallback;
+}
+
 /**
- * Local sample state provider for Rider Dashboard, incoming ride queue, My Rides, and Ride Details.
- * Backend live dispatch & telemetry remain pending Stage 6 integration.
+ * Backend-backed Rider Dashboard, Incoming Requests, My Rides, and OTP state provider.
+ * Fails closed to empty/unconfigured states rather than inventing fake rider or ride records.
  */
 export function RiderProvider({ children }: { children: React.ReactNode }) {
+  const { user, appRole } = useAppState();
   const acceptedRequestIds = useRef(new Set<string>());
   const startedRideIds = useRef(new Set<string>());
-  const [isOnline, setIsOnline] = useState(true);
-  const [zoneIndex, setZoneIndex] = useState(0);
-  const [todayEarningsInr, setTodayEarningsInr] = useState(1248);
-  const [completedCount, setCompletedCount] = useState(12);
-  const [totalDistanceKm, setTotalDistanceKm] = useState(42);
-  const [passesAcceptedToday, setPassesAcceptedToday] = useState(3);
-  const [incomingRequests, setIncomingRequests] = useState<RiderRideItem[]>(
-    SAMPLE_INCOMING_REQUESTS
+
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [backendError, setBackendError] = useState<string | null>(
+    backendConfig.isConfigured
+      ? null
+      : 'Rider dispatch backend is not configured (EXPO_PUBLIC_API_BASE_URL missing).'
   );
-  const [rides, setRides] = useState<RiderRideItem[]>(INITIAL_RIDER_RIDES);
+  const [lastMissedNotice, setLastMissedNotice] = useState<string | null>(null);
 
-  const toggleOnline = useCallback(() => {
-    setIsOnline((prev) => !prev);
-  }, []);
+  const [summary, setSummary] = useState<RiderSummaryDto>(EMPTY_SUMMARY);
+  const [incomingRequests, setIncomingRequests] = useState<RiderRideItem[]>([]);
+  const [rides, setRides] = useState<RiderRideItem[]>([]);
+  const [notifications, setNotifications] = useState<RiderNotificationItem[]>([]);
+  const [eligibleColleagues, setEligibleColleagues] = useState<EligibleColleagueRider[]>([]);
 
-  const cycleZone = useCallback(() => {
-    setZoneIndex((prev) => (prev + 1) % RIDER_ZONE_HUBS.length);
-  }, []);
+  const reloadDashboard = useCallback(async () => {
+    if (!backendConfig.isConfigured) {
+      setIsLoading(false);
+      setIsSyncing(false);
+      setSummary(EMPTY_SUMMARY);
+      setIncomingRequests([]);
+      setRides([]);
+      setNotifications([]);
+      setEligibleColleagues([]);
+      setBackendError(
+        'Rider dispatch backend is not configured (EXPO_PUBLIC_API_BASE_URL missing).'
+      );
+      return;
+    }
+
+    setIsLoading(true);
+    setBackendError(null);
+    try {
+      const snapshot = await riderDashboardService.fetchDashboardSnapshot(user.id || undefined);
+      setSummary(snapshot.summary);
+      setIncomingRequests(snapshot.summary.isOnline ? snapshot.incomingRequests : []);
+      setRides(snapshot.rides);
+      setNotifications(snapshot.notifications);
+      setEligibleColleagues(snapshot.eligibleColleagues);
+    } catch (err) {
+      setBackendError(extractErrorMessage(err, 'Unable to load rider dashboard from backend.'));
+    } finally {
+      setIsLoading(false);
+    }
+  }, [user.id]);
+
+  useEffect(() => {
+    if (appRole !== 'captain' || !backendConfig.isConfigured) {
+      return;
+    }
+    let active = true;
+    riderDashboardService
+      .fetchDashboardSnapshot(user.id || undefined)
+      .then((snapshot) => {
+        if (!active) return;
+        setSummary(snapshot.summary);
+        setIncomingRequests(snapshot.summary.isOnline ? snapshot.incomingRequests : []);
+        setRides(snapshot.rides);
+        setNotifications(snapshot.notifications);
+        setEligibleColleagues(snapshot.eligibleColleagues);
+        setBackendError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setBackendError(
+          extractErrorMessage(err, 'Unable to load rider dashboard from backend.')
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [appRole, user.id]);
+
+  const toggleOnline = useCallback(async (): Promise<RiderActionResult<boolean>> => {
+    const nextOnline = !summary.isOnline;
+    if (!backendConfig.isConfigured) {
+      const msg =
+        'Cannot change duty status: rider dispatch backend is not configured.';
+      setBackendError(msg);
+      return { ok: false, error: msg };
+    }
+
+    setIsSyncing(true);
+    try {
+      const res = await riderDashboardService.setAvailability(nextOnline);
+      setSummary((prev) => ({ ...prev, isOnline: res.isOnline }));
+      if (!res.isOnline) {
+        setIncomingRequests([]);
+      } else {
+        await reloadDashboard();
+      }
+      return { ok: true, data: res.isOnline };
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Failed to update rider duty status.');
+      setBackendError(msg);
+      return { ok: false, error: msg };
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [summary.isOnline, reloadDashboard]);
 
   const acceptRequest = useCallback(
-    (requestId: string): RiderRideItem | null => {
-      if (acceptedRequestIds.current.has(requestId)) return null;
-      if (rides.some((ride) => ride.id === requestId)) return null;
+    async (requestId: string): Promise<RiderActionResult> => {
+      if (!summary.isOnline) {
+        return { ok: false, error: 'Go ON DUTY before accepting a ride request.' };
+      }
+      if (acceptedRequestIds.current.has(requestId)) {
+        return { ok: false, error: 'Ride acceptance already submitted.' };
+      }
+
       const target = incomingRequests.find((r) => r.id === requestId);
-      if (!target) return null;
+      if (!target) {
+        return {
+          ok: false,
+          missed: true,
+          error: 'Order is no longer available.',
+        };
+      }
+
+      if (
+        target.requestExpiresAtIso &&
+        Date.parse(target.requestExpiresAtIso) <= Date.now()
+      ) {
+        setIncomingRequests((prev) => prev.filter((r) => r.id !== requestId));
+        const missedMsg = 'This ride request expired before acceptance.';
+        setLastMissedNotice(missedMsg);
+        return { ok: false, missed: true, error: missedMsg };
+      }
+
       if (target.isPassRide) {
         const validity = getRiderPassValidity(target);
-        if (validity !== 'active' && validity !== 'expiring_soon') return null;
+        if (validity !== 'active' && validity !== 'expiring_soon') {
+          return {
+            ok: false,
+            error: `Pass booking cannot be accepted because pass status is ${validity.toUpperCase()}.`,
+          };
+        }
       }
 
-      acceptedRequestIds.current.add(requestId);
-      const acceptedRide: RiderRideItem = {
-        ...target,
-        status: 'active',
-        dateLabel: 'Active • Accepted just now',
-        assignedRiderName: 'Current Captain (You)',
-        assignmentStatus: 'assigned',
-        assignmentHistory: [
-          ...(target.assignmentHistory ?? []),
-          {
-            status: 'assigned',
-            timestampLabel: 'Accepted just now',
-            riderName: 'Current Captain (You)',
-          },
-        ],
-      };
-
-      setIncomingRequests((prev) => prev.filter((r) => r.id !== requestId));
-      setRides((prev) => [acceptedRide, ...prev]);
-      if (target.isPassRide) {
-        setPassesAcceptedToday((c) => c + 1);
+      setIsSyncing(true);
+      try {
+        acceptedRequestIds.current.add(requestId);
+        const acceptedRide = await riderDashboardService.acceptRideRequest(requestId);
+        setIncomingRequests((prev) => prev.filter((r) => r.id !== requestId));
+        setRides((prev) => [
+          acceptedRide,
+          ...prev.filter((r) => r.id !== acceptedRide.id),
+        ]);
+        await reloadDashboard();
+        return { ok: true, data: acceptedRide };
+      } catch (err) {
+        acceptedRequestIds.current.delete(requestId);
+        const msg = extractErrorMessage(err, 'Could not accept ride request.');
+        const missed = /missed|expired|another/i.test(msg);
+        if (missed) {
+          setIncomingRequests((prev) => prev.filter((r) => r.id !== requestId));
+          setLastMissedNotice(msg);
+        }
+        return { ok: false, missed, error: msg };
+      } finally {
+        setIsSyncing(false);
       }
-      return acceptedRide;
     },
-    [incomingRequests, rides]
+    [summary.isOnline, incomingRequests, reloadDashboard]
   );
 
-  const declineRequest = useCallback((requestId: string) => {
-    setIncomingRequests((prev) => prev.filter((r) => r.id !== requestId));
-  }, []);
-
-  const refreshRequests = useCallback(() => {
-    setIncomingRequests((prev) => {
-      const activeIds = new Set(rides.map((r) => r.id));
-      const existingIds = new Set(prev.map((r) => r.id));
-      const candidates = SAMPLE_INCOMING_REQUESTS.filter(
-        (item) => !activeIds.has(item.id) && !existingIds.has(item.id)
-      );
-      if (candidates.length > 0) {
-        return [...prev, ...candidates];
+  const declineRequest = useCallback(
+    async (requestId: string): Promise<RiderActionResult<boolean>> => {
+      setIsSyncing(true);
+      try {
+        await riderDashboardService.rejectRideRequest(requestId);
+        setIncomingRequests((prev) => prev.filter((r) => r.id !== requestId));
+        return { ok: true, data: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: extractErrorMessage(err, 'Unable to reject ride request.'),
+        };
+      } finally {
+        setIsSyncing(false);
       }
-      return [
-        {
-          ...SAMPLE_INCOMING_REQUESTS[0],
-          id: `URR-${Math.floor(9100 + Math.random() * 800)}`,
-          dateLabel: 'Sample request • Just now',
-        },
-      ];
-    });
-  }, [rides]);
+    },
+    []
+  );
+
+  const markArrivedAtPickup = useCallback(
+    async (rideId: string): Promise<RiderActionResult> => {
+      setIsSyncing(true);
+      try {
+        const updated = await riderDashboardService.markArrivedAtPickup(rideId);
+        setRides((prev) =>
+          prev.map((item) => (item.id === rideId ? updated : item))
+        );
+        return { ok: true, data: updated };
+      } catch (err) {
+        return {
+          ok: false,
+          error: extractErrorMessage(err, 'Unable to update pickup arrival status.'),
+        };
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    []
+  );
 
   const verifyAndStartRide = useCallback(
     async (rideId: string, customerOtp: string): Promise<VerifyRideOtpResult> => {
@@ -449,7 +414,8 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
         return {
           verified: false,
           status: 'unauthorized',
-          message: 'This ride has been reassigned. OTP access is revoked for your account.',
+          message:
+            'This ride has been reassigned. OTP access is revoked for your account.',
         };
       }
       if (target.status === 'cancelled') {
@@ -469,7 +435,10 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
           message: 'This ride is already started or completed.',
         };
       }
-      if (target.otpExpiresAtIso && Date.parse(target.otpExpiresAtIso) <= Date.now()) {
+      if (
+        target.otpExpiresAtIso &&
+        Date.parse(target.otpExpiresAtIso) <= Date.now()
+      ) {
         return {
           verified: false,
           status: 'expired',
@@ -478,7 +447,11 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
       }
 
       const scheduledDateIso = target.scheduledAtIso?.slice(0, 10);
-      if (target.isPassRide && scheduledDateIso && scheduledDateIso < getLocalDateIso()) {
+      if (
+        target.bookingType === 'route_pass' &&
+        scheduledDateIso &&
+        scheduledDateIso < getLocalDateIso()
+      ) {
         return {
           verified: false,
           status: 'expired',
@@ -490,9 +463,11 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
       const result = await rideOtpService.verifyRiderRideOtp({
         rideId,
         otp: customerOtp,
-        riderId: target.assignedRiderId ?? 'RIDER-SELF-01',
-        bookingType: target.isPassRide ? 'route_pass' : 'standard',
+        riderId: target.assignedRiderId ?? user.id ?? '',
+        bookingType: target.bookingType,
+        passId: target.passId,
         scheduledDateIso,
+        journeySlot: target.journeySlot,
       });
 
       if (!result.verified) {
@@ -519,51 +494,61 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
       );
       return result;
     },
-    [rides]
+    [rides, user.id]
   );
 
-  const completeRide = useCallback((rideId: string) => {
-    setRides((prev) => {
-      const target = prev.find((r) => r.id === rideId);
-      if (target && target.status !== 'completed') {
-        const netEarn = target.fareInr + target.bonusInr;
-        const kmNum = Math.max(1, Math.round(parseFloat(target.distanceKm) || 4));
-        setTodayEarningsInr((e) => e + netEarn);
-        setCompletedCount((c) => c + 1);
-        setTotalDistanceKm((d) => d + kmNum);
+  const completeRide = useCallback(
+    async (
+      rideId: string,
+      collectionMethod?: 'qr' | 'cash' | 'pass'
+    ): Promise<RiderActionResult> => {
+      setIsSyncing(true);
+      try {
+        const updated = await riderDashboardService.completeAssignedRide(rideId, {
+          collectionMethod,
+        });
+        setRides((prev) =>
+          prev.map((item) => (item.id === rideId ? updated : item))
+        );
+        await reloadDashboard();
+        return { ok: true, data: updated };
+      } catch (err) {
+        return {
+          ok: false,
+          error: extractErrorMessage(err, 'Unable to complete ride on server.'),
+        };
+      } finally {
+        setIsSyncing(false);
       }
-      return prev.map((item) =>
-        item.id === rideId
-          ? {
-              ...item,
-              status: 'completed',
-              dateLabel: 'Completed • Just now',
-            }
-          : item
-      );
-    });
-  }, []);
+    },
+    [reloadDashboard]
+  );
 
-  const cancelRide = useCallback((rideId: string) => {
-    setRides((prev) =>
-      prev.map((item) =>
-        item.id === rideId
-          ? {
-              ...item,
-              status: 'cancelled',
-              dateLabel: 'Cancelled • Rider updated',
-              otpExpiresAtIso: undefined,
-              otpStatusMessage: 'Ride cancelled. OTP invalidated.',
-            }
-          : item
-      )
-    );
-  }, []);
+  const cancelRide = useCallback(
+    async (rideId: string, reason?: string): Promise<RiderActionResult> => {
+      setIsSyncing(true);
+      try {
+        const updated = await riderDashboardService.cancelAssignedRide(rideId, reason);
+        setRides((prev) =>
+          prev.map((item) => (item.id === rideId ? updated : item))
+        );
+        return { ok: true, data: updated };
+      } catch (err) {
+        return {
+          ok: false,
+          error: extractErrorMessage(err, 'Unable to cancel ride on server.'),
+        };
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    []
+  );
 
   const requestPassReassignment: RiderContextValue['requestPassReassignment'] =
     useCallback(
-      ({ rideId, unavailableDate, reason, mode, targetRiderName, note }) => {
-        const existing = rides.find((item) => item.id === rideId);
+      async (payload) => {
+        const existing = rides.find((item) => item.id === payload.rideId);
         if (
           !existing ||
           !existing.isPassRide ||
@@ -571,44 +556,31 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
           existing.status === 'cancelled' ||
           existing.assignmentStatus === 'reassigned'
         ) {
-          return null;
+          return {
+            ok: false,
+            error:
+              'This pass booking cannot be reassigned in its current status.',
+          };
         }
 
-        const assignedReplacement =
-          mode === 'colleague' && targetRiderName?.trim()
-            ? targetRiderName.trim()
-            : `${ELIGIBLE_COLLEAGUE_RIDERS[0].name} (${ELIGIBLE_COLLEAGUE_RIDERS[0].vehicle})`;
-
-        const requestTimestamp = `Requested for ${unavailableDate} • ${reason}`;
-        const reassignedTimestamp = 'Dispatcher reassigned • Customer & new rider notified';
-
-        const updatedRide: RiderRideItem = {
-          ...existing,
-          assignedRiderId: undefined,
-          assignedRiderName: assignedReplacement,
-          assignmentStatus: 'reassigned',
-          otpExpiresAtIso: undefined,
-          otpStatusMessage: 'OTP invalidated for previous rider after reassignment.',
-          dateLabel: `Reassigned • ${assignedReplacement.split(' (')[0]}`,
-          assignmentHistory: [
-            ...(existing.assignmentHistory ?? []),
-            {
-              status: 'reassignment_requested',
-              timestampLabel: requestTimestamp,
-              note: note?.trim() || undefined,
-            },
-            {
-              status: 'reassigned',
-              timestampLabel: reassignedTimestamp,
-              riderName: assignedReplacement,
-            },
-          ],
-        };
-
-        setRides((prev) =>
-          prev.map((item) => (item.id === rideId ? updatedRide : item))
-        );
-        return updatedRide;
+        setIsSyncing(true);
+        try {
+          const updated = await riderDashboardService.requestPassReassignment(payload);
+          setRides((prev) =>
+            prev.map((item) => (item.id === payload.rideId ? updated : item))
+          );
+          return { ok: true, data: updated };
+        } catch (err) {
+          return {
+            ok: false,
+            error: extractErrorMessage(
+              err,
+              'Unable to request reassignment without backend dispatch.'
+            ),
+          };
+        } finally {
+          setIsSyncing(false);
+        }
       },
       [rides]
     );
@@ -619,26 +591,38 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
       r.assignmentStatus !== 'reassigned'
   );
 
+  const clearMissedNotice = useCallback(() => setLastMissedNotice(null), []);
+
   return (
     <RiderContext.Provider
       value={{
-        isOnline,
-        setIsOnline,
+        isLoading,
+        isSyncing,
+        isBackendConfigured: backendConfig.isConfigured,
+        backendError,
+        lastMissedNotice,
+        clearMissedNotice,
+        isOnline: summary.isOnline,
         toggleOnline,
-        zoneIndex,
-        currentZone: RIDER_ZONE_HUBS[zoneIndex],
-        cycleZone,
-        todayEarningsInr,
-        completedCount,
-        totalDistanceKm,
-        riderRating: 4.9,
-        passesAcceptedToday,
+        currentZone: summary.currentZone,
+        todayEarningsInr: summary.todayEarningsInr,
+        completedCount: summary.completedCount,
+        acceptedCount: summary.acceptedCount,
+        totalDistanceKm: summary.totalDistanceKm,
+        riderRating: summary.riderRating,
+        passesAcceptedToday: summary.passesAcceptedToday,
+        passesAcceptedMonth: summary.passesAcceptedMonth,
+        passesAcceptedTotal: summary.passesAcceptedTotal,
+        lowWalletBalanceInr: summary.lowWalletBalanceInr ?? null,
         incomingRequests,
         rides,
+        notifications,
+        eligibleColleagues,
         activeRide,
+        reloadDashboard,
         acceptRequest,
         declineRequest,
-        refreshRequests,
+        markArrivedAtPickup,
         verifyAndStartRide,
         completeRide,
         cancelRide,

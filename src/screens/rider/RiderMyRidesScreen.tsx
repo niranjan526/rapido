@@ -3,7 +3,14 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import {
   PrimaryButton,
@@ -28,12 +35,12 @@ type Props = CompositeScreenProps<
   NativeStackScreenProps<RootStackParamList>
 >;
 
-type RideCategoryFilter = 'all' | 'active' | 'upcoming' | 'completed' | 'cancelled';
+type RideCategoryFilter = 'all' | 'upcoming' | 'active' | 'completed' | 'cancelled';
 
 const CATEGORY_FILTERS: { key: RideCategoryFilter; label: string }[] = [
   { key: 'all', label: 'All' },
-  { key: 'active', label: 'Active' },
   { key: 'upcoming', label: 'Upcoming' },
+  { key: 'active', label: 'Active' },
   { key: 'completed', label: 'Completed' },
   { key: 'cancelled', label: 'Cancelled' },
 ];
@@ -65,23 +72,31 @@ function matchesFilter(ride: RiderRideItem, filter: RideCategoryFilter): boolean
 }
 
 /**
- * Dedicated Rider My Rides screen organized into Current/Active, Upcoming, Completed, and Cancelled categories.
+ * Rider My Rides screen organized into Upcoming, Active, Completed, and Cancelled categories.
+ * Hydrated strictly from backend-assigned rider bookings without fabricated placeholder rides.
  */
 export function RiderMyRidesScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { rides, passesAcceptedToday, isOnline, toggleOnline } = useRiderState();
+  const {
+    rides,
+    passesAcceptedToday,
+    isOnline,
+    isLoading,
+    backendError,
+    reloadDashboard,
+  } = useRiderState();
   const [filter, setFilter] = useState<RideCategoryFilter>('all');
 
   const counts = useMemo(
     () => ({
       all: rides.length,
+      upcoming: rides.filter(
+        (r) => r.status === 'upcoming' && r.assignmentStatus !== 'reassigned'
+      ).length,
       active: rides.filter(
         (r) =>
           (r.status === 'active' || r.status === 'in_progress') &&
           r.assignmentStatus !== 'reassigned'
-      ).length,
-      upcoming: rides.filter(
-        (r) => r.status === 'upcoming' && r.assignmentStatus !== 'reassigned'
       ).length,
       completed: rides.filter((r) => r.status === 'completed').length,
       cancelled: rides.filter((r) => r.status === 'cancelled').length,
@@ -96,21 +111,26 @@ export function RiderMyRidesScreen({ navigation }: Props) {
 
   return (
     <ScreenContainer scrollable backgroundColor="#FBF9F9" edges={['top']}>
-      {/* Top Bar consistent with Customer Trips & Rider Dashboard */}
       <View style={[styles.headerBar, { paddingHorizontal: horizontalPadding }]}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>My Rides</Text>
           <Text style={styles.headerSub}>
-            Sample rider trip queue • Live sync pending
+            {backendError
+              ? 'Backend sync unavailable'
+              : 'Upcoming, active & completed bookings'}
           </Text>
         </View>
         <View style={styles.passPill}>
           <Ionicons name="ticket-outline" size={14} color={COLORS.brandGoldText} />
-          <Text style={styles.passPillText}>{`${passesAcceptedToday} Pass Rides`}</Text>
+          <Text style={styles.passPillText}>
+            {passesAcceptedToday === null
+              ? 'Pass Rides: —'
+              : `${passesAcceptedToday} Pass Rides`}
+          </Text>
         </View>
       </View>
 
-      {/* Horizontal Category Filter Bar */}
+      {/* Category Filter Tabs */}
       <View style={styles.filterBarWrap}>
         <ScrollView
           horizontal
@@ -149,8 +169,24 @@ export function RiderMyRidesScreen({ navigation }: Props) {
         </ScrollView>
       </View>
 
-      {/* Ride Cards */}
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
+        {isLoading ? (
+          <View style={styles.loadingCard}>
+            <ActivityIndicator size="small" color={COLORS.brandGoldText} />
+            <Text style={styles.loadingText}>Loading assigned rides from backend...</Text>
+          </View>
+        ) : null}
+
+        {backendError ? (
+          <View style={styles.backendNoticeCard}>
+            <Ionicons name="cloud-offline-outline" size={18} color={COLORS.brandGoldText} />
+            <Text style={styles.backendNoticeText}>{backendError}</Text>
+            <Pressable onPress={() => void reloadDashboard()} style={styles.retryPill}>
+              <Text style={styles.retryPillText}>Retry</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         {filteredRides.length > 0 ? (
           filteredRides.map((ride) => {
             const statusMeta = STATUS_META[ride.status];
@@ -182,19 +218,14 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                   <StatusBadge label={statusMeta.label} variant={statusMeta.variant} />
                 </View>
 
-                {/* Customer Info Row */}
                 <View style={styles.customerRow}>
                   <View style={styles.customerAvatar}>
-                    <Ionicons
-                      name="person"
-                      size={15}
-                      color={COLORS.brandGoldText}
-                    />
+                    <Ionicons name="person" size={15} color={COLORS.brandGoldText} />
                   </View>
                   <View style={styles.customerInfo}>
                     <Text style={styles.customerName}>{ride.customerName}</Text>
                     <Text style={styles.customerMeta}>
-                      {`${ride.customerRating} ★ • ${ride.maskedPhone}`}
+                      {`${ride.customerRating !== null ? `${ride.customerRating.toFixed(1)} ★` : 'Rating —'} • ${ride.maskedPhone}`}
                     </Text>
                   </View>
                   <View
@@ -210,7 +241,7 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                       ]}
                     >
                       {ride.isPassRide
-                        ? ride.passTitle || ride.paymentMode
+                        ? ride.passTypeLabel || ride.passTitle || ride.paymentMode
                         : ride.paymentMode}
                     </Text>
                   </View>
@@ -221,11 +252,17 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                     <View style={styles.passBookingHeader}>
                       <View style={styles.passBookingBadge}>
                         <Ionicons name="ticket" size={11} color={COLORS.brandGoldText} />
-                        <Text style={styles.passBookingBadgeText}>PASS BOOKING</Text>
+                        <Text style={styles.passBookingBadgeText}>
+                          {ride.bookingType === 'distance_pass'
+                            ? 'DISTANCE PASS BOOKING'
+                            : 'ROUTE PASS BOOKING'}
+                        </Text>
                       </View>
                     </View>
                     <Text style={styles.passBookingMeta}>
-                      {`${getRiderPassValidity(ride).toUpperCase()} • ${ride.passActivatedAtIso ?? 'Activation date not provided'} → ${ride.passValidUntilIso ?? 'Expiry not provided'} • ${ride.passRidesRemaining ?? 'Balance not provided'} rides left`}
+                      {ride.bookingType === 'distance_pass'
+                        ? `${getRiderPassValidity(ride).toUpperCase()} • ${ride.passRemainingKm ?? '—'} km remaining`
+                        : `${getRiderPassValidity(ride).toUpperCase()} • Valid until ${ride.passValidUntilIso ?? '—'} • ${ride.passRidesRemaining ?? '—'} rides left`}
                     </Text>
                     {ride.assignmentStatus ? (
                       <Text style={styles.passBookingMeta}>
@@ -240,7 +277,7 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                 ride.scheduleChanges?.length ? (
                   <View style={styles.scheduleInfo}>
                     <View style={styles.passBookingHeader}>
-                      <Text style={styles.scheduleInfoTitle}>CURRENT SCHEDULE</Text>
+                      <Text style={styles.scheduleInfoTitle}>SCHEDULE</Text>
                       {ride.scheduleChanges?.length ? (
                         <View style={styles.updatedBadge}>
                           <Text style={styles.updatedBadgeText}>UPDATED</Text>
@@ -258,7 +295,6 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                   </View>
                 ) : null}
 
-                {/* Pickup & Drop Route Timeline */}
                 <View style={[styles.routeWrap, isCancelled && styles.mutedContent]}>
                   <View style={styles.routeLine} />
                   <View style={styles.stopRow}>
@@ -269,10 +305,7 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                       ]}
                     />
                     <Text
-                      style={[
-                        styles.addressText,
-                        isCancelled && styles.strikeText,
-                      ]}
+                      style={[styles.addressText, isCancelled && styles.strikeText]}
                       numberOfLines={1}
                     >
                       {ride.pickupAddress}
@@ -286,10 +319,7 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                       ]}
                     />
                     <Text
-                      style={[
-                        styles.addressText,
-                        isCancelled && styles.strikeText,
-                      ]}
+                      style={[styles.addressText, isCancelled && styles.strikeText]}
                       numberOfLines={1}
                     >
                       {ride.dropAddress}
@@ -304,24 +334,17 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                       <Ionicons name="key" size={13} color={COLORS.brandDarkOnYellow} />
                     </View>
                     <Text style={styles.otpRequiredText}>
-                      Customer OTP required to start ride
+                      {ride.bookingType === 'route_pass'
+                        ? `Daily Route Pass OTP required (${ride.scheduledAtLabel ?? 'Today'})`
+                        : 'Customer OTP required to start ride'}
                     </Text>
-                    <Ionicons
-                      name="chevron-forward"
-                      size={15}
-                      color={COLORS.brandGoldText}
-                    />
+                    <Ionicons name="chevron-forward" size={15} color={COLORS.brandGoldText} />
                   </View>
                 ) : null}
 
-                {/* Footer Earnings & Details Trigger */}
                 <View style={styles.cardFooterRow}>
                   <View style={styles.tripSpecRow}>
-                    <Ionicons
-                      name="navigate-outline"
-                      size={14}
-                      color={COLORS.textMuted}
-                    />
+                    <Ionicons name="navigate-outline" size={14} color={COLORS.textMuted} />
                     <Text style={styles.tripSpecText}>
                       {`${ride.distanceKm} • ${ride.etaMinutes}`}
                     </Text>
@@ -340,11 +363,7 @@ export function RiderMyRidesScreen({ navigation }: Props) {
                       <Text style={styles.detailsChipText}>
                         {isCurrent ? 'Manage' : 'Details'}
                       </Text>
-                      <Ionicons
-                        name="chevron-forward"
-                        size={13}
-                        color={COLORS.textPrimary}
-                      />
+                      <Ionicons name="chevron-forward" size={13} color={COLORS.textPrimary} />
                     </View>
                   </View>
                 </View>
@@ -356,16 +375,15 @@ export function RiderMyRidesScreen({ navigation }: Props) {
             <Ionicons name="bicycle-outline" size={34} color={COLORS.textMuted} />
             <Text style={styles.emptyTitle}>No rides in this category</Text>
             <Text style={styles.emptySub}>
-              {isOnline
-                ? 'Accept a live request on Rider Dashboard to start a new ride.'
-                : 'Go online on Rider Dashboard to receive nearby ride requests.'}
+              {backendError
+                ? 'Assigned rides and history will load automatically once the rider dispatch backend is connected.'
+                : isOnline
+                  ? 'Accept a live request on Rider Dashboard to view it here.'
+                  : 'Go ON DUTY on Rider Dashboard to start receiving nearby rides.'}
             </Text>
             <PrimaryButton
-              label={isOnline ? 'Go to Rider Dashboard' : 'Go Online on Dashboard'}
-              onPress={() => {
-                if (!isOnline) toggleOnline();
-                navigation.navigate('HomeTab');
-              }}
+              label="Go to Rider Dashboard"
+              onPress={() => navigation.navigate('HomeTab')}
               style={styles.emptyBtn}
             />
           </SectionCard>
@@ -418,7 +436,8 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.md,
   },
   filterRow: {
-    gap: SPACING.sm,
+    flexDirection: 'row',
+    gap: 8,
   },
   filterPill: {
     borderRadius: RADII.pill,
@@ -439,65 +458,101 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   filterTextActive: {
-    color: COLORS.brandDarkOnYellow,
+    color: COLORS.textPrimary,
   },
   filterTextIdle: {
-    color: COLORS.textMuted,
+    color: COLORS.textSecondary,
   },
   content: {
     gap: SPACING.md,
     paddingBottom: SPACING.xxl,
   },
+  loadingCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+  },
+  loadingText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  backendNoticeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+  },
+  backendNoticeText: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11,
+    color: COLORS.textSecondary,
+  },
+  retryPill: {
+    backgroundColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  retryPillText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 11,
+    color: COLORS.textPrimary,
+  },
   rideCard: {
     backgroundColor: COLORS.white,
     borderWidth: 1,
-    borderColor: COLORS.borderNeutral,
+    borderColor: COLORS.borderLight,
     borderRadius: RADII.md,
-    padding: SPACING.lg,
-    gap: SPACING.md,
+    padding: SPACING.md,
+    gap: SPACING.sm,
     ...SHADOWS.card,
   },
   activeRideCard: {
-    borderColor: COLORS.brandYellow,
     borderWidth: 1.5,
-    backgroundColor: COLORS.creamBanner,
+    borderColor: COLORS.brandYellow,
   },
   cancelledRideCard: {
-    backgroundColor: COLORS.surfaceCancelled,
+    backgroundColor: '#FCFCFC',
   },
   cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: SPACING.sm,
+    gap: 8,
   },
   dateWrap: {
     flex: 1,
-    gap: 1,
   },
   rideIdText: {
     fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 11.5,
-    color: COLORS.brandGoldText,
+    color: COLORS.textPrimary,
   },
   dateText: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11.5,
+    fontSize: 11,
     color: COLORS.textMuted,
   },
   customerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.sm,
-    backgroundColor: '#F9F9FA',
-    borderRadius: RADII.sm,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 8,
+    gap: 10,
   },
   customerAvatar: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: COLORS.creamTag,
     alignItems: 'center',
     justifyContent: 'center',
@@ -515,67 +570,14 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: COLORS.textMuted,
   },
-  passBookingInfo: {
-    backgroundColor: COLORS.creamTag,
-    borderRadius: RADII.sm,
-    padding: SPACING.sm,
-    gap: 5,
-  },
-  scheduleInfo: {
-    backgroundColor: '#F9F9FA',
-    borderRadius: RADII.sm,
-    padding: SPACING.sm,
-    gap: 5,
-  },
-  scheduleInfoTitle: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 9,
-    color: COLORS.textMuted,
-  },
-  passBookingHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-  },
-  passBookingBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  passBookingBadgeText: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 9,
-    color: COLORS.brandGoldText,
-  },
-  updatedBadge: {
-    backgroundColor: COLORS.brandYellow,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  updatedBadgeText: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 8,
-    color: COLORS.textPrimary,
-  },
-  passBookingMeta: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 9.5,
-    color: COLORS.textSecondary,
-  },
-  passScheduleText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 10.5,
-    color: COLORS.textPrimary,
-  },
   paymentBadge: {
     backgroundColor: COLORS.surfaceMuted,
     borderRadius: RADII.pill,
     paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingVertical: 4,
   },
   paymentBadgePass: {
-    backgroundColor: COLORS.creamTag,
+    backgroundColor: '#FFFBEB',
     borderWidth: 1,
     borderColor: '#FDE68A',
   },
@@ -587,18 +589,71 @@ const styles = StyleSheet.create({
   paymentBadgePassText: {
     color: COLORS.brandGoldText,
   },
+  passBookingInfo: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: RADII.sm,
+    padding: SPACING.sm,
+    gap: 3,
+  },
+  passBookingHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  passBookingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  passBookingBadgeText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 10.5,
+    color: COLORS.brandGoldText,
+  },
+  passBookingMeta: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11,
+    color: COLORS.textSecondary,
+  },
+  scheduleInfo: {
+    backgroundColor: COLORS.surfaceMuted,
+    borderRadius: RADII.sm,
+    padding: SPACING.sm,
+    gap: 2,
+  },
+  scheduleInfoTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 10.5,
+    color: COLORS.textMuted,
+  },
+  updatedBadge: {
+    backgroundColor: '#DCFCE7',
+    borderRadius: RADII.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  updatedBadgeText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 9.5,
+    color: COLORS.successGreen,
+  },
+  passScheduleText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12,
+    color: COLORS.textPrimary,
+  },
   routeWrap: {
+    paddingLeft: 4,
+    gap: 8,
     position: 'relative',
-    gap: 10,
-    paddingLeft: 2,
   },
   routeLine: {
     position: 'absolute',
-    left: 6,
-    top: 12,
-    bottom: 12,
+    left: 8,
+    top: 10,
+    bottom: 10,
     width: 1.5,
-    backgroundColor: COLORS.routeLine,
+    backgroundColor: COLORS.borderLight,
   },
   stopRow: {
     flexDirection: 'row',
@@ -614,7 +669,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.successGreen,
   },
   dotDrop: {
-    backgroundColor: COLORS.brandYellow,
+    backgroundColor: COLORS.dangerRed,
   },
   dotCancelled: {
     backgroundColor: COLORS.textPlaceholder,
@@ -622,7 +677,7 @@ const styles = StyleSheet.create({
   addressText: {
     flex: 1,
     fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 13,
+    fontSize: 12.5,
     color: COLORS.textPrimary,
   },
   strikeText: {
@@ -630,17 +685,17 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   mutedContent: {
-    opacity: 0.72,
+    opacity: 0.65,
   },
   otpRequiredBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#FFF7D6',
-    borderWidth: 1.5,
-    borderColor: COLORS.brandYellow,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
     borderRadius: RADII.sm,
-    paddingHorizontal: SPACING.sm,
+    paddingHorizontal: 10,
     paddingVertical: 7,
   },
   otpRequiredIcon: {
@@ -653,8 +708,8 @@ const styles = StyleSheet.create({
   },
   otpRequiredText: {
     flex: 1,
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 12,
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11.5,
     color: COLORS.textPrimary,
   },
   cardFooterRow: {
@@ -663,22 +718,22 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     borderTopWidth: 1,
     borderTopColor: COLORS.borderSubtle,
-    paddingTop: SPACING.sm,
+    paddingTop: SPACING.xs,
   },
   tripSpecRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
   },
   tripSpecText: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
+    fontSize: 11.5,
     color: COLORS.textMuted,
   },
   earnActionWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.sm,
+    gap: 8,
   },
   fareText: {
     fontFamily: FONT_FAMILIES.poppinsBold,
@@ -693,37 +748,39 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-    backgroundColor: COLORS.creamTag,
+    backgroundColor: COLORS.brandYellow,
     borderRadius: RADII.pill,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 4,
   },
   detailsChipText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 11,
     color: COLORS.textPrimary,
   },
   emptyCard: {
     alignItems: 'center',
-    paddingVertical: SPACING.xxl,
     gap: SPACING.sm,
+    paddingVertical: SPACING.xxl,
+    paddingHorizontal: SPACING.lg,
   },
   emptyTitle: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 16,
+    fontSize: 15,
     color: COLORS.textPrimary,
   },
   emptySub: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12.5,
-    color: COLORS.textMuted,
+    fontSize: 12,
+    color: COLORS.textSecondary,
     textAlign: 'center',
+    lineHeight: 18,
   },
   emptyBtn: {
-    marginTop: SPACING.sm,
     width: '100%',
+    marginTop: SPACING.xs,
   },
   pressed: {
-    opacity: 0.84,
+    opacity: 0.88,
   },
 });

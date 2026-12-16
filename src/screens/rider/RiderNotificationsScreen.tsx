@@ -5,77 +5,82 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ScreenContainer } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
-import { useRiderState } from '@/hooks/RiderContext';
+import { type RiderNotificationItem, useRiderState } from '@/hooks/RiderContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { RootStackParamList } from '@/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RiderNotifications'>;
 
-interface RiderNotificationItem {
-  id: string;
-  rideId: string;
-  title: string;
-  detail: string;
-  timestamp: string;
-  kind: 'request' | 'schedule' | 'assignment' | 'cancelled';
-}
-
 const ICONS: Record<RiderNotificationItem['kind'], keyof typeof Ionicons.glyphMap> = {
   request: 'car-outline',
+  acceptance: 'checkmark-circle-outline',
+  cancelled: 'close-circle-outline',
   schedule: 'calendar-outline',
   assignment: 'swap-horizontal-outline',
-  cancelled: 'close-circle-outline',
+  earnings: 'cash-outline',
+  wallet: 'wallet-outline',
+  kyc: 'shield-checkmark-outline',
 };
 
 export function RiderNotificationsScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { incomingRequests, rides } = useRiderState();
+  const {
+    notifications,
+    incomingRequests,
+    rides,
+    backendError,
+    reloadDashboard,
+  } = useRiderState();
 
   const items = useMemo<RiderNotificationItem[]>(() => {
-    const requestItems = incomingRequests.map((ride) => ({
+    if (notifications.length > 0) {
+      return notifications;
+    }
+
+    const requestItems: RiderNotificationItem[] = incomingRequests.map((ride) => ({
       id: `request-${ride.id}`,
       rideId: ride.id,
       title: ride.isPassRide ? 'Pass ride request' : 'Ride request',
       detail: `${ride.customerName} • ${ride.pickupAddress} → ${ride.dropAddress}`,
-      timestamp: ride.dateLabel,
-      kind: 'request' as const,
+      timestampLabel: ride.dateLabel,
+      kind: 'request',
     }));
 
-    const scheduleItems = rides.flatMap((ride) =>
+    const scheduleItems: RiderNotificationItem[] = rides.flatMap((ride) =>
       (ride.scheduleChanges ?? []).map((change, index) => ({
         id: `schedule-${ride.id}-${index}`,
         rideId: ride.id,
         title: ride.isPassRide ? 'Pass ride schedule updated' : 'Ride schedule updated',
         detail: `${ride.customerName} • ${change.previousScheduleLabel} → ${change.updatedScheduleLabel}`,
-        timestamp: change.changedAtLabel,
-        kind: 'schedule' as const,
+        timestampLabel: change.changedAtLabel,
+        kind: 'schedule',
       }))
     );
 
-    const assignmentItems = rides.flatMap((ride) =>
+    const assignmentItems: RiderNotificationItem[] = rides.flatMap((ride) =>
       (ride.assignmentHistory ?? []).map((change, index) => ({
         id: `assignment-${ride.id}-${index}`,
         rideId: ride.id,
         title: change.status.replace(/_/g, ' ').toUpperCase(),
         detail: `${ride.customerName} • ${ride.id}${change.riderName ? ` • ${change.riderName}` : ''}`,
-        timestamp: change.timestampLabel,
-        kind: 'assignment' as const,
+        timestampLabel: change.timestampLabel,
+        kind: 'assignment',
       }))
     );
 
-    const cancellationItems = rides
+    const cancellationItems: RiderNotificationItem[] = rides
       .filter((ride) => ride.status === 'cancelled')
       .map((ride) => ({
         id: `cancelled-${ride.id}`,
         rideId: ride.id,
         title: 'Ride cancelled',
         detail: `${ride.customerName} • ${ride.pickupAddress} → ${ride.dropAddress}`,
-        timestamp: ride.dateLabel,
-        kind: 'cancelled' as const,
+        timestampLabel: ride.dateLabel,
+        kind: 'cancelled',
       }));
 
     return [...requestItems, ...scheduleItems, ...assignmentItems, ...cancellationItems];
-  }, [incomingRequests, rides]);
+  }, [notifications, incomingRequests, rides]);
 
   return (
     <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top', 'bottom']}>
@@ -90,8 +95,13 @@ export function RiderNotificationsScreen({ navigation }: Props) {
         </Pressable>
         <View style={styles.headerCopy}>
           <Text style={styles.title}>Rider Notifications</Text>
-          <Text style={styles.subtitle}>Local queue events • push sync pending</Text>
+          <Text style={styles.subtitle}>
+            {backendError ? 'Dispatch push sync pending' : 'Requests, schedule changes & payouts'}
+          </Text>
         </View>
+        <Pressable onPress={() => void reloadDashboard()} style={styles.refreshBtn}>
+          <Ionicons name="refresh" size={16} color={COLORS.textPrimary} />
+        </Pressable>
       </View>
 
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
@@ -99,9 +109,11 @@ export function RiderNotificationsScreen({ navigation }: Props) {
           items.map((item) => (
             <Pressable
               key={item.id}
-              onPress={() =>
-                navigation.navigate('RiderRideDetail', { rideId: item.rideId })
-              }
+              onPress={() => {
+                if (item.rideId) {
+                  navigation.navigate('RiderRideDetail', { rideId: item.rideId });
+                }
+              }}
               accessibilityRole="button"
               style={({ pressed }) => [styles.notificationCard, pressed && styles.pressed]}
             >
@@ -111,18 +123,21 @@ export function RiderNotificationsScreen({ navigation }: Props) {
               <View style={styles.notificationCopy}>
                 <Text style={styles.notificationTitle}>{item.title}</Text>
                 <Text style={styles.notificationDetail}>{item.detail}</Text>
-                <Text style={styles.timestamp}>{item.timestamp}</Text>
+                <Text style={styles.timestamp}>{item.timestampLabel}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={15} color={COLORS.textMuted} />
+              {item.rideId ? (
+                <Ionicons name="chevron-forward" size={15} color={COLORS.textMuted} />
+              ) : null}
             </Pressable>
           ))
         ) : (
           <View style={styles.emptyCard}>
             <Ionicons name="notifications-off-outline" size={30} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>No rider updates</Text>
+            <Text style={styles.emptyTitle}>No rider notifications</Text>
             <Text style={styles.emptyDetail}>
-              Ride dispatch, schedule notifications, and push delivery are not connected.
-              New local sample requests will appear here.
+              {backendError
+                ? backendError
+                : 'New ride requests, customer reschedules, reassignments, earnings, and KYC updates will appear here.'}
             </Text>
           </View>
         )}
@@ -160,8 +175,16 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 10,
+    fontSize: 10.5,
     color: COLORS.textMuted,
+  },
+  refreshBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: COLORS.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   content: {
     paddingTop: SPACING.lg,
@@ -192,17 +215,17 @@ const styles = StyleSheet.create({
   },
   notificationTitle: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 12,
+    fontSize: 12.5,
     color: COLORS.textPrimary,
   },
   notificationDetail: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 10,
+    fontSize: 11,
     color: COLORS.textSecondary,
   },
   timestamp: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 9,
+    fontSize: 9.5,
     color: COLORS.textMuted,
   },
   emptyCard: {
@@ -222,11 +245,12 @@ const styles = StyleSheet.create({
   },
   emptyDetail: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11,
-    color: COLORS.textMuted,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
     textAlign: 'center',
+    lineHeight: 17,
   },
   pressed: {
-    opacity: 0.84,
+    opacity: 0.88,
   },
 });
