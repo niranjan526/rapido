@@ -73,7 +73,7 @@ function getRideTypeLabel(ride: RiderRideItem): string {
  * Upcoming, Active, Completed, Cancelled.
  */
 export function RiderMyRidesScreen({ navigation }: Props) {
-  const { horizontalPadding } = useResponsiveLayout();
+  const { horizontalPadding, isVeryCompact } = useResponsiveLayout();
   const { rides, isLoading, backendError, reloadDashboard } = useRiderState();
   const [filter, setFilter] = useState<RideFilter>('active');
 
@@ -107,6 +107,7 @@ export function RiderMyRidesScreen({ navigation }: Props) {
               <Text
                 style={[
                   styles.filterText,
+                  isVeryCompact && styles.filterTextCompact,
                   selected ? styles.filterTextActive : styles.filterTextIdle,
                 ]}
                 numberOfLines={1}
@@ -229,7 +230,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 2,
   },
   filterBtnActive: {
     backgroundColor: COLORS.brandYellow,
@@ -242,6 +243,9 @@ const styles = StyleSheet.create({
   filterText: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
     fontSize: 11.5,
+  },
+  filterTextCompact: {
+    fontSize: 10.5,
   },
   filterTextActive: {
     color: COLORS.textPrimary,
