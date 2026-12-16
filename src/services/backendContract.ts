@@ -551,3 +551,361 @@ export const distancePassService: DistancePassBackendContract = {
     });
   },
 };
+
+export interface RiderSummaryDto {
+  isOnline: boolean;
+  currentZone: string;
+  todayEarningsInr: number | null;
+  completedCount: number | null;
+  acceptedCount: number | null;
+  totalDistanceKm: number | null;
+  riderRating: number | null;
+  passesAcceptedToday: number | null;
+  passesAcceptedMonth: number | null;
+  passesAcceptedTotal: number | null;
+  lowWalletBalanceInr?: number | null;
+}
+
+export interface RiderNotificationDto {
+  id: string;
+  rideId?: string;
+  title: string;
+  detail: string;
+  timestampLabel: string;
+  kind:
+    | 'request'
+    | 'acceptance'
+    | 'cancelled'
+    | 'schedule'
+    | 'assignment'
+    | 'earnings'
+    | 'wallet'
+    | 'kyc';
+  isUnread?: boolean;
+}
+
+export interface RiderDashboardRideDto {
+  id: string;
+  customerName: string;
+  customerRating: number | null;
+  maskedPhone: string;
+  pickupAddress: string;
+  dropAddress: string;
+  distanceKm: string;
+  etaMinutes: string;
+  pickupDistanceKm?: string;
+  dateLabel: string;
+  fareInr: number;
+  bonusInr: number;
+  tipInr?: number;
+  paymentMode: 'Cash' | 'UPI' | 'Ultra Pass' | 'Distance Pass' | 'Wallet';
+  bookingType: BookingType;
+  isPassRide: boolean;
+  passTypeLabel?: 'Route Pass' | 'Distance Pass' | 'Ultra Pass';
+  passId?: string;
+  passTier?: PassTier;
+  passActivatedAtIso?: string;
+  passValidUntilIso?: string;
+  passRidesRemaining?: number;
+  passRemainingKm?: number;
+  passTotalKm?: number;
+  passTitle?: string;
+  scheduledAtIso?: string;
+  scheduledAtLabel?: string;
+  journeySlot?: JourneySlot;
+  requestExpiresAtIso?: string;
+  otpExpiresAtIso?: string;
+  otpStatusMessage?: string;
+  arrivedAtPickup?: boolean;
+  assignedRiderId?: string;
+  assignedRiderName?: string;
+  assignmentStatus?:
+    | 'assigned'
+    | 'reassignment_requested'
+    | 'reassignment_in_progress'
+    | 'reassigned'
+    | 'cancelled';
+  scheduleChanges?: {
+    previousScheduleLabel: string;
+    updatedScheduleLabel: string;
+    changedAtLabel: string;
+  }[];
+  assignmentHistory?: {
+    status:
+      | 'assigned'
+      | 'reassignment_requested'
+      | 'reassignment_in_progress'
+      | 'reassigned'
+      | 'cancelled';
+    timestampLabel: string;
+    riderName?: string;
+    note?: string;
+  }[];
+  vehicleId: VehicleId;
+  vehicleLabel: string;
+  status:
+    | 'requested'
+    | 'active'
+    | 'in_progress'
+    | 'upcoming'
+    | 'completed'
+    | 'cancelled';
+  notes?: string;
+}
+
+export interface RiderColleagueDto {
+  id: string;
+  name: string;
+  rating: number | null;
+  vehicle: string;
+  distanceKm: number | null;
+  status: string;
+}
+
+export interface RiderDashboardSnapshotDto {
+  summary: RiderSummaryDto;
+  incomingRequests: RiderDashboardRideDto[];
+  rides: RiderDashboardRideDto[];
+  notifications: RiderNotificationDto[];
+  eligibleColleagues: RiderColleagueDto[];
+}
+
+export interface RiderDashboardBackendContract {
+  fetchDashboardSnapshot(riderId?: string): Promise<RiderDashboardSnapshotDto>;
+  setAvailability(isOnline: boolean): Promise<{ isOnline: boolean }>;
+  acceptRideRequest(requestId: string): Promise<RiderDashboardRideDto>;
+  rejectRideRequest(requestId: string): Promise<{ requestId: string; rejected: boolean }>;
+  markArrivedAtPickup(rideId: string): Promise<RiderDashboardRideDto>;
+  completeAssignedRide(
+    rideId: string,
+    payload?: { collectionMethod?: 'qr' | 'cash' | 'pass' }
+  ): Promise<RiderDashboardRideDto>;
+  cancelAssignedRide(rideId: string, reason?: string): Promise<RiderDashboardRideDto>;
+  requestPassReassignment(payload: {
+    rideId: string;
+    unavailableDate: string;
+    reason: string;
+    mode: 'dispatcher' | 'colleague';
+    targetRiderId?: string;
+    targetRiderName?: string;
+    note?: string;
+  }): Promise<RiderDashboardRideDto>;
+}
+
+export const riderDashboardService: RiderDashboardBackendContract = {
+  async fetchDashboardSnapshot(riderId) {
+    const query = riderId ? `?riderId=${encodeURIComponent(riderId)}` : '';
+    return requestJson<RiderDashboardSnapshotDto>(`/rider/dashboard${query}`, {
+      method: 'GET',
+    });
+  },
+  async setAvailability(isOnline) {
+    return requestJson<{ isOnline: boolean }>('/rider/availability', {
+      method: 'POST',
+      body: JSON.stringify({ isOnline }),
+    });
+  },
+  async acceptRideRequest(requestId) {
+    return requestJson<RiderDashboardRideDto>(
+      `/rider/requests/${encodeURIComponent(requestId)}/accept`,
+      { method: 'POST' }
+    );
+  },
+  async rejectRideRequest(requestId) {
+    return requestJson<{ requestId: string; rejected: boolean }>(
+      `/rider/requests/${encodeURIComponent(requestId)}/reject`,
+      { method: 'POST' }
+    );
+  },
+  async markArrivedAtPickup(rideId) {
+    return requestJson<RiderDashboardRideDto>(
+      `/rider/rides/${encodeURIComponent(rideId)}/arrive`,
+      { method: 'POST' }
+    );
+  },
+  async completeAssignedRide(rideId, payload) {
+    return requestJson<RiderDashboardRideDto>(
+      `/rider/rides/${encodeURIComponent(rideId)}/complete`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      }
+    );
+  },
+  async cancelAssignedRide(rideId, reason) {
+    return requestJson<RiderDashboardRideDto>(
+      `/rider/rides/${encodeURIComponent(rideId)}/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    );
+  },
+  async requestPassReassignment(payload) {
+    return requestJson<RiderDashboardRideDto>(
+      `/rider/rides/${encodeURIComponent(payload.rideId)}/reassign`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+};
+
+export interface RiderProfileDetailsDto {
+  fullName: string;
+  phone: string;
+  email: string;
+  gender: string;
+  dob: string;
+  languagesSpoken: string;
+  emergencyContact: string;
+  captainId: string;
+  accountStatus: string;
+  rating: number | null;
+  ordersCount: number | null;
+  yearsActive: string;
+  bloodGroup: string;
+  validUpto: string;
+  avatarUri?: string;
+  autoAcceptRides: boolean;
+}
+
+export interface RiderVehicleDto {
+  vehicleType: VehicleId;
+  vehicleLabel: string;
+  vehicleMake: string;
+  vehicleModel: string;
+  vehicleNumber: string;
+  vehicleColor: string;
+  vehicleYear: string;
+  seatingCapacity: string;
+  operatingZone: string;
+  rcStatus: 'Verified' | 'Pending' | 'Action Required' | 'Not Submitted';
+  insurancePolicy: string;
+  insuranceValidUntil: string;
+}
+
+export interface RiderDocumentDto {
+  key: 'drivingLicence' | 'vehicleRc' | 'insurance' | 'aadhaarCard' | 'selfieId';
+  title: string;
+  maskedNumber: string;
+  subtitle: string;
+  expiryLabel: string;
+  status: 'verified' | 'pending_review' | 'action_required' | 'not_submitted';
+  fileName?: string;
+}
+
+export interface RiderOrderEarningDto {
+  id: string;
+  orderCode: string;
+  vehicle: 'Bike' | 'Auto' | 'Cab';
+  dateGroup: 'Today' | 'This Week' | 'This Month';
+  dateTime: string;
+  pickup: string;
+  drop: string;
+  distanceKm: number;
+  durationMins: number;
+  baseFareInr: number;
+  bonusInr: number;
+  platformFeeInr: number;
+  netEarningInr: number;
+  paymentMode: 'UPI' | 'Cash' | 'Ultra Pass' | 'Distance Pass' | 'Wallet';
+  status: 'Done' | 'Cancelled';
+  cancelNote?: string;
+}
+
+export interface RiderWalletTxDto {
+  id: string;
+  title: string;
+  subtitle: string;
+  dateGroup: 'TODAY' | 'YESTERDAY' | 'EARLIER';
+  amountInr: number;
+  type: 'credit' | 'debit';
+  status: 'Completed' | 'Pending' | 'Failed';
+}
+
+export interface RiderEarningsBreakdownDto {
+  todayEarningsInr: number | null;
+  weeklyEarningsInr: number | null;
+  monthlyEarningsInr: number | null;
+  totalEarningsInr: number | null;
+  completedRidesToday: number | null;
+  completedRidesTotal: number | null;
+  incentivesEarnedInr: number | null;
+  commissionTotalInr: number | null;
+  walletBalanceInr: number | null;
+  transfersRemaining: number | null;
+  payoutAccountLabel: string;
+}
+
+export interface RiderProfileSnapshotDto {
+  profile: RiderProfileDetailsDto | null;
+  vehicle: RiderVehicleDto | null;
+  documents: RiderDocumentDto[];
+  earnings: RiderEarningsBreakdownDto | null;
+  orders: RiderOrderEarningDto[];
+  walletTransactions: RiderWalletTxDto[];
+}
+
+export interface RiderProfileBackendContract {
+  fetchProfileSnapshot(riderId?: string): Promise<RiderProfileSnapshotDto>;
+  updateProfile(
+    patch: Partial<Pick<RiderProfileDetailsDto, 'fullName' | 'email' | 'emergencyContact' | 'languagesSpoken' | 'bloodGroup' | 'autoAcceptRides'>>
+  ): Promise<RiderProfileDetailsDto>;
+  uploadDocument(payload: {
+    key: RiderDocumentDto['key'];
+    fileName: string;
+    fileUri?: string;
+  }): Promise<RiderDocumentDto>;
+  requestWithdrawal(payload: {
+    amountInr: number;
+    destinationLabel: string;
+  }): Promise<{ transaction: RiderWalletTxDto; walletBalanceInr: number }>;
+  submitSupportTicket(payload: {
+    issueType: string;
+    txnId: string;
+    amountInr: string;
+    description: string;
+    attachmentName?: string;
+  }): Promise<{ ticketId: string; createdAtLabel: string }>;
+}
+
+export const riderProfileService: RiderProfileBackendContract = {
+  async fetchProfileSnapshot(riderId) {
+    const query = riderId ? `?riderId=${encodeURIComponent(riderId)}` : '';
+    return requestJson<RiderProfileSnapshotDto>(`/rider/profile${query}`, {
+      method: 'GET',
+    });
+  },
+  async updateProfile(patch) {
+    return requestJson<RiderProfileDetailsDto>('/rider/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+  async uploadDocument(payload) {
+    return requestJson<RiderDocumentDto>('/rider/documents', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async requestWithdrawal(payload) {
+    return requestJson<{ transaction: RiderWalletTxDto; walletBalanceInr: number }>(
+      '/rider/wallet/withdraw',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+  async submitSupportTicket(payload) {
+    return requestJson<{ ticketId: string; createdAtLabel: string }>(
+      '/rider/support/tickets',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+};

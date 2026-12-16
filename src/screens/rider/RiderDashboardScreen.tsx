@@ -1,36 +1,42 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import React, { useState } from 'react';
+import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+
 import { PrimaryButton, ScreenContainer } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
+import { useRiderProfile } from '@/hooks/RiderProfileContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { MainTabParamList } from '@/types';
 
 type Props = BottomTabScreenProps<MainTabParamList, 'HomeTab'>;
 
+/**
+ * Lightweight Home summary stub inside `rider/profile` linking to My Earnings & Profile.
+ * Full Rider Dashboard and My Rides live strictly in `rider/dashboard`.
+ */
 export function RiderDashboardScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
   const { user } = useAppState();
-  const [isOnline, setIsOnline] = useState(true);
+  const {
+    todayEarningsInr,
+    completedRidesToday,
+    walletBalanceInr,
+    backendError,
+    reloadProfile,
+  } = useRiderProfile();
 
   return (
     <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top']}>
       <View style={[styles.header, { paddingHorizontal: horizontalPadding }]}>
         <View>
-          <Text style={styles.greeting}>Good morning</Text>
-          <Text style={styles.name}>{user.fullName || 'Rider Captain'}</Text>
+          <Text style={styles.greeting}>Captain Account</Text>
+          <Text style={styles.name}>{user.fullName || 'Rider Account'}</Text>
         </View>
-        <Pressable
-          onPress={() => setIsOnline((value) => !value)}
-          style={[styles.statusPill, isOnline ? styles.statusOnline : styles.statusOffline]}
-        >
-          <View style={[styles.statusDot, isOnline && styles.statusDotOnline]} />
-          <Text style={[styles.statusText, isOnline && styles.statusTextOnline]}>
-            {isOnline ? 'ONLINE' : 'OFFLINE'}
-          </Text>
-        </Pressable>
+        <View style={styles.branchChip}>
+          <Text style={styles.branchChipText}>Earnings & Profile</Text>
+        </View>
       </View>
 
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
@@ -38,166 +44,180 @@ export function RiderDashboardScreen({ navigation }: Props) {
           <View style={styles.earningsTop}>
             <View>
               <Text style={styles.earningsLabel}>Today&apos;s earnings</Text>
-              <Text style={styles.earningsAmount}>₹1,248</Text>
+              <Text style={styles.earningsAmount}>
+                {todayEarningsInr === null
+                  ? '—'
+                  : `₹${todayEarningsInr.toLocaleString('en-IN')}`}
+              </Text>
             </View>
-            <View style={styles.earnedBadge}>
-              <Ionicons name="trending-up" size={14} color="#166534" />
-              <Text style={styles.earnedBadgeText}>+18%</Text>
-            </View>
+            <Pressable onPress={() => navigation.navigate('EarningsTab')}>
+              <View style={styles.earnedBadge}>
+                <Text style={styles.earnedBadgeText}>Open Earnings →</Text>
+              </View>
+            </Pressable>
           </View>
           <View style={styles.metricRow}>
             <View style={styles.metric}>
-              <Text style={styles.metricValue}>12</Text>
-              <Text style={styles.metricLabel}>Trips</Text>
+              <Text style={styles.metricValue}>
+                {completedRidesToday === null ? '—' : completedRidesToday}
+              </Text>
+              <Text style={styles.metricLabel}>Completed Today</Text>
             </View>
             <View style={styles.metricDivider} />
             <View style={styles.metric}>
-              <Text style={styles.metricValue}>42 km</Text>
-              <Text style={styles.metricLabel}>Distance</Text>
-            </View>
-            <View style={styles.metricDivider} />
-            <View style={styles.metric}>
-              <Text style={styles.metricValue}>₹104</Text>
-              <Text style={styles.metricLabel}>Avg / trip</Text>
+              <Text style={styles.metricValue}>
+                {walletBalanceInr === null
+                  ? '—'
+                  : `₹${walletBalanceInr.toLocaleString('en-IN')}`}
+              </Text>
+              <Text style={styles.metricLabel}>Wallet</Text>
             </View>
           </View>
         </View>
 
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Next ride</Text>
-          <Pressable onPress={() => navigation.navigate('EarningsTab')}>
-            <Text style={styles.viewAll}>View earnings</Text>
-          </Pressable>
+        <View style={styles.noticeCard}>
+          <Ionicons name="information-circle-outline" size={20} color={COLORS.brandGoldText} />
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={styles.noticeTitle}>
+              {backendError ? 'Backend Sync Pending' : 'Profile & Earnings Ready'}
+            </Text>
+            <Text style={styles.noticeSub}>
+              {backendError ||
+                'Manage your daily/monthly earnings, wallet ledger, vehicle details, KYC verification, and settings from the tabs below.'}
+            </Text>
+          </View>
         </View>
 
-        {isOnline ? (
-          <View style={styles.requestCard}>
-            <View style={styles.requestTop}>
-              <View style={styles.vehicleIcon}>
-                <Ionicons name="bicycle" size={22} color={COLORS.textPrimary} />
-              </View>
-              <View style={styles.requestInfo}>
-                <Text style={styles.requestDistance}>2.4 km away</Text>
-                <Text style={styles.requestAmount}>₹248</Text>
-              </View>
-              <View style={styles.cashBadge}>
-                <Text style={styles.cashBadgeText}>Cash</Text>
-              </View>
-            </View>
-            <View style={styles.routeRow}>
-              <View style={styles.routeMarkerColumn}>
-                <View style={styles.pickupDot} />
-                <View style={styles.routeLine} />
-                <View style={styles.dropDot} />
-              </View>
-              <View style={styles.routeTextColumn}>
-                <Text style={styles.routeLabel}>PICKUP</Text>
-                <Text style={styles.routeAddress}>Hitech City Metro Station</Text>
-                <Text style={[styles.routeLabel, { marginTop: 10 }]}>DROP</Text>
-                <Text style={styles.routeAddress}>Inorbit Mall Road</Text>
-              </View>
-            </View>
-            <View style={styles.requestActions}>
-              <Pressable style={styles.declineButton}>
-                <Text style={styles.declineText}>Decline</Text>
-              </Pressable>
-              <PrimaryButton
-                label="Accept ride"
-                onPress={() => undefined}
-                style={styles.acceptButton}
-              />
-            </View>
-          </View>
-        ) : (
-          <View style={styles.offlineCard}>
-            <Ionicons name="moon-outline" size={28} color={COLORS.textMuted} />
-            <Text style={styles.offlineTitle}>You are offline</Text>
-            <Text style={styles.offlineText}>Go online to receive ride requests.</Text>
-            <PrimaryButton
-              label="Go online"
-              onPress={() => setIsOnline(true)}
-              style={styles.goOnlineButton}
-            />
-          </View>
-        )}
-
-        <Text style={styles.sectionTitle}>Quick actions</Text>
-        <View style={styles.quickGrid}>
-          {[
-            { icon: 'wallet-outline' as const, label: 'Wallet', tab: 'EarningsTab' as const },
-            { icon: 'map-outline' as const, label: 'Trip history', tab: 'EarningsTab' as const },
-            { icon: 'gift-outline' as const, label: 'Rewards', tab: 'EarningsTab' as const },
-            { icon: 'person-outline' as const, label: 'Profile', tab: 'ProfileTab' as const },
-          ].map((item) => (
-            <Pressable
-              key={item.label}
-              style={styles.quickAction}
-              onPress={() => navigation.navigate(item.tab)}
-            >
-              <View style={styles.quickIcon}>
-                <Ionicons name={item.icon} size={20} color={COLORS.textPrimary} />
-              </View>
-              <Text style={styles.quickLabel}>{item.label}</Text>
-            </Pressable>
-          ))}
-        </View>
+        <PrimaryButton
+          label="Open My Earnings & Wallet"
+          onPress={() => navigation.navigate('EarningsTab')}
+        />
+        <PrimaryButton
+          label="Open Rider Profile & KYC"
+          variant="secondary"
+          onPress={() => navigation.navigate('ProfileTab')}
+        />
+        <PrimaryButton
+          label="Retry Backend Sync"
+          variant="secondary"
+          onPress={() => void reloadProfile()}
+        />
       </View>
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 18, paddingBottom: 14 },
-  greeting: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 13, color: COLORS.textMuted },
-  name: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 20, color: COLORS.textPrimary },
-  statusPill: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: RADII.pill, borderWidth: 1, paddingHorizontal: 12, height: 38 },
-  statusOnline: { backgroundColor: '#EAF8EF', borderColor: '#B9E7C8' },
-  statusOffline: { backgroundColor: COLORS.surfaceMuted, borderColor: COLORS.borderLight },
-  statusDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.textPlaceholder },
-  statusDotOnline: { backgroundColor: COLORS.successGreen },
-  statusText: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 11, color: COLORS.textMuted },
-  statusTextOnline: { color: '#166534' },
-  content: { gap: 14, paddingBottom: 28 },
-  earningsCard: { backgroundColor: COLORS.textPrimary, borderRadius: 18, padding: 18 },
-  earningsTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  earningsLabel: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 13, color: '#D1D5DB' },
-  earningsAmount: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 34, color: COLORS.brandYellow, marginTop: 2 },
-  earnedBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#DCFCE7', borderRadius: RADII.pill, paddingHorizontal: 9, paddingVertical: 5 },
-  earnedBadgeText: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 11, color: '#166534' },
-  metricRow: { flexDirection: 'row', alignItems: 'center', marginTop: 16, borderTopWidth: 1, borderTopColor: '#454545', paddingTop: 14 },
-  metric: { flex: 1, alignItems: 'center' },
-  metricValue: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 16, color: COLORS.white },
-  metricLabel: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11, color: '#C7C7C7' },
-  metricDivider: { width: 1, height: 34, backgroundColor: '#454545' },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
-  sectionTitle: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 17, color: COLORS.textPrimary },
-  viewAll: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 12, color: COLORS.brandGoldText },
-  requestCard: { backgroundColor: COLORS.white, borderRadius: 18, borderWidth: 1, borderColor: COLORS.borderLight, padding: 16 },
-  requestTop: { flexDirection: 'row', alignItems: 'center' },
-  vehicleIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: COLORS.brandYellow, alignItems: 'center', justifyContent: 'center' },
-  requestInfo: { flex: 1, marginLeft: 10 },
-  requestDistance: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 12, color: COLORS.textMuted },
-  requestAmount: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 20, color: COLORS.textPrimary },
-  cashBadge: { backgroundColor: COLORS.creamTag, borderRadius: RADII.pill, paddingHorizontal: 10, paddingVertical: 5 },
-  cashBadgeText: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 11, color: COLORS.brandGoldText },
-  routeRow: { flexDirection: 'row', marginTop: 14 },
-  routeMarkerColumn: { width: 20, alignItems: 'center' },
-  pickupDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: COLORS.successGreen },
-  routeLine: { width: 2, flex: 1, minHeight: 32, backgroundColor: COLORS.borderLight, marginVertical: 3 },
-  dropDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: COLORS.brandYellow },
-  routeTextColumn: { flex: 1, paddingLeft: 8 },
-  routeLabel: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 9, letterSpacing: 0.5, color: COLORS.textPlaceholder },
-  routeAddress: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 13, color: COLORS.textPrimary, marginTop: 2 },
-  requestActions: { flexDirection: 'row', gap: 10, marginTop: 16 },
-  declineButton: { flex: 1, height: 48, borderRadius: 12, borderWidth: 1, borderColor: COLORS.borderLight, alignItems: 'center', justifyContent: 'center' },
-  declineText: { fontFamily: FONT_FAMILIES.poppinsSemiBold, fontSize: 13, color: COLORS.textMuted },
-  acceptButton: { flex: 1.5, minHeight: 48, borderRadius: 12 },
-  offlineCard: { alignItems: 'center', backgroundColor: COLORS.white, borderRadius: 18, borderWidth: 1, borderColor: COLORS.borderLight, padding: 22 },
-  offlineTitle: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 16, color: COLORS.textPrimary, marginTop: 8 },
-  offlineText: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 12, color: COLORS.textMuted, marginBottom: 12 },
-  goOnlineButton: { width: '100%', minHeight: 48, borderRadius: 12 },
-  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  quickAction: { width: '23%', minWidth: 72, alignItems: 'center', backgroundColor: COLORS.white, borderRadius: 14, borderWidth: 1, borderColor: COLORS.borderLight, paddingVertical: 12 },
-  quickIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.creamTag, alignItems: 'center', justifyContent: 'center' },
-  quickLabel: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 10, color: COLORS.textPrimary, marginTop: 6, textAlign: 'center' },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 72,
+    paddingVertical: 14,
+    backgroundColor: COLORS.white,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderSubtle,
+  },
+  greeting: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    color: COLORS.textMuted,
+  },
+  name: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 18,
+    color: COLORS.textPrimary,
+  },
+  branchChip: {
+    backgroundColor: COLORS.creamTag,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  branchChipText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11,
+    color: COLORS.brandGoldText,
+  },
+  content: {
+    paddingTop: 16,
+    paddingBottom: 28,
+    gap: 12,
+  },
+  earningsCard: {
+    backgroundColor: COLORS.textPrimary,
+    borderRadius: RADII.lg,
+    padding: 18,
+    gap: 14,
+  },
+  earningsTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  earningsLabel: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    color: '#D1D5DB',
+  },
+  earningsAmount: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 28,
+    color: COLORS.brandYellow,
+  },
+  earnedBadge: {
+    backgroundColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  earnedBadgeText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 11.5,
+    color: COLORS.textPrimary,
+  },
+  metricRow: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.14)',
+    paddingTop: 12,
+  },
+  metric: {
+    flex: 1,
+  },
+  metricDivider: {
+    width: 1,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    marginHorizontal: 12,
+  },
+  metricValue: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 16,
+    color: COLORS.white,
+  },
+  metricLabel: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11,
+    color: '#9CA3AF',
+  },
+  noticeCard: {
+    flexDirection: 'row',
+    gap: 10,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.md,
+    padding: 14,
+  },
+  noticeTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  noticeSub: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
+  },
 });

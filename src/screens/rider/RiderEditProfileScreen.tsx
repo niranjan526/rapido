@@ -9,6 +9,7 @@ import {
   PrimaryButton,
   ScreenContainer,
   TextField,
+  showMobileToast,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useRiderProfile } from '@/hooks/RiderProfileContext';
@@ -22,17 +23,20 @@ const DEFAULT_AVATAR = require('../../../assets/images/captain-lalith.png');
 
 export function RiderEditProfileScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { profile, updateProfile, updateProfilePhoto } = useRiderProfile();
+  const {
+    profile,
+    isSyncing,
+    backendError,
+    updateProfile,
+    updateProfilePhoto,
+  } = useRiderProfile();
 
   const [fullName, setFullName] = useState(profile.fullName);
-  const [phone, setPhone] = useState(profile.phone);
   const [email, setEmail] = useState(profile.email);
-  const [gender, setGender] = useState(profile.gender);
-  const [dob, setDob] = useState(profile.dob);
   const [languagesSpoken, setLanguagesSpoken] = useState(profile.languagesSpoken);
   const [emergencyContact, setEmergencyContact] = useState(profile.emergencyContact);
+  const [bloodGroup, setBloodGroup] = useState(profile.bloodGroup);
   const [error, setError] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState(false);
 
   const handlePickPhoto = async () => {
     try {
@@ -50,26 +54,29 @@ export function RiderEditProfileScreen({ navigation }: Props) {
     }
   };
 
-  const handleSave = () => {
-    if (!fullName.trim() || !phone.trim() || !email.trim()) {
-      setError('Name, phone number, and email are required.');
+  const handleSave = async () => {
+    if (!fullName.trim() || !email.trim()) {
+      setError('Full name and email address are required.');
       return;
     }
     setError(null);
-    updateProfile({
+    const res = await updateProfile({
       fullName: fullName.trim(),
-      phone: phone.trim(),
       email: email.trim(),
-      gender: gender.trim() || 'Male',
-      dob: dob.trim() || profile.dob,
-      languagesSpoken: languagesSpoken.trim() || 'English',
-      emergencyContact: emergencyContact.trim() || profile.emergencyContact,
+      languagesSpoken: languagesSpoken.trim(),
+      emergencyContact: emergencyContact.trim(),
+      bloodGroup: bloodGroup.trim(),
     });
-    setSavedNotice(true);
-    setTimeout(() => {
-      setSavedNotice(false);
-      navigation.goBack();
-    }, 350);
+    if (!res.ok) {
+      setError(res.error ?? 'Unable to save profile updates.');
+      return;
+    }
+    showMobileToast({
+      title: 'Profile Updated',
+      message: 'Your Rider profile changes have been saved.',
+      tone: 'success',
+    });
+    navigation.goBack();
   };
 
   return (
@@ -87,6 +94,15 @@ export function RiderEditProfileScreen({ navigation }: Props) {
       />
 
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
+        {backendError ? (
+          <View style={styles.noticeCard}>
+            <Ionicons name="information-circle" size={16} color={COLORS.brandGoldText} />
+            <Text style={styles.noticeText}>
+              {backendError} Phone number & Captain ID are read-only backend fields.
+            </Text>
+          </View>
+        ) : null}
+
         <View style={styles.photoCard}>
           <Pressable onPress={() => void handlePickPhoto()} style={styles.avatarWrap}>
             <Image
@@ -99,8 +115,10 @@ export function RiderEditProfileScreen({ navigation }: Props) {
             </View>
           </Pressable>
           <View style={styles.photoCopy}>
-            <Text style={styles.photoTitle}>{profile.fullName}</Text>
-            <Text style={styles.photoSub}>{`Captain ID • ${profile.captainId}`}</Text>
+            <Text style={styles.photoTitle}>{profile.fullName || 'Rider Account'}</Text>
+            <Text style={styles.photoSub}>
+              {profile.captainId ? `Captain ID • ${profile.captainId}` : 'Captain ID pending'}
+            </Text>
             <Pressable onPress={() => void handlePickPhoto()}>
               <Text style={styles.changePhotoLink}>Change Profile Photo</Text>
             </Pressable>
@@ -116,57 +134,51 @@ export function RiderEditProfileScreen({ navigation }: Props) {
             leftIconName="person-outline"
           />
           <TextField
-            label="Registered Mobile Number"
-            value={phone}
-            onChangeText={setPhone}
-            placeholder="+91 98765 43210"
+            label="Registered Mobile (Read-Only)"
+            value={profile.phone || 'Not synced'}
+            editable={false}
             leftIconName="call-outline"
-            keyboardType="phone-pad"
           />
           <TextField
             label="Email Address"
             value={email}
             onChangeText={setEmail}
-            placeholder="captain@ultrarapido.in"
+            placeholder="Enter email address"
             leftIconName="mail-outline"
             keyboardType="email-address"
             autoCapitalize="none"
           />
           <TextField
-            label="Gender"
-            value={gender}
-            onChangeText={setGender}
-            placeholder="Male / Female / Other"
-            leftIconName="accessibility-outline"
-          />
-          <TextField
-            label="Date of Birth"
-            value={dob}
-            onChangeText={setDob}
-            placeholder="12 May, 1996"
-            leftIconName="calendar-outline"
-          />
-          <TextField
             label="Languages Spoken"
             value={languagesSpoken}
             onChangeText={setLanguagesSpoken}
-            placeholder="English, Telugu, Hindi"
-            leftIconName="language-outline"
+            placeholder="e.g. English, Hindi, Telugu"
+            leftIconName="chatbubble-outline"
           />
           <TextField
             label="Emergency Contact"
             value={emergencyContact}
             onChangeText={setEmergencyContact}
-            placeholder="+91 98480 11223"
-            leftIconName="medkit-outline"
+            placeholder="Emergency contact number"
+            leftIconName="shield-outline"
             keyboardType="phone-pad"
+          />
+          <TextField
+            label="Blood Group"
+            value={bloodGroup}
+            onChangeText={setBloodGroup}
+            placeholder="e.g. O+ve"
+            leftIconName="medkit-outline"
           />
         </View>
 
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
-        {savedNotice ? <Text style={styles.savedText}>Profile updated successfully.</Text> : null}
 
-        <PrimaryButton label="Save Profile Changes" onPress={handleSave} />
+        <PrimaryButton
+          label="Save Profile Changes"
+          loading={isSyncing}
+          onPress={() => void handleSave()}
+        />
       </View>
     </ScreenContainer>
   );
@@ -174,6 +186,22 @@ export function RiderEditProfileScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   content: { paddingTop: SPACING.lg, paddingBottom: SPACING.xxl, gap: SPACING.md },
+  noticeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+  },
+  noticeText: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+  },
   photoCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -182,14 +210,14 @@ const styles = StyleSheet.create({
     borderRadius: RADII.lg,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    padding: SPACING.lg,
-    ...SHADOWS.cardSoft,
+    padding: SPACING.md,
+    ...SHADOWS.card,
   },
-  avatarWrap: { width: 72, height: 72, borderRadius: 36, position: 'relative' },
+  avatarWrap: { width: 70, height: 70, position: 'relative' },
   avatarImg: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 36,
+    width: 70,
+    height: 70,
+    borderRadius: 35,
     borderWidth: 2,
     borderColor: COLORS.brandYellow,
   },
@@ -208,22 +236,25 @@ const styles = StyleSheet.create({
   },
   photoCopy: { flex: 1, gap: 2 },
   photoTitle: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 16, color: COLORS.textPrimary },
-  photoSub: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 12, color: COLORS.textMuted },
+  photoSub: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11.5, color: COLORS.textMuted },
   changePhotoLink: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
     fontSize: 12.5,
     color: COLORS.brandGoldText,
-    marginTop: 4,
+    marginTop: 2,
   },
   formCard: {
     backgroundColor: COLORS.white,
     borderRadius: RADII.lg,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    padding: SPACING.lg,
+    padding: SPACING.md,
     gap: SPACING.md,
-    ...SHADOWS.cardSoft,
   },
-  errorText: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 12.5, color: COLORS.dangerRed },
-  savedText: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 12.5, color: COLORS.successGreen },
+  errorText: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 12.5,
+    color: COLORS.dangerRed,
+    textAlign: 'center',
+  },
 });

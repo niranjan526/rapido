@@ -38,13 +38,18 @@ const PERKS = [
 
 export function RiderIncentivesScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { accessFeeActive, activateAccessFee, incentivesEarnedInr, profile } =
-    useRiderProfile();
+  const {
+    incentivesEarnedInr,
+    completedRidesToday,
+    completedRidesTotal,
+    profile,
+    backendError,
+  } = useRiderProfile();
   const [tab, setTab] = useState<'Daily' | 'Weekly' | 'Perks'>('Daily');
 
   const handleRefer = async () => {
     await Share.share({
-      message: `Join Ultra Rapido as a Rider Captain using my code ${profile.captainId} and earn ₹900 bonus on your first 25 rides!`,
+      message: `Join Ultra Rapido as a Rider Captain${profile.captainId ? ` using code ${profile.captainId}` : ''}.`,
     });
   };
 
@@ -61,9 +66,13 @@ export function RiderIncentivesScreen({ navigation }: Props) {
         <View style={styles.heroCard}>
           <View>
             <Text style={styles.heroLabel}>INCENTIVES EARNED (THIS MONTH)</Text>
-            <Text style={styles.heroValue}>{`₹${incentivesEarnedInr.toLocaleString('en-IN')}`}</Text>
+            <Text style={styles.heroValue}>
+              {incentivesEarnedInr === null
+                ? '—'
+                : `₹${incentivesEarnedInr.toLocaleString('en-IN')}`}
+            </Text>
           </View>
-          <StatusBadge label="Tier 1 Captain" variant="upcoming" />
+          <StatusBadge label={profile.accountStatus || 'Pending'} variant="upcoming" />
         </View>
 
         <View style={styles.tabRow}>
@@ -82,46 +91,24 @@ export function RiderIncentivesScreen({ navigation }: Props) {
         </View>
 
         {tab === 'Daily' ? (
-          <>
-            <View style={styles.card}>
-              <View style={styles.cardTop}>
-                <View style={styles.iconBadge}>
-                  <Ionicons name="flash" size={20} color={COLORS.brandGoldText} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.cardTitle}>₹0 Commission Access Pass</Text>
-                  <Text style={styles.cardSub}>
-                    Keep 100% of your eligible ride fares today for a ₹29 daily pass.
-                  </Text>
-                </View>
-                <StatusBadge
-                  label={accessFeeActive ? 'ACTIVE' : '₹29 / DAY'}
-                  variant={accessFeeActive ? 'promo' : 'pending'}
-                />
+          <View style={styles.card}>
+            <View style={styles.cardTop}>
+              <View style={styles.iconBadge}>
+                <Ionicons name="trophy-outline" size={20} color={COLORS.brandGoldText} />
               </View>
-              <PrimaryButton
-                label={accessFeeActive ? 'Access Pass Activated' : 'Activate ₹0 Commission'}
-                onPress={activateAccessFee}
-                disabled={accessFeeActive}
-              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardTitle}>Daily Ride Milestones</Text>
+                <Text style={styles.cardSub}>
+                  {backendError
+                    ? 'Live milestone targets require a connected incentive backend.'
+                    : `Completed rides today: ${completedRidesToday ?? 0}`}
+                </Text>
+              </View>
+              <Text style={styles.progressText}>
+                {completedRidesToday === null ? '—' : completedRidesToday}
+              </Text>
             </View>
-
-            <View style={styles.card}>
-              <View style={styles.cardTop}>
-                <View style={styles.iconBadge}>
-                  <Ionicons name="trophy-outline" size={20} color={COLORS.brandGoldText} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.cardTitle}>Daily Ride Milestone</Text>
-                  <Text style={styles.cardSub}>Complete 15 trips today to unlock ₹300 bonus.</Text>
-                </View>
-                <Text style={styles.progressText}>12 / 15</Text>
-              </View>
-              <View style={styles.track}>
-                <View style={[styles.fill, { width: '80%' }]} />
-              </View>
-            </View>
-          </>
+          </View>
         ) : null}
 
         {tab === 'Weekly' ? (
@@ -131,15 +118,16 @@ export function RiderIncentivesScreen({ navigation }: Props) {
                 <Ionicons name="medal-outline" size={20} color={COLORS.brandGoldText} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.cardTitle}>Weekly Ultra Pass Streak</Text>
+                <Text style={styles.cardTitle}>Weekly Ultra Pass & Ride Streak</Text>
                 <Text style={styles.cardSub}>
-                  Complete 100 trips or 25 Ultra Pass commutes this week for ₹1,000 bonus.
+                  {backendError
+                    ? 'Weekly incentive tiers will sync once connected to backend rewards.'
+                    : `Total verified trips: ${completedRidesTotal ?? 0}`}
                 </Text>
               </View>
-              <Text style={styles.progressText}>86 / 100</Text>
-            </View>
-            <View style={styles.track}>
-              <View style={[styles.fill, { width: '86%' }]} />
+              <Text style={styles.progressText}>
+                {completedRidesTotal === null ? '—' : completedRidesTotal}
+              </Text>
             </View>
           </View>
         ) : null}
@@ -165,9 +153,11 @@ export function RiderIncentivesScreen({ navigation }: Props) {
 
         <View style={styles.referCard}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.referTitle}>Refer a Captain & Earn ₹900</Text>
+            <Text style={styles.referTitle}>Refer a Captain</Text>
             <Text style={styles.referSub}>
-              {`Share referral code ${profile.captainId} with fellow riders.`}
+              {profile.captainId
+                ? `Share referral code ${profile.captainId} with fellow riders.`
+                : 'Referral code becomes active once Captain ID is synced.'}
             </Text>
           </View>
           <PrimaryButton
