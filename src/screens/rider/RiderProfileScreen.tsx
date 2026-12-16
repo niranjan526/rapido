@@ -8,20 +8,14 @@ import {
   Image,
   Pressable,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from 'react-native';
 
-import {
-  BottomSheetModal,
-  PrimaryButton,
-  ScreenContainer,
-  showMobileToast,
-} from '@/components';
-import { COLORS, FONT_FAMILIES, RADII } from '@/constants/theme';
+import { BottomSheetModal, PrimaryButton, ScreenContainer } from '@/components';
+import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
-import { REQUIRED_KYC_DOCUMENTS, useRiderProfile } from '@/hooks/RiderProfileContext';
+import { useRiderProfile } from '@/hooks/RiderProfileContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { MainTabParamList, RootStackParamList } from '@/types';
 
@@ -32,204 +26,93 @@ type Props = CompositeScreenProps<
 
 const DEFAULT_AVATAR = require('../../../assets/images/captain-lalith.png');
 
+/**
+ * Clean, beginner-friendly list-based Rider Profile screen:
+ * 7 simple menu items (My Profile, My Earnings, Wallet, Vehicle Details, KYC & Documents, Settings, Logout).
+ */
 export function RiderProfileScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
   const { signOutCustomer } = useAppState();
-  const {
-    profile,
-    vehicle,
-    documents,
-    walletBalanceInr,
-    isLoading,
-    isSyncing,
-    backendError,
-    reloadProfile,
-    updateProfile,
-  } = useRiderProfile();
+  const { profile, isLoading, reloadProfile } = useRiderProfile();
   const [signOutModalVisible, setSignOutModalVisible] = useState(false);
-
-  const verifiedCount = documents.filter((d) => d.status === 'verified').length;
-  const totalDocs = REQUIRED_KYC_DOCUMENTS.length;
 
   const menuItems = [
     {
       icon: 'person-outline' as const,
-      label: 'Personal Information & Edit Profile',
-      value: profile.languagesSpoken
-        ? profile.languagesSpoken.split(',')[0]
-        : 'Manage',
+      label: 'My Profile',
       onPress: () => navigation.navigate('RiderEditProfile'),
     },
     {
+      icon: 'cash-outline' as const,
+      label: 'My Earnings',
+      onPress: () =>
+        navigation.navigate('RiderEarnings', { initialTab: 'earnings' }),
+    },
+    {
+      icon: 'wallet-outline' as const,
+      label: 'Wallet',
+      onPress: () => navigation.navigate('RiderEarnings', { initialTab: 'wallet' }),
+    },
+    {
       icon: 'bicycle-outline' as const,
-      label: 'Vehicle Information',
-      value: vehicle
-        ? `${vehicle.vehicleLabel} • ${vehicle.vehicleNumber}`
-        : 'Sync pending',
+      label: 'Vehicle Details',
       onPress: () => navigation.navigate('RiderVehicleInfo'),
     },
     {
       icon: 'document-text-outline' as const,
-      label: 'KYC & Document Verification',
-      value: documents.length > 0 ? `${verifiedCount}/${totalDocs} Verified` : 'Sync pending',
+      label: 'KYC & Documents',
       onPress: () => navigation.navigate('RiderDocuments'),
     },
     {
-      icon: 'card-outline' as const,
-      label: 'Captain ID Card',
-      value: profile.captainId || 'Pending',
-      onPress: () => navigation.navigate('RiderIdCard'),
-    },
-    {
-      icon: 'wallet-outline' as const,
-      label: 'My Earnings & Wallet',
-      value:
-        walletBalanceInr === null
-          ? '—'
-          : `₹${walletBalanceInr.toLocaleString('en-IN')}`,
-      onPress: () => navigation.navigate('EarningsTab'),
-    },
-    {
-      icon: 'gift-outline' as const,
-      label: 'Incentives & Captain Perks',
-      value: 'View',
-      onPress: () => navigation.navigate('RiderIncentives'),
-    },
-    {
-      icon: 'notifications-outline' as const,
-      label: 'Notification Preferences',
-      value: '',
-      onPress: () => navigation.navigate('NotificationSettings'),
-    },
-    {
       icon: 'settings-outline' as const,
-      label: 'Account Settings',
-      value: '',
+      label: 'Settings',
       onPress: () => navigation.navigate('RiderSettings'),
     },
     {
-      icon: 'headset-outline' as const,
-      label: 'Help & Support',
-      value: 'Help Desk',
-      onPress: () => navigation.navigate('RiderSupportHub'),
+      icon: 'log-out-outline' as const,
+      label: 'Logout',
+      danger: true,
+      onPress: () => setSignOutModalVisible(true),
     },
   ];
-
-  const handleToggleAutoAccept = async (next: boolean) => {
-    const res = await updateProfile({ autoAcceptRides: next });
-    if (!res.ok) {
-      showMobileToast({
-        title: 'Preference Sync Failed',
-        message: res.error ?? 'Backend service is required to save preferences.',
-        tone: 'warning',
-      });
-    }
-  };
 
   return (
     <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top']}>
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
         <View style={styles.topRow}>
-          <Text style={styles.title}>Rider Profile</Text>
+          <Text style={styles.title}>Profile</Text>
           <Pressable
             onPress={() => void reloadProfile()}
-            style={styles.syncPill}
+            style={styles.refreshBtn}
             accessibilityLabel="Refresh profile"
           >
-            <Ionicons name="refresh" size={14} color={COLORS.textPrimary} />
-            <Text style={styles.syncPillText}>Sync</Text>
+            <Ionicons name="refresh" size={16} color={COLORS.textPrimary} />
           </Pressable>
         </View>
-
-        {isLoading ? (
-          <View style={styles.noticeRow}>
-            <ActivityIndicator size="small" color={COLORS.brandGoldText} />
-            <Text style={styles.noticeText}>Loading rider profile from backend...</Text>
-          </View>
-        ) : backendError ? (
-          <View style={styles.backendCard}>
-            <Ionicons name="cloud-offline-outline" size={18} color={COLORS.brandGoldText} />
-            <Text style={styles.backendText}>{backendError}</Text>
-          </View>
-        ) : null}
 
         <View style={styles.profileCard}>
-          <Pressable
-            onPress={() => navigation.navigate('RiderEditProfile')}
-            style={styles.avatar}
-          >
-            <Image
-              source={profile.avatarUri ? { uri: profile.avatarUri } : DEFAULT_AVATAR}
-              style={styles.avatarImage}
-              resizeMode="cover"
-            />
-          </Pressable>
+          <Image
+            source={profile.avatarUri ? { uri: profile.avatarUri } : DEFAULT_AVATAR}
+            style={styles.avatarImage}
+            resizeMode="cover"
+          />
           <View style={styles.profileCopy}>
             <Text style={styles.profileName}>
-              {profile.fullName || 'Rider Account'}
+              {profile.fullName || 'Rider'}
             </Text>
             <Text style={styles.profilePhone}>
-              {profile.phone || 'Phone not synced'}
+              {profile.phone || profile.email || 'Signed in'}
             </Text>
-            <Text style={styles.profileEmail} numberOfLines={1}>
-              {profile.email || 'Email not synced'}
-            </Text>
-            <View style={styles.ratingRow}>
-              <Ionicons name="star" size={13} color="#F59E0B" />
-              <Text style={styles.ratingText}>
-                {profile.rating !== null ? profile.rating.toFixed(2) : '—'}
-              </Text>
-              <Text style={styles.ratingTrips}>
-                {profile.ordersCount !== null
-                  ? `• ${profile.ordersCount} trips`
-                  : '• Trips sync pending'}
-              </Text>
-            </View>
+            {profile.rating !== null ? (
+              <View style={styles.ratingRow}>
+                <Ionicons name="star" size={13} color="#F59E0B" />
+                <Text style={styles.ratingText}>{profile.rating.toFixed(1)}</Text>
+              </View>
+            ) : null}
           </View>
-          <Pressable
-            onPress={() => navigation.navigate('RiderEditProfile')}
-            style={styles.editButton}
-          >
-            <Text style={styles.editText}>Edit</Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.statusCard}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.statusLabel}>Account Status</Text>
-            <Text style={styles.statusValue}>
-              {profile.captainId
-                ? `${profile.accountStatus} • ${profile.captainId}`
-                : profile.accountStatus}
-            </Text>
-          </View>
-          <View style={styles.statusPill}>
-            <View
-              style={[
-                styles.statusDot,
-                backendError && { backgroundColor: COLORS.brandGoldText },
-              ]}
-            />
-            <Text style={styles.statusPillText}>
-              {backendError ? 'Pending' : profile.accountStatus}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.prefCard}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.prefTitle}>Auto Accept Matching Rides</Text>
-            <Text style={styles.prefSub}>
-              Requires active backend dispatch preferences
-            </Text>
-          </View>
-          <Switch
-            value={profile.autoAcceptRides}
-            disabled={isSyncing}
-            onValueChange={(val) => void handleToggleAutoAccept(val)}
-            trackColor={{ false: '#CBD5E1', true: COLORS.brandYellow }}
-            thumbColor={COLORS.textPrimary}
-          />
+          {isLoading ? (
+            <ActivityIndicator size="small" color={COLORS.brandGoldText} />
+          ) : null}
         </View>
 
         <View style={styles.menuCard}>
@@ -243,35 +126,39 @@ export function RiderProfileScreen({ navigation }: Props) {
                 pressed && styles.pressed,
               ]}
             >
-              <View style={styles.menuIcon}>
-                <Ionicons name={item.icon} size={18} color={COLORS.textPrimary} />
+              <View
+                style={[
+                  styles.menuIcon,
+                  item.danger && { backgroundColor: '#FEE2E2' },
+                ]}
+              >
+                <Ionicons
+                  name={item.icon}
+                  size={19}
+                  color={item.danger ? COLORS.dangerRed : COLORS.textPrimary}
+                />
               </View>
-              <Text style={styles.menuLabel}>{item.label}</Text>
-              {item.value ? (
-                <Text style={styles.menuValue} numberOfLines={1}>
-                  {item.value}
-                </Text>
-              ) : null}
-              <Ionicons name="chevron-forward" size={16} color={COLORS.textPlaceholder} />
+              <Text
+                style={[
+                  styles.menuLabel,
+                  item.danger && { color: COLORS.dangerRed },
+                ]}
+              >
+                {item.label}
+              </Text>
+              <Ionicons name="chevron-forward" size={17} color={COLORS.textMuted} />
             </Pressable>
           ))}
         </View>
-
-        <PrimaryButton
-          label="Sign out"
-          variant="secondary"
-          onPress={() => setSignOutModalVisible(true)}
-          style={styles.signOutButton}
-        />
       </View>
 
       <BottomSheetModal
         visible={signOutModalVisible}
         onClose={() => setSignOutModalVisible(false)}
-        title="Sign out"
+        title="Logout"
       >
         <Text style={styles.modalText}>
-          Are you sure you want to sign out of your rider account?
+          Are you sure you want to log out of your rider account?
         </Text>
         <View style={styles.modalActions}>
           <PrimaryButton
@@ -281,7 +168,7 @@ export function RiderProfileScreen({ navigation }: Props) {
             style={styles.modalButton}
           />
           <PrimaryButton
-            label="Sign out"
+            label="Logout"
             onPress={() => {
               setSignOutModalVisible(false);
               void signOutCustomer();
@@ -295,59 +182,22 @@ export function RiderProfileScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  content: { flex: 1, paddingTop: 18, paddingBottom: 28, gap: 14 },
+  content: { flex: 1, paddingTop: SPACING.md, paddingBottom: SPACING.xxl, gap: SPACING.md },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  title: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 23, color: COLORS.textPrimary },
-  syncPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+  title: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 22, color: COLORS.textPrimary },
+  refreshBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  syncPillText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 11.5,
-    color: COLORS.textPrimary,
-  },
-  noticeRow: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: COLORS.white,
-    borderRadius: RADII.md,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    padding: 12,
-  },
-  noticeText: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
-    color: COLORS.textSecondary,
-  },
-  backendCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: COLORS.brandYellow,
-    borderRadius: RADII.md,
-    padding: 12,
-  },
-  backendText: {
-    flex: 1,
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11.5,
-    color: COLORS.textSecondary,
+    justifyContent: 'center',
   },
   profileCard: {
     flexDirection: 'row',
@@ -355,20 +205,18 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    borderRadius: 18,
+    borderRadius: RADII.lg,
     padding: 16,
   },
-  avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+  avatarImage: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     backgroundColor: COLORS.creamTag,
     borderWidth: 2,
     borderColor: COLORS.brandYellow,
-    overflow: 'hidden',
   },
-  avatarImage: { width: '100%', height: '100%' },
-  profileCopy: { flex: 1, marginHorizontal: 12 },
+  profileCopy: { flex: 1, marginLeft: 12 },
   profileName: {
     fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 16,
@@ -376,140 +224,47 @@ const styles = StyleSheet.create({
   },
   profilePhone: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
+    fontSize: 12.5,
     color: COLORS.textMuted,
   },
-  profileEmail: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11,
-    color: COLORS.textSecondary,
-  },
-  ratingRow: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
+  ratingRow: { flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 4 },
   ratingText: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 12,
+    fontSize: 12.5,
     color: COLORS.textPrimary,
-    marginLeft: 4,
-  },
-  ratingTrips: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11.5,
-    color: COLORS.textMuted,
-    marginLeft: 4,
-  },
-  editButton: {
-    backgroundColor: COLORS.brandYellow,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-  },
-  editText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 12,
-    color: COLORS.textPrimary,
-  },
-  statusCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  statusLabel: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11.5,
-    color: COLORS.textMuted,
-  },
-  statusValue: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 13.5,
-    color: COLORS.textPrimary,
-  },
-  statusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFBEB',
-    borderRadius: RADII.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    gap: 5,
-  },
-  statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: COLORS.successGreen,
-  },
-  statusPillText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 11.5,
-    color: COLORS.textPrimary,
-  },
-  prefCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  prefTitle: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 13.5,
-    color: COLORS.textPrimary,
-  },
-  prefSub: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11,
-    color: COLORS.textMuted,
   },
   menuCard: {
     backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    borderRadius: 16,
+    borderRadius: RADII.lg,
     overflow: 'hidden',
   },
   menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 14,
+    paddingVertical: 15,
+    gap: 12,
   },
-  menuDivider: { borderBottomWidth: 1, borderBottomColor: '#F3F4F6' },
+  menuDivider: { borderBottomWidth: 1, borderBottomColor: COLORS.borderSubtle },
   menuIcon: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     borderRadius: 10,
     backgroundColor: COLORS.creamTag,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
   },
   menuLabel: {
     flex: 1,
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 13.5,
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 14,
     color: COLORS.textPrimary,
   },
-  menuValue: {
-    maxWidth: 125,
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11.5,
-    color: COLORS.textMuted,
-    marginRight: 6,
-  },
-  signOutButton: { marginTop: 4 },
   modalText: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 14,
+    fontSize: 13.5,
     color: COLORS.textSecondary,
     lineHeight: 20,
     marginBottom: 18,

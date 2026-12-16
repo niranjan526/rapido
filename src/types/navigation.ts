@@ -34,6 +34,7 @@ export type AuthStackParamList = {
 export type MainTabParamList = {
   HomeTab: undefined;
   TripsTab: undefined;
+  MyRidesTab: undefined;
   PassesTab: undefined;
   WalletTab: undefined;
   EarningsTab: undefined;
@@ -196,6 +197,7 @@ export type RootStackParamList = {
   EmergencyAlert: { mode?: 'standard' | 'direct' };
 
   // Rider Earnings & Profile
+  RiderEarnings: { initialTab?: 'earnings' | 'wallet' } | undefined;
   RiderAllOrders: { initialVehicle?: 'All' | 'Bike' | 'Auto' | 'Cab' } | undefined;
   RiderRateCard: undefined;
   RiderEarningsGuide: undefined;

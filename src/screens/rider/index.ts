@@ -7,6 +7,7 @@ export * from './RiderEditProfileScreen';
 export * from './RiderIdCardScreen';
 export * from './RiderIncentivesScreen';
 export * from './RiderLanguageSettingsScreen';
+export * from './RiderMyRidesScreen';
 export * from './RiderProfileScreen';
 export * from './RiderRaiseIssueScreen';
 export * from './RiderRateCardScreen';

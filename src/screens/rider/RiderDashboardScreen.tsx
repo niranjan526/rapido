@@ -1,20 +1,24 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import type { CompositeScreenProps } from '@react-navigation/native';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { PrimaryButton, ScreenContainer } from '@/components';
-import { COLORS, FONT_FAMILIES, RADII } from '@/constants/theme';
+import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import { useRiderProfile } from '@/hooks/RiderProfileContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
-import type { MainTabParamList } from '@/types';
+import type { MainTabParamList, RootStackParamList } from '@/types';
 
-type Props = BottomTabScreenProps<MainTabParamList, 'HomeTab'>;
+type Props = CompositeScreenProps<
+  BottomTabScreenProps<MainTabParamList, 'HomeTab'>,
+  NativeStackScreenProps<RootStackParamList>
+>;
 
 /**
- * Lightweight Home summary stub inside `rider/profile` linking to My Earnings & Profile.
- * Full Rider Dashboard and My Rides live strictly in `rider/dashboard`.
+ * Simple Home summary stub in `rider/profile` matching the 3-tab structure.
  */
 export function RiderDashboardScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
@@ -22,86 +26,86 @@ export function RiderDashboardScreen({ navigation }: Props) {
   const {
     todayEarningsInr,
     completedRidesToday,
-    walletBalanceInr,
+    profile,
     backendError,
     reloadProfile,
   } = useRiderProfile();
+
+  const firstName = (user.fullName || 'Rider').split(' ')[0];
 
   return (
     <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top']}>
       <View style={[styles.header, { paddingHorizontal: horizontalPadding }]}>
         <View>
-          <Text style={styles.greeting}>Captain Account</Text>
-          <Text style={styles.name}>{user.fullName || 'Rider Account'}</Text>
-        </View>
-        <View style={styles.branchChip}>
-          <Text style={styles.branchChipText}>Earnings & Profile</Text>
+          <Text style={styles.greeting}>Hello</Text>
+          <Text style={styles.name}>{firstName}</Text>
         </View>
       </View>
 
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
-        <View style={styles.earningsCard}>
-          <View style={styles.earningsTop}>
-            <View>
-              <Text style={styles.earningsLabel}>Today&apos;s earnings</Text>
-              <Text style={styles.earningsAmount}>
+        <View style={styles.summaryCard}>
+          <Text style={styles.cardHeading}>Today&apos;s Summary</Text>
+          <View style={styles.metricRow}>
+            <View style={styles.metric}>
+              <Text style={styles.metricValue}>
                 {todayEarningsInr === null
                   ? '—'
                   : `₹${todayEarningsInr.toLocaleString('en-IN')}`}
               </Text>
-            </View>
-            <Pressable onPress={() => navigation.navigate('EarningsTab')}>
-              <View style={styles.earnedBadge}>
-                <Text style={styles.earnedBadgeText}>Open Earnings →</Text>
-              </View>
-            </Pressable>
-          </View>
-          <View style={styles.metricRow}>
-            <View style={styles.metric}>
-              <Text style={styles.metricValue}>
-                {completedRidesToday === null ? '—' : completedRidesToday}
-              </Text>
-              <Text style={styles.metricLabel}>Completed Today</Text>
+              <Text style={styles.metricLabel}>Today&apos;s Earnings</Text>
             </View>
             <View style={styles.metricDivider} />
             <View style={styles.metric}>
               <Text style={styles.metricValue}>
-                {walletBalanceInr === null
-                  ? '—'
-                  : `₹${walletBalanceInr.toLocaleString('en-IN')}`}
+                {completedRidesToday === null ? '—' : completedRidesToday}
               </Text>
-              <Text style={styles.metricLabel}>Wallet</Text>
+              <Text style={styles.metricLabel}>Completed</Text>
+            </View>
+            <View style={styles.metricDivider} />
+            <View style={styles.metric}>
+              <Text style={styles.metricValue}>
+                {profile.rating === null ? '—' : profile.rating.toFixed(1)}
+              </Text>
+              <Text style={styles.metricLabel}>Rating</Text>
             </View>
           </View>
         </View>
 
-        <View style={styles.noticeCard}>
-          <Ionicons name="information-circle-outline" size={20} color={COLORS.brandGoldText} />
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text style={styles.noticeTitle}>
-              {backendError ? 'Backend Sync Pending' : 'Profile & Earnings Ready'}
+        {backendError ? (
+          <View style={styles.noticeCard}>
+            <Ionicons name="cloud-offline-outline" size={20} color={COLORS.brandGoldText} />
+            <Text style={styles.noticeText}>
+              Live rider data is not connected yet.
             </Text>
-            <Text style={styles.noticeSub}>
-              {backendError ||
-                'Manage your daily/monthly earnings, wallet ledger, vehicle details, KYC verification, and settings from the tabs below.'}
-            </Text>
+            <PrimaryButton
+              label="Refresh"
+              variant="secondary"
+              onPress={() => void reloadProfile()}
+              style={{ width: '100%' }}
+            />
           </View>
-        </View>
+        ) : null}
 
-        <PrimaryButton
-          label="Open My Earnings & Wallet"
-          onPress={() => navigation.navigate('EarningsTab')}
-        />
-        <PrimaryButton
-          label="Open Rider Profile & KYC"
-          variant="secondary"
-          onPress={() => navigation.navigate('ProfileTab')}
-        />
-        <PrimaryButton
-          label="Retry Backend Sync"
-          variant="secondary"
-          onPress={() => void reloadProfile()}
-        />
+        <View style={styles.quickRow}>
+          <Pressable
+            onPress={() => navigation.navigate('MyRidesTab')}
+            style={styles.quickCard}
+          >
+            <Ionicons name="list-outline" size={20} color={COLORS.textPrimary} />
+            <Text style={styles.quickTitle}>My Rides</Text>
+            <Text style={styles.quickSub}>Upcoming & completed</Text>
+          </Pressable>
+          <Pressable
+            onPress={() =>
+              navigation.navigate('RiderEarnings', { initialTab: 'earnings' })
+            }
+            style={styles.quickCard}
+          >
+            <Ionicons name="cash-outline" size={20} color={COLORS.textPrimary} />
+            <Text style={styles.quickTitle}>My Earnings</Text>
+            <Text style={styles.quickSub}>Earnings & Wallet</Text>
+          </Pressable>
+        </View>
       </View>
     </ScreenContainer>
   );
@@ -109,115 +113,55 @@ export function RiderDashboardScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 72,
-    paddingVertical: 14,
+    minHeight: 68,
+    paddingVertical: SPACING.md,
     backgroundColor: COLORS.white,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderSubtle,
+    justifyContent: 'center',
   },
-  greeting: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
-    color: COLORS.textMuted,
-  },
-  name: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 18,
-    color: COLORS.textPrimary,
-  },
-  branchChip: {
-    backgroundColor: COLORS.creamTag,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  branchChipText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 11,
-    color: COLORS.brandGoldText,
-  },
-  content: {
-    paddingTop: 16,
-    paddingBottom: 28,
-    gap: 12,
-  },
-  earningsCard: {
-    backgroundColor: COLORS.textPrimary,
+  greeting: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 12, color: COLORS.textMuted },
+  name: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 18, color: COLORS.textPrimary },
+  content: { paddingTop: SPACING.md, paddingBottom: SPACING.xxl, gap: SPACING.md },
+  summaryCard: {
+    backgroundColor: COLORS.white,
     borderRadius: RADII.lg,
-    padding: 18,
-    gap: 14,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    padding: SPACING.md,
+    gap: SPACING.sm,
   },
-  earningsTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  earningsLabel: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
-    color: '#D1D5DB',
-  },
-  earningsAmount: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 28,
-    color: COLORS.brandYellow,
-  },
-  earnedBadge: {
-    backgroundColor: COLORS.brandYellow,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  earnedBadgeText: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 11.5,
-    color: COLORS.textPrimary,
-  },
+  cardHeading: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 15, color: COLORS.textPrimary },
   metricRow: {
     flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.14)',
-    paddingTop: 12,
-  },
-  metric: {
-    flex: 1,
-  },
-  metricDivider: {
-    width: 1,
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    marginHorizontal: 12,
-  },
-  metricValue: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 16,
-    color: COLORS.white,
-  },
-  metricLabel: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11,
-    color: '#9CA3AF',
-  },
-  noticeCard: {
-    flexDirection: 'row',
-    gap: 10,
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: COLORS.brandYellow,
+    backgroundColor: COLORS.surfaceMuted,
     borderRadius: RADII.md,
-    padding: 14,
+    paddingVertical: 12,
   },
-  noticeTitle: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 13,
-    color: COLORS.textPrimary,
+  metric: { flex: 1, alignItems: 'center', gap: 2 },
+  metricDivider: { width: 1, backgroundColor: COLORS.borderLight },
+  metricValue: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 16, color: COLORS.textPrimary },
+  metricLabel: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11, color: COLORS.textMuted },
+  noticeCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    padding: SPACING.lg,
+    alignItems: 'center',
+    gap: 10,
   },
-  noticeSub: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11.5,
-    color: COLORS.textSecondary,
-    lineHeight: 17,
+  noticeText: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 12.5, color: COLORS.textSecondary, textAlign: 'center' },
+  quickRow: { flexDirection: 'row', gap: 12 },
+  quickCard: {
+    flex: 1,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+    gap: 4,
   },
+  quickTitle: { fontFamily: FONT_FAMILIES.poppinsBold, fontSize: 13.5, color: COLORS.textPrimary, marginTop: 4 },
+  quickSub: { fontFamily: FONT_FAMILIES.poppinsRegular, fontSize: 11.5, color: COLORS.textMuted },
 });

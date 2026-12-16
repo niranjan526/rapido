@@ -9,6 +9,7 @@ import {
   RiderAllOrdersScreen,
   RiderDocumentsScreen,
   RiderEarningsGuideScreen,
+  RiderEarningsScreen,
   RiderEditProfileScreen,
   RiderIdCardScreen,
   RiderIncentivesScreen,
@@ -179,6 +180,7 @@ function RootRoutes() {
             <RootStack.Screen name="EmergencyAlert" component={EmergencyAlertScreen} />
 
             {/* Rider Earnings & Profile */}
+            <RootStack.Screen name="RiderEarnings" component={RiderEarningsScreen} />
             <RootStack.Screen name="RiderAllOrders" component={RiderAllOrdersScreen} />
             <RootStack.Screen name="RiderRateCard" component={RiderRateCardScreen} />
             <RootStack.Screen name="RiderEarningsGuide" component={RiderEarningsGuideScreen} />

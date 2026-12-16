@@ -28,9 +28,9 @@ const STATUS_BADGE: Record<
   { label: string; variant: 'promo' | 'pending' | 'cancelled' }
 > = {
   verified: { label: 'Verified', variant: 'promo' },
-  pending_review: { label: 'Pending Review', variant: 'pending' },
-  action_required: { label: 'Action Required', variant: 'cancelled' },
-  not_submitted: { label: 'Sync Pending', variant: 'pending' },
+  pending_review: { label: 'Pending', variant: 'pending' },
+  action_required: { label: 'Rejected', variant: 'cancelled' },
+  not_submitted: { label: 'Pending', variant: 'pending' },
 };
 
 export function RiderDocumentsScreen({ navigation }: Props) {
@@ -49,9 +49,9 @@ export function RiderDocumentsScreen({ navigation }: Props) {
       found ?? {
         key: req.key,
         title: req.title,
-        maskedNumber: backendError ? 'Awaiting backend sync' : 'Not uploaded yet',
+        maskedNumber: backendError ? 'Waiting for live verification' : 'Not uploaded yet',
         subtitle: req.subtitle,
-        expiryLabel: 'Status not verified',
+        expiryLabel: 'Pending',
         status: 'not_submitted',
       }
     );
@@ -119,7 +119,7 @@ export function RiderDocumentsScreen({ navigation }: Props) {
             </Text>
             <Text style={styles.bannerSub}>
               {backendError
-                ? backendError
+                ? 'Live KYC verification status is not connected yet.'
                 : 'Aadhaar, Driving Licence, Selfie/ID, RC, and Insurance statuses come directly from the verification server.'}
             </Text>
           </View>

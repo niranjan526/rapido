@@ -1,6 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useMemo, useState } from 'react';
 import {
@@ -13,6 +11,7 @@ import {
 } from 'react-native';
 
 import {
+  AppHeader,
   BottomSheetModal,
   PrimaryButton,
   ScreenContainer,
@@ -24,12 +23,9 @@ import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useRiderProfile } from '@/hooks/RiderProfileContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
-import type { MainTabParamList, RootStackParamList } from '@/types';
+import type { RootStackParamList } from '@/types';
 
-type Props = CompositeScreenProps<
-  BottomTabScreenProps<MainTabParamList, 'EarningsTab'>,
-  NativeStackScreenProps<RootStackParamList>
->;
+type Props = NativeStackScreenProps<RootStackParamList, 'RiderEarnings'>;
 
 type HubTab = 'earnings' | 'wallet';
 type PeriodKey = 'Today' | 'Week' | 'Month' | 'Total';
@@ -48,7 +44,7 @@ function fmtInr(val: number | null | undefined): string {
   return `₹${val.toLocaleString('en-IN')}`;
 }
 
-export function RiderEarningsScreen({ navigation }: Props) {
+export function RiderEarningsScreen({ navigation, route }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
   const {
     isLoading,
@@ -72,7 +68,9 @@ export function RiderEarningsScreen({ navigation }: Props) {
     withdrawFromWallet,
   } = useRiderProfile();
 
-  const [hubTab, setHubTab] = useState<HubTab>('earnings');
+  const [hubTab, setHubTab] = useState<HubTab>(
+    route.params?.initialTab ?? 'earnings'
+  );
   const [period, setPeriod] = useState<PeriodKey>('Today');
   const [txSubTab, setTxSubTab] = useState<TxSubTab>('All Transactions');
   const [txFilter, setTxFilter] = useState<TxKindFilter>('All');
@@ -130,25 +128,24 @@ export function RiderEarningsScreen({ navigation }: Props) {
   };
 
   return (
-    <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top']}>
-      <View style={[styles.header, { paddingHorizontal: horizontalPadding }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title}>My Earnings</Text>
-          <Text style={styles.subtitle}>
-            {backendError ? 'Backend ledger sync unavailable' : 'Verified earnings & wallet ledger'}
-          </Text>
-        </View>
-        <Pressable
-          onPress={() => navigation.navigate('RiderAllOrders')}
-          style={styles.ordersPill}
-        >
-          <Ionicons name="receipt-outline" size={14} color={COLORS.brandGoldText} />
-          <Text style={styles.ordersPillText}>All Orders</Text>
-        </Pressable>
-      </View>
+    <ScreenContainer scrollable backgroundColor="#F7F7F5" edges={['top', 'bottom']}>
+      <AppHeader
+        title={hubTab === 'wallet' ? 'Wallet' : 'My Earnings'}
+        onBackPress={() => navigation.goBack()}
+        backgroundColor={COLORS.white}
+        showBottomBorder
+        rightElement={
+          <Pressable
+            onPress={() => navigation.navigate('RiderAllOrders')}
+            style={styles.ordersPill}
+          >
+            <Ionicons name="receipt-outline" size={14} color={COLORS.brandGoldText} />
+            <Text style={styles.ordersPillText}>History</Text>
+          </Pressable>
+        }
+      />
 
       <View style={[styles.content, { paddingHorizontal: horizontalPadding }]}>
-        {/* Video 2 Top Segmented Control: My Earnings | Wallet */}
         <SegmentedToggle
           options={HUB_OPTIONS}
           selectedKey={hubTab}
@@ -158,14 +155,16 @@ export function RiderEarningsScreen({ navigation }: Props) {
         {isLoading ? (
           <View style={styles.loadingCard}>
             <ActivityIndicator size="small" color={COLORS.brandGoldText} />
-            <Text style={styles.loadingText}>Syncing earnings and wallet ledger...</Text>
+            <Text style={styles.loadingText}>Loading live earnings & wallet...</Text>
           </View>
         ) : backendError ? (
           <View style={styles.backendNoticeCard}>
             <Ionicons name="cloud-offline-outline" size={18} color={COLORS.brandGoldText} />
-            <Text style={styles.backendNoticeText}>{backendError}</Text>
+            <Text style={styles.backendNoticeText}>
+              Live earnings & wallet data is not connected yet.
+            </Text>
             <Pressable onPress={() => void reloadProfile()} style={styles.retryChip}>
-              <Text style={styles.retryChipText}>Retry</Text>
+              <Text style={styles.retryChipText}>Refresh</Text>
             </Pressable>
           </View>
         ) : null}
