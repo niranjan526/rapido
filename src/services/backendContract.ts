@@ -909,3 +909,222 @@ export const riderProfileService: RiderProfileBackendContract = {
     );
   },
 };
+
+export type RiderSignupOtpChannel = 'phone' | 'email';
+
+export interface SendRiderSignupOtpResult {
+  sent: boolean;
+  status: 'sent' | 'backend_not_configured' | 'duplicate' | 'rate_limited' | 'error';
+  message: string;
+  resendCooldownSeconds?: number;
+  expiresInSeconds?: number;
+  verificationToken?: string;
+}
+
+export interface VerifyRiderSignupOtpResult {
+  verified: boolean;
+  status:
+    | 'verified'
+    | 'incorrect'
+    | 'expired'
+    | 'locked'
+    | 'backend_not_configured'
+    | 'error';
+  message: string;
+  verifiedAtIso?: string;
+  attemptsRemaining?: number;
+}
+
+export interface RiderSignupOtpBackendContract {
+  sendOtp(payload: {
+    channel: RiderSignupOtpChannel;
+    destination: string;
+  }): Promise<SendRiderSignupOtpResult>;
+  verifyOtp(payload: {
+    channel: RiderSignupOtpChannel;
+    destination: string;
+    otp: string;
+    verificationToken?: string;
+  }): Promise<VerifyRiderSignupOtpResult>;
+}
+
+export const riderSignupOtpService: RiderSignupOtpBackendContract = {
+  async sendOtp({ channel, destination }): Promise<SendRiderSignupOtpResult> {
+    const channelLabel = channel === 'phone' ? 'Phone' : 'Email';
+
+    if (!backendConfig.isConfigured) {
+      return {
+        sent: false,
+        status: 'backend_not_configured',
+        message: `${channelLabel} OTP API is not connected (EXPO_PUBLIC_API_BASE_URL is not configured). Backend delivery is required.`,
+      };
+    }
+
+    try {
+      const response = await fetch(buildApiUrl('/auth/rider/otp/send'), {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          channel,
+          destination: destination.trim(),
+        }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as Partial<
+        SendRiderSignupOtpResult & { retryAfterSeconds?: number }
+      > & { message?: string };
+
+      if (response.ok && data.sent !== false) {
+        return {
+          sent: true,
+          status: 'sent',
+          message:
+            data.message ??
+            `Verification code sent to ${destination.trim()}.`,
+          resendCooldownSeconds:
+            typeof data.resendCooldownSeconds === 'number' &&
+            data.resendCooldownSeconds > 0
+              ? data.resendCooldownSeconds
+              : 30,
+          expiresInSeconds: data.expiresInSeconds,
+          verificationToken: data.verificationToken,
+        };
+      }
+
+      if (response.status === 409) {
+        return {
+          sent: false,
+          status: 'duplicate',
+          message:
+            data.message ??
+            `This ${channel === 'phone' ? 'mobile number' : 'email address'} is already registered.`,
+        };
+      }
+
+      if (response.status === 429) {
+        return {
+          sent: false,
+          status: 'rate_limited',
+          resendCooldownSeconds:
+            typeof data.retryAfterSeconds === 'number'
+              ? data.retryAfterSeconds
+              : 30,
+          message:
+            data.message ??
+            'Too many OTP requests. Please wait before requesting another code.',
+        };
+      }
+
+      return {
+        sent: false,
+        status: 'error',
+        message:
+          data.message ??
+          `Unable to send ${channelLabel.toLowerCase()} OTP (HTTP ${response.status}).`,
+      };
+    } catch {
+      return {
+        sent: false,
+        status: 'error',
+        message: `Network error while requesting ${channelLabel.toLowerCase()} OTP.`,
+      };
+    }
+  },
+
+  async verifyOtp({
+    channel,
+    destination,
+    otp,
+    verificationToken,
+  }): Promise<VerifyRiderSignupOtpResult> {
+    const cleanedOtp = otp.replace(/\D/g, '');
+    if (!/^\d{6}$/.test(cleanedOtp)) {
+      return {
+        verified: false,
+        status: 'incorrect',
+        message: 'Enter the 6-digit verification code.',
+      };
+    }
+
+    if (!backendConfig.isConfigured) {
+      return {
+        verified: false,
+        status: 'backend_not_configured',
+        message:
+          'OTP verification failed: Rider Signup OTP backend API is not configured (EXPO_PUBLIC_API_BASE_URL missing).',
+      };
+    }
+
+    try {
+      const response = await fetch(buildApiUrl('/auth/rider/otp/verify'), {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          channel,
+          destination: destination.trim(),
+          otp: cleanedOtp,
+          verificationToken,
+        }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as Partial<VerifyRiderSignupOtpResult> & {
+        message?: string;
+      };
+
+      if (response.ok && data.verified === true) {
+        return {
+          verified: true,
+          status: 'verified',
+          message:
+            data.message ??
+            `${channel === 'phone' ? 'Mobile number' : 'Email address'} verified.`,
+          verifiedAtIso: data.verifiedAtIso,
+        };
+      }
+
+      if (response.status === 410) {
+        return {
+          verified: false,
+          status: 'expired',
+          message:
+            data.message ??
+            'This verification code has expired. Please request a new OTP.',
+        };
+      }
+
+      if (response.status === 429) {
+        return {
+          verified: false,
+          status: 'locked',
+          attemptsRemaining: 0,
+          message:
+            data.message ??
+            'Too many incorrect attempts. Please request a new OTP later.',
+        };
+      }
+
+      return {
+        verified: false,
+        status: 'incorrect',
+        attemptsRemaining: data.attemptsRemaining,
+        message:
+          data.message ??
+          (typeof data.attemptsRemaining === 'number'
+            ? `Incorrect OTP. ${data.attemptsRemaining} attempt(s) remaining.`
+            : 'Incorrect verification code. Please check and try again.'),
+      };
+    } catch {
+      return {
+        verified: false,
+        status: 'error',
+        message: 'Network error while verifying OTP with the server.',
+      };
+    }
+  },
+};
