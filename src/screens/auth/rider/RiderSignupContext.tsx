@@ -38,10 +38,26 @@ export interface RiderVehicleDraft {
   vehicleImages: Record<RiderVehicleImageKey, UploadedRiderAsset | null>;
 }
 
+export interface ChannelOtpDraft {
+  verified: boolean;
+  verifiedTarget: string | null;
+  otpRequested: boolean;
+  deliveryConfirmed: boolean;
+  otpCode: string;
+  verificationToken?: string;
+  cooldownUntilMs: number | null;
+}
+
+export interface RiderVerificationState {
+  phone: ChannelOtpDraft;
+  email: ChannelOtpDraft;
+}
+
 export type RiderApplicationStatus = 'draft' | 'pending_verification';
 
 export interface RiderSignupState {
   profile: RiderProfileDraft;
+  verification: RiderVerificationState;
   documents: Record<RiderDocKey, UploadedRiderAsset | null>;
   vehicle: RiderVehicleDraft;
   applicationId: string | null;
@@ -52,6 +68,10 @@ export interface RiderSignupState {
 interface RiderSignupContextValue {
   draft: RiderSignupState;
   updateProfile: (patch: Partial<RiderProfileDraft>) => void;
+  updateChannelOtp: (
+    channel: 'phone' | 'email',
+    patch: Partial<ChannelOtpDraft>
+  ) => void;
   setDocument: (key: RiderDocKey, asset: UploadedRiderAsset | null) => void;
   updateVehicle: (patch: Partial<RiderVehicleDraft>) => void;
   setVehicleImage: (
@@ -60,6 +80,24 @@ interface RiderSignupContextValue {
   ) => void;
   submitApplication: () => void;
   resetDraft: () => void;
+}
+
+const INITIAL_CHANNEL_OTP: ChannelOtpDraft = {
+  verified: false,
+  verifiedTarget: null,
+  otpRequested: false,
+  deliveryConfirmed: false,
+  otpCode: '',
+  verificationToken: undefined,
+  cooldownUntilMs: null,
+};
+
+function normalizePhoneTarget(countryCode: string, phone: string): string {
+  return `${countryCode.trim()}${phone.replace(/\D/g, '')}`;
+}
+
+function normalizeEmailTarget(email: string): string {
+  return email.trim().toLowerCase();
 }
 
 const INITIAL_DRAFT: RiderSignupState = {
@@ -71,6 +109,10 @@ const INITIAL_DRAFT: RiderSignupState = {
     email: '',
     countryCode: '+91',
     phone: '',
+  },
+  verification: {
+    phone: { ...INITIAL_CHANNEL_OTP },
+    email: { ...INITIAL_CHANNEL_OTP },
   },
   documents: {
     drivingLicence: null,
@@ -137,13 +179,70 @@ export function RiderSignupProvider({ children }: { children: React.ReactNode })
         patch.profilePhoto !== undefined
           ? { ...prev.documents, profilePhoto: patch.profilePhoto }
           : prev.documents;
+
+      let nextPhoneOtp = prev.verification.phone;
+      if (patch.phone !== undefined || patch.countryCode !== undefined) {
+        const nextPhoneTarget = normalizePhoneTarget(
+          nextProfile.countryCode,
+          nextProfile.phone
+        );
+        if (
+          prev.verification.phone.verifiedTarget &&
+          nextPhoneTarget !== prev.verification.phone.verifiedTarget
+        ) {
+          nextPhoneOtp = { ...INITIAL_CHANNEL_OTP };
+        } else if (
+          prev.verification.phone.otpRequested &&
+          !prev.verification.phone.verified &&
+          (patch.phone !== undefined || patch.countryCode !== undefined)
+        ) {
+          nextPhoneOtp = { ...INITIAL_CHANNEL_OTP };
+        }
+      }
+
+      let nextEmailOtp = prev.verification.email;
+      if (patch.email !== undefined) {
+        const nextEmailTarget = normalizeEmailTarget(nextProfile.email);
+        if (
+          prev.verification.email.verifiedTarget &&
+          nextEmailTarget !== prev.verification.email.verifiedTarget
+        ) {
+          nextEmailOtp = { ...INITIAL_CHANNEL_OTP };
+        } else if (
+          prev.verification.email.otpRequested &&
+          !prev.verification.email.verified
+        ) {
+          nextEmailOtp = { ...INITIAL_CHANNEL_OTP };
+        }
+      }
+
       return {
         ...prev,
         profile: nextProfile,
+        verification: {
+          phone: nextPhoneOtp,
+          email: nextEmailOtp,
+        },
         documents: nextDocuments,
       };
     });
   }, []);
+
+  const updateChannelOtp = useCallback(
+    (channel: 'phone' | 'email', patch: Partial<ChannelOtpDraft>) => {
+      setDraft((prev) => ({
+        ...prev,
+        verification: {
+          ...prev.verification,
+          [channel]: {
+            ...prev.verification[channel],
+            ...patch,
+          },
+        },
+      }));
+    },
+    []
+  );
 
   const setDocument = useCallback(
     (key: RiderDocKey, asset: UploadedRiderAsset | null) => {
@@ -211,6 +310,7 @@ export function RiderSignupProvider({ children }: { children: React.ReactNode })
       value={{
         draft,
         updateProfile,
+        updateChannelOtp,
         setDocument,
         updateVehicle,
         setVehicleImage,
