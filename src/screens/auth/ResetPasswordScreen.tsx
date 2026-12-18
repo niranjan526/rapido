@@ -10,6 +10,7 @@ import {
 } from '@/components';
 import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { authApi } from '@/services/authApi';
 import type { AuthStackParamList } from '@/types';
 import { validatePhoneOrEmail } from '@/utils/validation';
 import { AuthBrandLockup } from './AuthBrandLockup';
@@ -19,20 +20,41 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'ResetPassword'>;
 /**
  * Forgot password screen matching Figma `customer reset` (`71:226`).
  */
-export function ResetPasswordScreen({ navigation }: Props) {
+export function ResetPasswordScreen({ navigation, route }: Props) {
   const { authMaxWidth, horizontalPadding, isShortScreen } =
     useResponsiveLayout();
+  const scope = route.params?.role ?? 'customer';
   const [target, setTarget] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (submitting) return;
     const validationError = validatePhoneOrEmail(target);
     if (validationError) {
       setError(validationError);
       return;
     }
     setError(null);
-    navigation.navigate('ResetLinkSent', { target: target.trim() });
+    setSubmitting(true);
+    try {
+      const cleanTarget = target.trim();
+      const res = await authApi.requestPasswordReset({
+        scope,
+        target: cleanTarget,
+      });
+      navigation.navigate('ResetLinkSent', {
+        target: cleanTarget,
+        scope,
+        devOtpHint: res.devOtpCode,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to send reset code.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -86,8 +108,11 @@ export function ResetPasswordScreen({ navigation }: Props) {
           />
 
           <PrimaryButton
-            label="Send Reset Link"
-            onPress={handleSubmit}
+            label={submitting ? 'Sending...' : 'Send Reset Link'}
+            onPress={() => {
+              void handleSubmit();
+            }}
+            disabled={submitting}
             style={styles.submitButton}
             textStyle={styles.submitButtonText}
           />

@@ -19,16 +19,23 @@ export type AuthStackParamList = {
     phone: string;
     email?: string;
     fullName?: string;
-    nextRoute?: 'EmailVerification' | 'MainTabs';
+    scope?: 'customer' | 'captain';
+    purpose?: 'signup' | 'login' | 'reset';
+    devOtpHint?: string;
+    nextRoute?: 'EmailVerification' | 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
   };
   EmailVerification: {
     email: string;
     fullName?: string;
     phone?: string;
+    scope?: 'customer' | 'captain';
+    purpose?: 'signup' | 'login' | 'reset';
+    devOtpHint?: string;
+    nextRoute?: 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
   };
   VerificationComplete: { mode: 'signup' | 'login' };
-  ResetPassword: undefined;
-  ResetLinkSent: { target: string };
+  ResetPassword: { role?: 'customer' | 'captain' } | undefined;
+  ResetLinkSent: { target: string; scope?: 'customer' | 'captain'; devOtpHint?: string };
 };
 
 export type MainTabParamList = {

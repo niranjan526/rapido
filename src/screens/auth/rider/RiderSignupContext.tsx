@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
+import { authApi, type AuthSessionResponse, normalizeDigitsPhone } from '@/services/authApi';
 import type { VehicleId } from '@/types';
 
 export type RiderDocKey =
@@ -63,6 +64,8 @@ export interface RiderSignupState {
   applicationId: string | null;
   submittedAt: string | null;
   status: RiderApplicationStatus;
+  backendAccessToken: string | null;
+  backendRefreshToken: string | null;
 }
 
 interface RiderSignupContextValue {
@@ -78,7 +81,8 @@ interface RiderSignupContextValue {
     key: RiderVehicleImageKey,
     asset: UploadedRiderAsset | null
   ) => void;
-  submitApplication: () => void;
+  registerRiderWithBackend: () => Promise<AuthSessionResponse>;
+  submitApplication: () => Promise<void>;
   resetDraft: () => void;
 }
 
@@ -137,6 +141,8 @@ const INITIAL_DRAFT: RiderSignupState = {
   applicationId: null,
   submittedAt: null,
   status: 'draft',
+  backendAccessToken: null,
+  backendRefreshToken: null,
 };
 
 const RiderSignupContext = createContext<RiderSignupContextValue | null>(null);
@@ -284,10 +290,67 @@ export function RiderSignupProvider({ children }: { children: React.ReactNode })
     []
   );
 
-  const submitApplication = useCallback(() => {
+  const registerRiderWithBackend = useCallback(async () => {
+    const cleanPhone = normalizeDigitsPhone(
+      draft.profile.countryCode,
+      draft.profile.phone
+    );
+    const dobCompact = draft.profile.dateOfBirth.replace(/\s+/g, '');
+    const res = await authApi.registerDriver({
+      firstName: draft.profile.firstName.trim(),
+      lastName: draft.profile.lastName.trim(),
+      dob: dobCompact,
+      email: draft.profile.email.trim().toLowerCase(),
+      countryCode: draft.profile.countryCode,
+      phone: cleanPhone,
+    });
+
+    if (draft.profile.profilePhoto) {
+      await authApi
+        .uploadDriverProfilePhoto(res.accessToken, draft.profile.profilePhoto)
+        .catch(() => undefined);
+    }
+
+    setDraft((prev) => ({
+      ...prev,
+      applicationId: res.driver?.applicationId ?? prev.applicationId,
+      backendAccessToken: res.accessToken,
+      backendRefreshToken: res.refreshToken,
+    }));
+
+    return res;
+  }, [draft.profile]);
+
+  const submitApplication = useCallback(async () => {
+    let resolvedAppId = draft.applicationId;
+    if (draft.backendAccessToken) {
+      const docEntries: [RiderDocKey, string][] = [
+        ['drivingLicence', 'drivingLicence'],
+        ['vehicleRc', 'vehicleRc'],
+        ['aadhaarCard', 'aadhaarCard'],
+        ['panCard', 'panCard'],
+        ['profilePhoto', 'profilePhoto'],
+      ];
+      for (const [key, docType] of docEntries) {
+        const doc = draft.documents[key];
+        if (doc) {
+          await authApi.uploadDriverDocument(draft.backendAccessToken, docType, doc);
+        }
+      }
+
+      const submitted = await authApi.registerAndSubmitDriverVehicle(
+        draft.backendAccessToken,
+        draft.vehicle
+      );
+      if (submitted.applicationId) {
+        resolvedAppId = submitted.applicationId;
+      }
+    }
+
     setDraft((prev) => ({
       ...prev,
       applicationId:
+        resolvedAppId ??
         prev.applicationId ??
         `UR-CAP-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`,
       submittedAt: new Date().toLocaleString('en-IN', {
@@ -299,7 +362,7 @@ export function RiderSignupProvider({ children }: { children: React.ReactNode })
       }),
       status: 'pending_verification',
     }));
-  }, []);
+  }, [draft.applicationId, draft.backendAccessToken, draft.documents, draft.vehicle]);
 
   const resetDraft = useCallback(() => {
     setDraft(INITIAL_DRAFT);
@@ -314,6 +377,7 @@ export function RiderSignupProvider({ children }: { children: React.ReactNode })
         setDocument,
         updateVehicle,
         setVehicleImage,
+        registerRiderWithBackend,
         submitApplication,
         resetDraft,
       }}

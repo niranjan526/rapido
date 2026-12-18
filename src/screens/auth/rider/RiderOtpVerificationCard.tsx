@@ -122,7 +122,10 @@ export function RiderOtpVerificationCard({
         });
         setFeedback({
           tone: 'success',
-          text: result.message,
+          text:
+            __DEV__ && result.devOtpCode
+              ? `${result.message} (Dev OTP: ${result.devOtpCode})`
+              : result.message,
         });
         return;
       }
@@ -152,7 +155,7 @@ export function RiderOtpVerificationCard({
       return;
     }
 
-    const formatError = validateOtp(state.otpCode, 6);
+    const formatError = validateOtp(state.otpCode, 4);
     if (formatError) {
       setOtpInputError(formatError);
       return;
@@ -288,8 +291,8 @@ export function RiderOtpVerificationCard({
             </Text>
             <Text style={styles.otpPanelSub}>
               {state.deliveryConfirmed
-                ? `Enter the 6-digit code sent to ${displayDestination}`
-                : `Enter the 6-digit verification code for ${displayDestination}`}
+                ? `Enter the 4-digit code sent to ${displayDestination}`
+                : `Enter the 4-digit verification code for ${displayDestination}`}
             </Text>
           </View>
 
@@ -299,7 +302,7 @@ export function RiderOtpVerificationCard({
               onChangeState({ otpCode: nextCode });
               if (otpInputError) setOtpInputError(null);
             }}
-            length={6}
+            length={4}
             error={visibleOtpError}
           />
 
