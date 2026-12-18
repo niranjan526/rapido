@@ -20,13 +20,47 @@ export const loginSchema = z.object({
   role: z.enum(['customer', 'captain']).default('customer'),
 });
 
+const oauthPayloadFields = {
+  idToken: z.string().min(6, 'Provider ID token is required.'),
+  authorizationCode: z.string().trim().optional(),
+  email: z.string().trim().email().toLowerCase().optional(),
+  fullName: z.string().trim().min(1).optional(),
+  firstName: z.string().trim().min(1).optional(),
+  lastName: z.string().trim().min(1).optional(),
+  avatarUrl: z.string().trim().url().optional(),
+  phone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[\s-]/g, ''))
+    .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
+    .optional(),
+  role: z.enum(['customer', 'captain']).default('customer'),
+};
+
 export const oauthSchema = z.object({
   provider: z.enum(['google', 'apple']),
-  idToken: z.string().min(8, 'Provider token is required.'),
-  email: z.string().trim().email().toLowerCase().optional(),
-  fullName: z.string().trim().min(2).optional(),
-  role: z.enum(['customer', 'captain']).default('customer'),
+  ...oauthPayloadFields,
 });
+
+export const googleOAuthSchema = z.object(oauthPayloadFields);
+export const appleOAuthSchema = z.object(oauthPayloadFields);
+
+export const signupVerifyOtpSchema = z
+  .object({
+    phone: z
+      .string()
+      .trim()
+      .transform((v) => v.replace(/[\s-]/g, ''))
+      .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
+      .optional(),
+    smsCode: z.string().trim().regex(/^\d{4}$/, 'Enter a valid 4-digit mobile OTP.').optional(),
+    email: z.string().trim().email('Enter a valid email address.').toLowerCase().optional(),
+    emailCode: z.string().trim().regex(/^\d{4}$/, 'Enter a valid 4-digit email OTP.').optional(),
+  })
+  .refine(
+    (data) => Boolean((data.phone && data.smsCode) || (data.email && data.emailCode)),
+    'Provide phone + smsCode and/or email + emailCode.'
+  );
 
 export const sendOtpSchema = z.object({
   target: z.string().trim().min(3),

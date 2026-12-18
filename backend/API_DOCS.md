@@ -7,7 +7,7 @@ Authentication: Pass `Authorization: Bearer <accessToken>`.
 
 ## Endpoints
 - `GET /health` — Server and PostgreSQL health check
-- **Auth (`/api/v1/auth`)**: `POST /register`, `POST /login`, `POST /oauth`, `POST /otp/send`, `POST /otp/verify`, `POST /password-reset/request`, `POST /password-reset/confirm`, `POST /refresh`, `POST /logout`
+- **Auth (`/api/v1/auth`)**: `POST /register`, `POST /login` (enforces SMS & Email signup OTP verification), `POST /google`, `POST /apple`, `POST /oauth`, `POST /otp/send`, `POST /otp/resend`, `POST /otp/verify`, `POST /signup/verify-otp`, `POST /password-reset/request`, `POST /password-reset/confirm`, `POST /refresh`, `POST /logout`
 - **Customer Profile & Preferences (`/api/v1/users`)**: `GET/PATCH /me`, `GET/PATCH /me/settings` (`safetyAlerts` locked `true`), `GET /me/notifications`, `PATCH /me/notifications/:id/read`, `POST /me/notifications/read-all`
 - **Places (`/api/v1/places`)**: `GET /catalog`, `GET /safe-places`, `GET/POST/PATCH/DELETE /saved`
 - **Customer Rides & OTP (`/api/v1/rides`)**: `POST /quotes`, `POST /book`, `GET /`, `GET /:rideId`, `GET /:rideId/otp`, `POST /:rideId/complete`, `POST /:rideId/cancel`, `PATCH /:rideId/drop`, `POST /:rideId/rate`

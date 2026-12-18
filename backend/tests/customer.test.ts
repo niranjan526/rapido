@@ -27,7 +27,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(res.body.service).toBe('ultra-rapido-customer-backend');
   });
 
-  it('registers customer, verifies SMS & Email OTPs, updates settings with mandatory safetyAlerts lock', async () => {
+  it('registers customer, enforces SMS & Email signup OTP verification on login, updates settings with mandatory safetyAlerts lock', async () => {
     const reg = await request(app).post('/api/v1/auth/register').send({
       fullName: 'Ananya Sharma',
       email: 'ananya@example.com',
@@ -37,7 +37,11 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     });
     expect(reg.status).toBe(201);
     expect(reg.body.accessToken).toBeTruthy();
+    expect(reg.body.signupOtpRequired).toBe(true);
+    expect(reg.body.verification.sms.devOtpCode).toMatch(/^\d{4}$/);
+    expect(reg.body.verification.email.devOtpCode).toMatch(/^\d{4}$/);
 
+    // Verify SMS OTP -> email OTP still pending
     const verifySms = await request(app).post('/api/v1/auth/otp/verify').send({
       target: '9876543211',
       code: reg.body.verification.sms.devOtpCode,
@@ -45,10 +49,45 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       purpose: 'signup',
     });
     expect(verifySms.status).toBe(200);
+    expect(verifySms.body.verificationStatus.isPhoneVerified).toBe(true);
+    expect(verifySms.body.verificationStatus.signupCompleted).toBe(false);
+
+    // Login before Email OTP verified is blocked with 403 SIGNUP_OTP_VERIFICATION_REQUIRED
+    const blockedLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'ananya@example.com',
+      password: 'password123',
+      role: 'customer',
+    });
+    expect(blockedLogin.status).toBe(403);
+    expect(blockedLogin.body.error.code).toBe('SIGNUP_OTP_VERIFICATION_REQUIRED');
+    expect(blockedLogin.body.error.details.pendingChannels).toEqual(['email']);
+
+    // Resend & verify Email OTP
+    const resendEmail = await request(app).post('/api/v1/auth/otp/resend').send({
+      target: 'ananya@example.com',
+      channel: 'email',
+      purpose: 'signup',
+    });
+    expect(resendEmail.status).toBe(200);
+
+    const verifyEmail = await request(app).post('/api/v1/auth/signup/verify-otp').send({
+      email: 'ananya@example.com',
+      emailCode: resendEmail.body.devOtpCode,
+    });
+    expect(verifyEmail.status).toBe(200);
+    expect(verifyEmail.body.verificationStatus.signupCompleted).toBe(true);
+
+    // Login now succeeds cleanly
+    const completedLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'ananya@example.com',
+      password: 'password123',
+      role: 'customer',
+    });
+    expect(completedLogin.status).toBe(200);
 
     const settingsPatch = await request(app)
       .patch('/api/v1/users/me/settings')
-      .set('Authorization', `Bearer ${reg.body.accessToken}`)
+      .set('Authorization', `Bearer ${completedLogin.body.accessToken}`)
       .send({
         selectedLanguageCode: 'te',
         notificationPrefs: { promoOffers: false, safetyAlerts: false },
@@ -56,6 +95,87 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(settingsPatch.status).toBe(200);
     expect(settingsPatch.body.notificationPrefs.safetyAlerts).toBe(true);
     expect(settingsPatch.body.notificationPrefs.promoOffers).toBe(false);
+  });
+
+  it('supports Google and Apple Customer sign-up, optional phone OTP verification, and repeat sign-in', async () => {
+    const googleSignup = await request(app).post('/api/v1/auth/google').send({
+      idToken: 'dev-google:cust-google-101',
+      email: 'priya.google@example.com',
+      fullName: 'Priya Nair',
+      phone: '9666655551',
+      role: 'customer',
+    });
+    expect(googleSignup.status).toBe(201);
+    expect(googleSignup.body.isNewUser).toBe(true);
+    expect(googleSignup.body.provider).toBe('google');
+    expect(googleSignup.body.user.authProvider).toBe('google');
+    expect(googleSignup.body.user.isEmailVerified).toBe(true);
+    expect(googleSignup.body.requiresPhoneVerification).toBe(true);
+    expect(googleSignup.body.otpVerification.devOtpCode).toMatch(/^\d{4}$/);
+
+    // Verify phone OTP issued during Google signup
+    const verifyGooglePhone = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: '9666655551',
+      code: googleSignup.body.otpVerification.devOtpCode,
+      channel: 'sms',
+      purpose: 'signup',
+    });
+    expect(verifyGooglePhone.status).toBe(200);
+
+    // Repeat Google login -> 200 existing user
+    const googleRepeat = await request(app).post('/api/v1/auth/google').send({
+      idToken: 'dev-google:cust-google-101',
+      role: 'customer',
+    });
+    expect(googleRepeat.status).toBe(200);
+    expect(googleRepeat.body.isNewUser).toBe(false);
+    expect(googleRepeat.body.user.id).toBe(googleSignup.body.user.id);
+    expect(googleRepeat.body.requiresPhoneVerification).toBe(false);
+
+    // Apple Sign-Up using JWT-shaped token without phone number
+    const appleHeader = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const applePayload = Buffer.from(
+      JSON.stringify({
+        sub: 'cust-apple-202',
+        iss: 'https://appleid.apple.com',
+        email: 'kavya.apple@example.com',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })
+    ).toString('base64url');
+
+    const appleSignup = await request(app).post('/api/v1/auth/apple').send({
+      idToken: `${appleHeader}.${applePayload}.devsig`,
+      fullName: 'Kavya Reddy',
+      role: 'customer',
+    });
+    expect(appleSignup.status).toBe(201);
+    expect(appleSignup.body.isNewUser).toBe(true);
+    expect(appleSignup.body.provider).toBe('apple');
+    expect(appleSignup.body.user.phone).toBeNull();
+    expect(appleSignup.body.user.isEmailVerified).toBe(true);
+
+    // Repeat Apple login via apple_id without email claim
+    const appleRepeatPayload = Buffer.from(
+      JSON.stringify({
+        sub: 'cust-apple-202',
+        iss: 'https://appleid.apple.com',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })
+    ).toString('base64url');
+    const appleRepeat = await request(app).post('/api/v1/auth/apple').send({
+      idToken: `${appleHeader}.${appleRepeatPayload}.devsig`,
+      role: 'customer',
+    });
+    expect(appleRepeat.status).toBe(200);
+    expect(appleRepeat.body.isNewUser).toBe(false);
+    expect(appleRepeat.body.user.id).toBe(appleSignup.body.user.id);
+
+    // Can pay with auto-created Cash method using Google/Apple account
+    const appleProfile = await request(app)
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${appleRepeat.body.accessToken}`);
+    expect(appleProfile.status).toBe(200);
   });
 
   it('manages saved places & safe places lookup, calculates quotes, books ride, changes drop, and rates trip', async () => {

@@ -30,6 +30,13 @@ const envSchema = z.object({
   MAX_UPLOAD_FILE_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(300),
+  OTP_MAX_RESENDS: z.coerce.number().int().positive().default(5),
+  GOOGLE_CLIENT_IDS: z.string().default(''),
+  APPLE_CLIENT_IDS: z.string().default(''),
+  OAUTH_ALLOW_UNVERIFIED_DEV_TOKENS: z
+    .string()
+    .default('true')
+    .transform((v) => v === 'true'),
 });
 
 export const env = envSchema.parse(process.env);

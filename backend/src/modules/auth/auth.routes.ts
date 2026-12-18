@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import {
+  appleOAuthSchema,
+  googleOAuthSchema,
   loginSchema,
   oauthSchema,
   passwordResetConfirmSchema,
@@ -9,6 +11,7 @@ import {
   refreshTokenSchema,
   registerSchema,
   sendOtpSchema,
+  signupVerifyOtpSchema,
   verifyOtpSchema,
 } from './auth.schemas.js';
 import * as authService from './auth.service.js';
@@ -34,11 +37,29 @@ authRouter.post(
 );
 
 authRouter.post(
+  '/google',
+  validateBody(googleOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.oauthSignIn({ ...req.body, provider: 'google' });
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
+  '/apple',
+  validateBody(appleOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.oauthSignIn({ ...req.body, provider: 'apple' });
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
   '/oauth',
   validateBody(oauthSchema),
   asyncHandler(async (req, res) => {
     const result = await authService.oauthSignIn(req.body);
-    res.json(result);
+    res.status(result.isNewUser ? 201 : 200).json(result);
   })
 );
 
@@ -52,10 +73,28 @@ authRouter.post(
 );
 
 authRouter.post(
+  '/otp/resend',
+  validateBody(sendOtpSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.sendOtpChallenge(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
   '/otp/verify',
   validateBody(verifyOtpSchema),
   asyncHandler(async (req, res) => {
     const result = await authService.verifyOtpChallenge(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/signup/verify-otp',
+  validateBody(signupVerifyOtpSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.verifySignupOtps(req.body);
     res.json(result);
   })
 );
