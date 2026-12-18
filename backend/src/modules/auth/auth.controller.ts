@@ -20,6 +20,36 @@ export const authController = {
     res.json(result);
   },
 
+  async verifySignupOtps(req: Request, res: Response) {
+    const result = await authService.verifySignupOtps(req.body);
+    res.json(result);
+  },
+
+  async googleAuth(req: Request, res: Response) {
+    const result = await authService.oauthSignInOrSignUp('google', req.body, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  },
+
+  async appleAuth(req: Request, res: Response) {
+    const result = await authService.oauthSignInOrSignUp('apple', req.body, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  },
+
+  async oauthAuth(req: Request, res: Response) {
+    const { provider, ...rest } = req.body as { provider: 'google' | 'apple'; [key: string]: unknown };
+    const result = await authService.oauthSignInOrSignUp(provider, rest as never, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  },
+
   async login(req: Request, res: Response) {
     const result = await authService.login(req.body, {
       ipAddress: req.ip,

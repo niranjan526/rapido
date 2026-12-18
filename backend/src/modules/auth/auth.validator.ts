@@ -62,3 +62,48 @@ export const changePasswordSchema = z.object({
   currentPassword: z.string().min(6).optional(),
   newPassword: z.string().min(6, 'New password must be at least 6 characters.'),
 });
+
+export const signupVerifyOtpSchema = z
+  .object({
+    phone: z
+      .string()
+      .trim()
+      .transform((v) => v.replace(/[\s-]/g, ''))
+      .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
+      .optional(),
+    smsCode: z.string().trim().regex(/^\d{4}$/, 'Enter a valid 4-digit mobile OTP.').optional(),
+    email: z.string().trim().email('Enter a valid email address.').toLowerCase().optional(),
+    emailCode: z.string().trim().regex(/^\d{4}$/, 'Enter a valid 4-digit email OTP.').optional(),
+  })
+  .refine(
+    (data) => Boolean((data.phone && data.smsCode) || (data.email && data.emailCode)),
+    'Provide phone + smsCode and/or email + emailCode.'
+  );
+
+const oauthBaseSchema = z.object({
+  idToken: z.string().trim().min(6, 'Provider ID token is required.'),
+  authorizationCode: z.string().trim().optional(),
+  email: z.string().trim().email('Enter a valid email address.').toLowerCase().optional(),
+  fullName: z.string().trim().min(1).optional(),
+  firstName: z.string().trim().min(1).optional(),
+  lastName: z.string().trim().min(1).optional(),
+  avatarUrl: z.string().trim().url().optional(),
+  countryCode: z.string().trim().default('+91'),
+  phone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[\s-]/g, ''))
+    .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
+    .optional(),
+  dob: z.string().trim().regex(dobRegex, 'Date of Birth must be DD/MM/YYYY.').optional(),
+  city: z.string().trim().optional(),
+  deviceId: z.string().optional(),
+  deviceName: z.string().optional(),
+  platform: z.string().optional(),
+});
+
+export const oauthGoogleSchema = oauthBaseSchema;
+export const oauthAppleSchema = oauthBaseSchema;
+export const oauthUnifiedSchema = oauthBaseSchema.extend({
+  provider: z.enum(['google', 'apple']),
+});

@@ -9,8 +9,11 @@ CREATE TABLE "users" (
     "last_name" TEXT,
     "email" TEXT NOT NULL,
     "country_code" TEXT NOT NULL DEFAULT '+91',
-    "phone" TEXT NOT NULL,
+    "phone" TEXT,
     "password_hash" TEXT,
+    "auth_provider" TEXT NOT NULL DEFAULT 'local',
+    "google_id" TEXT,
+    "apple_id" TEXT,
     "role" TEXT NOT NULL DEFAULT 'captain',
     "is_phone_verified" BOOLEAN NOT NULL DEFAULT false,
     "is_email_verified" BOOLEAN NOT NULL DEFAULT false,
@@ -674,6 +677,12 @@ CREATE UNIQUE INDEX "users_email_key" ON "users"("email");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "users_phone_key" ON "users"("phone");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "users_google_id_key" ON "users"("google_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "users_apple_id_key" ON "users"("apple_id");
 
 -- CreateIndex
 CREATE INDEX "otp_verifications_target_channel_purpose_created_at_idx" ON "otp_verifications"("target", "channel", "purpose", "created_at");

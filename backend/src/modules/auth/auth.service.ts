@@ -11,6 +11,7 @@ import {
   verifyPassword,
 } from '../../utils/crypto.js';
 import {
+  AppError,
   BadRequestError,
   ConflictError,
   ForbiddenError,
@@ -19,6 +20,7 @@ import {
   TooManyRequestsError,
   UnauthorizedError,
 } from '../../utils/errors.js';
+import { verifyOAuthIdToken, type OAuthProvider } from '../../utils/oauth.js';
 import { authRepository } from './auth.repository.js';
 
 function validateMinimumAge18(dob: string): boolean {
@@ -41,7 +43,7 @@ function validateMinimumAge18(dob: string): boolean {
 }
 
 async function createSessionTokens(
-  user: { id: string; role: string; email: string; phone: string },
+  user: { id: string; role: string; email: string; phone: string | null },
   captainCode: string | null,
   meta?: { deviceId?: string; deviceName?: string; platform?: string; ipAddress?: string; userAgent?: string; rememberMe?: boolean }
 ) {
@@ -243,7 +245,10 @@ export const authService = {
       return { user, driver };
     });
 
-    const smsOtp = await issueOtpChallenge(created.user.phone, 'sms', 'signup', created.user.id);
+    const [smsOtp, emailOtp] = await Promise.all([
+      issueOtpChallenge(created.user.phone!, 'sms', 'signup', created.user.id),
+      issueOtpChallenge(created.user.email, 'email', 'signup', created.user.id),
+    ]);
     const tokens = await createSessionTokens(created.user, created.driver.captainCode, {
       deviceId: input.deviceId,
       deviceName: input.deviceName,
@@ -259,6 +264,9 @@ export const authService = {
         email: created.user.email,
         phone: created.user.phone,
         role: created.user.role,
+        authProvider: created.user.authProvider,
+        isPhoneVerified: created.user.isPhoneVerified,
+        isEmailVerified: created.user.isEmailVerified,
         passwordConfigured: Boolean(passwordHash),
       },
       driver: {
@@ -266,7 +274,17 @@ export const authService = {
         applicationId: created.driver.applicationId,
         accountStatus: created.driver.accountStatus,
       },
+      signupOtpRequired: true,
+      verificationStatus: {
+        isPhoneVerified: false,
+        isEmailVerified: false,
+        signupCompleted: false,
+      },
       otpVerification: smsOtp,
+      otpVerifications: {
+        sms: smsOtp,
+        email: emailOtp,
+      },
       ...tokens,
     };
   },
@@ -322,7 +340,7 @@ export const authService = {
       );
     }
 
-    await getPrisma().$transaction(async (tx) => {
+    const updatedUser = await getPrisma().$transaction(async (tx) => {
       await tx.otpVerification.update({
         where: { id: record.id },
         data: { status: 'verified', verifiedAt: new Date() },
@@ -333,19 +351,336 @@ export const authService = {
           where: { phone: normalized },
           data: { isPhoneVerified: true },
         });
-      } else {
-        await tx.user.updateMany({
-          where: { email: normalized },
-          data: { isEmailVerified: true },
-        });
+        return tx.user.findUnique({ where: { phone: normalized } });
       }
+      await tx.user.updateMany({
+        where: { email: normalized },
+        data: { isEmailVerified: true },
+      });
+      return tx.user.findUnique({ where: { email: normalized } });
     });
+
+    const isPhoneVerified = updatedUser?.isPhoneVerified ?? input.channel === 'sms';
+    const isEmailVerified = updatedUser?.isEmailVerified ?? input.channel === 'email';
 
     return {
       verified: true,
       target: normalized,
       channel: input.channel,
       purpose: input.purpose,
+      verificationStatus: {
+        isPhoneVerified,
+        isEmailVerified,
+        signupCompleted: isPhoneVerified && isEmailVerified,
+      },
+    };
+  },
+
+  async verifySignupOtps(input: {
+    phone?: string;
+    smsCode?: string;
+    email?: string;
+    emailCode?: string;
+  }) {
+    let lastStatus = {
+      isPhoneVerified: false,
+      isEmailVerified: false,
+      signupCompleted: false,
+    };
+
+    if (input.phone && input.smsCode) {
+      const res = await this.verifyOtp({
+        target: input.phone,
+        code: input.smsCode,
+        channel: 'sms',
+        purpose: 'signup',
+      });
+      lastStatus = res.verificationStatus;
+    }
+
+    if (input.email && input.emailCode) {
+      const res = await this.verifyOtp({
+        target: input.email,
+        code: input.emailCode,
+        channel: 'email',
+        purpose: 'signup',
+      });
+      lastStatus = res.verificationStatus;
+    }
+
+    return {
+      verified: true,
+      verificationStatus: lastStatus,
+    };
+  },
+
+  async oauthSignInOrSignUp(
+    provider: OAuthProvider,
+    input: {
+      idToken: string;
+      authorizationCode?: string;
+      email?: string;
+      fullName?: string;
+      firstName?: string;
+      lastName?: string;
+      avatarUrl?: string;
+      countryCode: string;
+      phone?: string;
+      dob?: string;
+      city?: string;
+      deviceId?: string;
+      deviceName?: string;
+      platform?: string;
+    },
+    reqMeta: { ipAddress?: string; userAgent?: string }
+  ) {
+    const profile = await verifyOAuthIdToken({
+      provider,
+      idToken: input.idToken,
+      emailHint: input.email,
+      fullNameHint: input.fullName,
+      firstNameHint: input.firstName,
+      lastNameHint: input.lastName,
+      avatarUrlHint: input.avatarUrl,
+    });
+
+    const providerUser =
+      provider === 'google'
+        ? await authRepository.findUserByGoogleId(profile.providerUserId)
+        : await authRepository.findUserByAppleId(profile.providerUserId);
+
+    const existingUser =
+      providerUser ??
+      (profile.email ? await authRepository.findUserByEmail(profile.email) : null);
+
+    if (existingUser) {
+      if (existingUser.role !== 'captain' && existingUser.role !== 'admin') {
+        throw new ForbiddenError('This endpoint only accepts Captain or Admin accounts.');
+      }
+      if (existingUser.driver?.accountStatus === 'suspended') {
+        throw new ForbiddenError('Driver account is suspended. Contact Captain support.');
+      }
+
+      if (input.phone && existingUser.phone && existingUser.phone !== input.phone) {
+        throw new ConflictError('An account with a different phone number is already linked to this email.');
+      }
+
+      if (input.phone && !existingUser.phone) {
+        const phoneOwner = await authRepository.findUserByPhone(input.phone);
+        if (phoneOwner && phoneOwner.id !== existingUser.id) {
+          throw new ConflictError('This mobile number is already linked to another account.');
+        }
+      }
+
+      const updatedUser = await getPrisma().user.update({
+        where: { id: existingUser.id },
+        data: {
+          ...(provider === 'google' && !existingUser.googleId ? { googleId: profile.providerUserId } : {}),
+          ...(provider === 'apple' && !existingUser.appleId ? { appleId: profile.providerUserId } : {}),
+          ...(profile.emailVerified && !existingUser.isEmailVerified ? { isEmailVerified: true } : {}),
+          ...(profile.avatarUrl && !existingUser.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+          ...(input.phone && !existingUser.phone ? { phone: input.phone, countryCode: input.countryCode } : {}),
+        },
+        include: { driver: true },
+      });
+
+      const otpVerification =
+        input.phone && !updatedUser.isPhoneVerified
+          ? await issueOtpChallenge(input.phone, 'sms', 'signup', updatedUser.id)
+          : undefined;
+
+      const tokens = await createSessionTokens(
+        updatedUser,
+        updatedUser.driver?.captainCode ?? null,
+        {
+          deviceId: input.deviceId,
+          deviceName: input.deviceName,
+          platform: input.platform,
+          ipAddress: reqMeta.ipAddress,
+          userAgent: reqMeta.userAgent,
+          rememberMe: true,
+        }
+      );
+
+      return {
+        isNewUser: false,
+        provider,
+        user: {
+          id: updatedUser.id,
+          fullName: updatedUser.fullName,
+          email: updatedUser.email,
+          phone: updatedUser.phone,
+          role: updatedUser.role,
+          authProvider: updatedUser.authProvider,
+          isPhoneVerified: updatedUser.isPhoneVerified,
+          isEmailVerified: updatedUser.isEmailVerified,
+          avatarUrl: updatedUser.avatarUrl,
+        },
+        driver: updatedUser.driver
+          ? {
+              captainCode: updatedUser.driver.captainCode,
+              applicationId: updatedUser.driver.applicationId,
+              accountStatus: updatedUser.driver.accountStatus,
+              availabilityStatus: updatedUser.driver.availabilityStatus,
+            }
+          : null,
+        requiresPhoneVerification: !updatedUser.isPhoneVerified,
+        ...(otpVerification ? { otpVerification } : {}),
+        ...tokens,
+      };
+    }
+
+    if (!profile.email) {
+      throw new BadRequestError(`Email address is required for ${provider} sign-up.`, undefined, 'OAUTH_EMAIL_REQUIRED');
+    }
+
+    if (input.dob && !validateMinimumAge18(input.dob)) {
+      throw new BadRequestError('Driver applicant must be at least 18 years old.');
+    }
+
+    if (input.phone) {
+      const phoneOwner = await authRepository.findUserByPhone(input.phone);
+      if (phoneOwner) {
+        throw new ConflictError('An account with this mobile number already exists.');
+      }
+    }
+
+    const derivedFirstName =
+      profile.firstName ??
+      (profile.fullName ? profile.fullName.split(/\s+/)[0] : profile.email.split('@')[0]);
+    const derivedLastName =
+      profile.lastName ??
+      (profile.fullName && profile.fullName.split(/\s+/).length > 1
+        ? profile.fullName.split(/\s+/).slice(1).join(' ')
+        : 'Captain');
+    const derivedFullName =
+      profile.fullName ?? `${derivedFirstName} ${derivedLastName}`.trim();
+
+    const year = new Date().getFullYear();
+    const rand = Math.floor(1000 + Math.random() * 9000);
+    const captainCode = `UR-CAP-${rand}`;
+    const applicationId = `UR-CAP-${year}-${rand}`;
+    const referralCode = `${derivedFirstName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'CAP'}${rand}`;
+
+    const created = await getPrisma().$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          fullName: derivedFullName,
+          firstName: derivedFirstName,
+          lastName: derivedLastName,
+          email: profile.email!,
+          countryCode: input.countryCode,
+          phone: input.phone ?? null,
+          passwordHash: null,
+          authProvider: provider,
+          googleId: provider === 'google' ? profile.providerUserId : null,
+          appleId: provider === 'apple' ? profile.providerUserId : null,
+          role: 'captain',
+          isEmailVerified: profile.emailVerified,
+          isPhoneVerified: false,
+          avatarUrl: profile.avatarUrl ?? null,
+        },
+      });
+
+      const driver = await tx.driver.create({
+        data: {
+          userId: user.id,
+          captainCode,
+          applicationId,
+          dob: input.dob ?? '01/01/1995',
+          city: input.city ?? 'Hyderabad',
+          accountStatus: 'pending_verification',
+          availabilityStatus: 'offline',
+          referralCode,
+          profileCompletionPct: input.phone ? 45 : 35,
+        },
+      });
+
+      await tx.wallet.create({
+        data: {
+          driverId: user.id,
+          balanceInr: '0.00',
+          pendingBalanceInr: '0.00',
+          currency: 'INR',
+        },
+      });
+
+      await tx.driverService.createMany({
+        data: [
+          {
+            driverId: user.id,
+            serviceKey: 'svc-bike',
+            name: 'Bike Taxi',
+            description: 'Standard commuter rides in your operating zone',
+            enabled: true,
+            locked: false,
+          },
+          {
+            driverId: user.id,
+            serviceKey: 'svc-pass',
+            name: 'Ultra Pass Commutes',
+            description: 'Scheduled daily/weekly/monthly pass bookings',
+            enabled: true,
+            locked: false,
+          },
+          {
+            driverId: user.id,
+            serviceKey: 'svc-parcel',
+            name: 'Parcel Delivery',
+            description: 'Local package & document drop-offs up to 5 kg',
+            enabled: true,
+            locked: false,
+          },
+          {
+            driverId: user.id,
+            serviceKey: 'svc-auto',
+            name: 'Auto / Cab Upgrades',
+            description: 'Requires 3-wheeler or 4-wheeler RC verification',
+            enabled: false,
+            locked: true,
+          },
+        ],
+      });
+
+      return { user, driver };
+    });
+
+    const otpVerification = created.user.phone
+      ? await issueOtpChallenge(created.user.phone, 'sms', 'signup', created.user.id)
+      : undefined;
+
+    const tokens = await createSessionTokens(created.user, created.driver.captainCode, {
+      deviceId: input.deviceId,
+      deviceName: input.deviceName,
+      platform: input.platform,
+      ipAddress: reqMeta.ipAddress,
+      userAgent: reqMeta.userAgent,
+      rememberMe: true,
+    });
+
+    return {
+      isNewUser: true,
+      provider,
+      user: {
+        id: created.user.id,
+        fullName: created.user.fullName,
+        email: created.user.email,
+        phone: created.user.phone,
+        role: created.user.role,
+        authProvider: created.user.authProvider,
+        isPhoneVerified: created.user.isPhoneVerified,
+        isEmailVerified: created.user.isEmailVerified,
+        avatarUrl: created.user.avatarUrl,
+      },
+      driver: {
+        captainCode: created.driver.captainCode,
+        applicationId: created.driver.applicationId,
+        accountStatus: created.driver.accountStatus,
+        availabilityStatus: created.driver.availabilityStatus,
+      },
+      requiresPhoneVerification: !created.user.isPhoneVerified,
+      ...(otpVerification ? { otpVerification } : {}),
+      ...tokens,
     };
   },
 
@@ -378,6 +713,24 @@ export const authService = {
 
     if (user.role !== 'captain' && user.role !== 'admin') {
       throw new ForbiddenError('This endpoint only accepts Captain or Admin accounts.');
+    }
+
+    const pendingChannels: Array<'sms' | 'email'> = [];
+    if (!user.isPhoneVerified) pendingChannels.push('sms');
+    if (!user.isEmailVerified) pendingChannels.push('email');
+    if (pendingChannels.length > 0) {
+      throw new AppError(
+        403,
+        'SIGNUP_OTP_VERIFICATION_REQUIRED',
+        'Please complete mobile and email OTP verification before signing in.',
+        {
+          pendingChannels,
+          isPhoneVerified: user.isPhoneVerified,
+          isEmailVerified: user.isEmailVerified,
+          phone: user.phone,
+          email: user.email,
+        }
+      );
     }
 
     if (user.driver?.accountStatus === 'suspended') {
@@ -450,7 +803,8 @@ export const authService = {
 
   async forgotPassword(target: string) {
     const user = await authRepository.findUserByIdentifier(target);
-    const channel: 'sms' | 'email' = target.includes('@') ? 'email' : 'sms';
+    const requestedSms = !target.includes('@');
+    const channel: 'sms' | 'email' = requestedSms && user?.phone ? 'sms' : 'email';
     if (!user) {
       return {
         sent: true,
@@ -459,8 +813,9 @@ export const authService = {
       };
     }
 
+    const challengeTarget = channel === 'email' ? user.email : user.phone!;
     const challenge = await issueOtpChallenge(
-      channel === 'email' ? user.email : user.phone,
+      challengeTarget,
       channel,
       'reset_password',
       user.id

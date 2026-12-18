@@ -4,7 +4,7 @@ export interface AuthenticatedUser {
   userId: string;
   role: AppRole;
   email: string;
-  phone: string;
+  phone: string | null;
   sessionId: string;
   captainCode?: string | null;
 }

@@ -22,6 +22,34 @@ export const authRepository = {
     });
   },
 
+  findUserByEmail(email: string) {
+    return getPrisma().user.findUnique({
+      where: { email: email.toLowerCase() },
+      include: { driver: true },
+    });
+  },
+
+  findUserByPhone(phone: string) {
+    return getPrisma().user.findUnique({
+      where: { phone },
+      include: { driver: true },
+    });
+  },
+
+  findUserByGoogleId(googleId: string) {
+    return getPrisma().user.findUnique({
+      where: { googleId },
+      include: { driver: true },
+    });
+  },
+
+  findUserByAppleId(appleId: string) {
+    return getPrisma().user.findUnique({
+      where: { appleId },
+      include: { driver: true },
+    });
+  },
+
   findLatestOtp(target: string, channel: string, purpose: string) {
     return getPrisma().otpVerification.findFirst({
       where: {

@@ -41,6 +41,33 @@
           }
         },
         {
+          "name": "Verify Signup OTPs (SMS + Email)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/auth/signup/verify-otp",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"phone\": \"9876500099\",\n  \"smsCode\": \"1234\",\n  \"email\": \"kiran@ultrarapido.in\",\n  \"emailCode\": \"5678\"\n}" }
+          }
+        },
+        {
+          "name": "Google Sign Up / Sign In",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/auth/google",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"idToken\": \"dev-google:google-captain-001\",\n  \"email\": \"kiran.google@ultrarapido.in\",\n  \"fullName\": \"Kiran Google\"\n}" }
+          }
+        },
+        {
+          "name": "Apple Sign Up / Sign In",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/auth/apple",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"idToken\": \"dev-apple:apple-captain-001\",\n  \"email\": \"kiran.apple@ultrarapido.in\",\n  \"fullName\": \"Kiran Apple\"\n}" }
+          }
+        },
+        {
           "name": "List Active Sessions",
           "request": {
             "method": "GET",

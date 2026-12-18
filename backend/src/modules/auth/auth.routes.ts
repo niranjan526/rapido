@@ -7,10 +7,14 @@ import {
   changePasswordSchema,
   forgotPasswordSchema,
   loginDriverSchema,
+  oauthAppleSchema,
+  oauthGoogleSchema,
+  oauthUnifiedSchema,
   refreshSessionSchema,
   registerDriverSchema,
   resetPasswordSchema,
   sendOtpSchema,
+  signupVerifyOtpSchema,
   verifyOtpSchema,
 } from './auth.validator.js';
 
@@ -18,7 +22,12 @@ export const authRouter = Router();
 
 authRouter.post('/register', validateBody(registerDriverSchema), asyncHandler(authController.register));
 authRouter.post('/send-otp', validateBody(sendOtpSchema), asyncHandler(authController.sendOtp));
+authRouter.post('/resend-otp', validateBody(sendOtpSchema), asyncHandler(authController.sendOtp));
 authRouter.post('/verify-otp', validateBody(verifyOtpSchema), asyncHandler(authController.verifyOtp));
+authRouter.post('/signup/verify-otp', validateBody(signupVerifyOtpSchema), asyncHandler(authController.verifySignupOtps));
+authRouter.post('/google', validateBody(oauthGoogleSchema), asyncHandler(authController.googleAuth));
+authRouter.post('/apple', validateBody(oauthAppleSchema), asyncHandler(authController.appleAuth));
+authRouter.post('/oauth', validateBody(oauthUnifiedSchema), asyncHandler(authController.oauthAuth));
 authRouter.post('/login', validateBody(loginDriverSchema), asyncHandler(authController.login));
 authRouter.post('/refresh', validateBody(refreshSessionSchema), asyncHandler(authController.refresh));
 authRouter.post('/forgot-password', validateBody(forgotPasswordSchema), asyncHandler(authController.forgotPassword));

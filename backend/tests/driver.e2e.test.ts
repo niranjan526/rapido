@@ -81,7 +81,7 @@ describe('Ultra Rapido Production Driver Backend E2E Suite', () => {
     });
     expect(underage.status).toBe(400);
 
-    // Register WITHOUT password (matches RiderProfileSetupScreen UI)
+    // Register WITHOUT password (matches RiderProfileSetupScreen UI) -> issues dual SMS + Email signup OTPs
     const reg = await request(httpServer).post('/api/driver/auth/register').send({
       firstName: 'Arjun',
       lastName: 'Mehta',
@@ -94,15 +94,20 @@ describe('Ultra Rapido Production Driver Backend E2E Suite', () => {
     expect(reg.status).toBe(201);
     expect(reg.body.user.passwordConfigured).toBe(false);
     expect(reg.body.driver.accountStatus).toBe('pending_verification');
+    expect(reg.body.signupOtpRequired).toBe(true);
+    expect(reg.body.otpVerifications.sms.devOtpCode).toMatch(/^\d{4}$/);
+    expect(reg.body.otpVerifications.email.devOtpCode).toMatch(/^\d{4}$/);
 
     // Verify mobile OTP
     const verifyRes = await request(httpServer).post('/api/driver/auth/verify-otp').send({
       target: '9888877771',
-      code: reg.body.otpVerification.devOtpCode,
+      code: reg.body.otpVerifications.sms.devOtpCode,
       channel: 'sms',
       purpose: 'signup',
     });
     expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.verificationStatus.isPhoneVerified).toBe(true);
+    expect(verifyRes.body.verificationStatus.signupCompleted).toBe(false);
 
     // Attempt login before password set -> 401 PASSWORD_NOT_SET
     const noPassLogin = await request(httpServer).post('/api/driver/auth/login').send({
@@ -131,6 +136,31 @@ describe('Ultra Rapido Production Driver Backend E2E Suite', () => {
     });
     expect(reset.status).toBe(200);
 
+    // Password login is blocked until Email signup OTP is also verified (403 SIGNUP_OTP_VERIFICATION_REQUIRED)
+    const blockedUnverifiedEmailLogin = await request(httpServer).post('/api/driver/auth/login').send({
+      identifier: '9888877771',
+      password: 'strongPassword99',
+      deviceName: 'Pixel 8',
+    });
+    expect(blockedUnverifiedEmailLogin.status).toBe(403);
+    expect(blockedUnverifiedEmailLogin.body.error.code).toBe('SIGNUP_OTP_VERIFICATION_REQUIRED');
+    expect(blockedUnverifiedEmailLogin.body.error.details.pendingChannels).toEqual(['email']);
+
+    // Resend and verify email signup OTP
+    const resendEmailOtp = await request(httpServer).post('/api/driver/auth/resend-otp').send({
+      target: 'arjun.captain@ultrarapido.in',
+      channel: 'email',
+      purpose: 'signup',
+    });
+    expect(resendEmailOtp.status).toBe(200);
+
+    const verifyEmailRes = await request(httpServer).post('/api/driver/auth/signup/verify-otp').send({
+      email: 'arjun.captain@ultrarapido.in',
+      emailCode: resendEmailOtp.body.devOtpCode,
+    });
+    expect(verifyEmailRes.status).toBe(200);
+    expect(verifyEmailRes.body.verificationStatus.signupCompleted).toBe(true);
+
     const loggedIn = await request(httpServer).post('/api/driver/auth/login').send({
       identifier: '9888877771',
       password: 'strongPassword99',
@@ -155,6 +185,75 @@ describe('Ultra Rapido Production Driver Backend E2E Suite', () => {
       .get('/api/driver/profile')
       .set('Authorization', `Bearer ${refreshed.body.accessToken}`);
     expect(revokedCall.status).toBe(401);
+  });
+
+  it('supports Google and Apple Captain sign-up and repeat sign-in', async () => {
+    const googleSignup = await request(httpServer).post('/api/driver/auth/google').send({
+      idToken: 'dev-google:google-cap-881',
+      email: 'rohan.google@ultrarapido.in',
+      fullName: 'Rohan Kulkarni',
+      phone: '9777766661',
+      city: 'Hyderabad',
+    });
+    expect(googleSignup.status).toBe(201);
+    expect(googleSignup.body.isNewUser).toBe(true);
+    expect(googleSignup.body.provider).toBe('google');
+    expect(googleSignup.body.user.authProvider).toBe('google');
+    expect(googleSignup.body.user.isEmailVerified).toBe(true);
+    expect(googleSignup.body.otpVerification.devOtpCode).toMatch(/^\d{4}$/);
+
+    // Verify phone OTP issued during Google signup
+    const verifyGooglePhone = await request(httpServer).post('/api/driver/auth/verify-otp').send({
+      target: '9777766661',
+      code: googleSignup.body.otpVerification.devOtpCode,
+      channel: 'sms',
+      purpose: 'signup',
+    });
+    expect(verifyGooglePhone.status).toBe(200);
+
+    // Repeat Google sign-in returns 200 and existing user
+    const googleRepeat = await request(httpServer).post('/api/driver/auth/google').send({
+      idToken: 'dev-google:google-cap-881',
+    });
+    expect(googleRepeat.status).toBe(200);
+    expect(googleRepeat.body.isNewUser).toBe(false);
+    expect(googleRepeat.body.user.id).toBe(googleSignup.body.user.id);
+
+    // Apple signup using signed-structure JWT payload
+    const applePayload = Buffer.from(
+      JSON.stringify({
+        sub: 'apple-cap-992',
+        iss: 'https://appleid.apple.com',
+        email: 'neha.apple@ultrarapido.in',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })
+    ).toString('base64url');
+    const appleHeader = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const appleSignup = await request(httpServer).post('/api/driver/auth/apple').send({
+      idToken: `${appleHeader}.${applePayload}.devsig`,
+      fullName: 'Neha Verma',
+    });
+    expect(appleSignup.status).toBe(201);
+    expect(appleSignup.body.isNewUser).toBe(true);
+    expect(appleSignup.body.provider).toBe('apple');
+    expect(appleSignup.body.user.phone).toBeNull();
+    expect(appleSignup.body.user.isEmailVerified).toBe(true);
+
+    // Repeat Apple login works via sub lookup even without email in repeat token
+    const appleRepeatPayload = Buffer.from(
+      JSON.stringify({
+        sub: 'apple-cap-992',
+        iss: 'https://appleid.apple.com',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })
+    ).toString('base64url');
+    const appleRepeat = await request(httpServer).post('/api/driver/auth/apple').send({
+      idToken: `${appleHeader}.${appleRepeatPayload}.devsig`,
+    });
+    expect(appleRepeat.status).toBe(200);
+    expect(appleRepeat.body.isNewUser).toBe(false);
+    expect(appleRepeat.body.user.id).toBe(appleSignup.body.user.id);
   });
 
   it('handles Driver profile, KYC uploads, vehicle registration, Admin verification & availability toggling', async () => {

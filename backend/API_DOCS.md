@@ -13,9 +13,10 @@
 - `GET /api-docs` / `GET /api-docs.json` — Swagger UI & OpenAPI spec
 
 ### Auth & Sessions (`/api/driver/auth`)
-- `POST /register` — Register driver (password optional per 3-step UI) + send SMS OTP
-- `POST /send-otp` / `POST /verify-otp` — Hashed OTP challenges w/ expiry & resend limits
-- `POST /login` — Identifier + password login returning JWT + refresh token
+- `POST /register` — Register driver (password optional per 3-step UI) + issue dual SMS & Email signup OTPs
+- `POST /send-otp` / `POST /resend-otp` / `POST /verify-otp` / `POST /signup/verify-otp` — Hashed SMS & Email OTP challenges w/ expiry & resend limits
+- `POST /google` / `POST /apple` / `POST /oauth` — Google & Apple ID-token verification, OAuth Captain sign-up & sign-in
+- `POST /login` — Identifier + password login returning JWT + refresh token (enforces signup SMS + Email OTP verification)
 - `POST /refresh` — Refresh token rotation
 - `POST /logout` / `POST /logout-all` — Revoke current or all device sessions
 - `GET /sessions` / `DELETE /sessions/:sessionId` — Device session tracking

@@ -70,26 +70,78 @@ export const openApiSpec = {
           },
         },
         responses: {
-          '201': { description: 'Applicant registered and SMS OTP issued' },
+          '201': { description: 'Applicant registered and dual SMS + Email signup OTPs issued' },
           '400': { description: 'Validation error (e.g. age < 18)' },
           '409': { description: 'Duplicate phone/email' },
         },
+      },
+    },
+    '/api/driver/auth/send-otp': {
+      post: {
+        tags: ['Auth'],
+        security: [],
+        summary: 'Issue or resend 4-digit SMS or Email OTP challenge',
+        responses: { '200': { description: 'OTP dispatched' }, '429': { description: 'Resend limit reached' } },
+      },
+    },
+    '/api/driver/auth/resend-otp': {
+      post: {
+        tags: ['Auth'],
+        security: [],
+        summary: 'Resend 4-digit SMS or Email OTP challenge',
+        responses: { '200': { description: 'OTP re-sent' }, '429': { description: 'Resend limit reached' } },
       },
     },
     '/api/driver/auth/verify-otp': {
       post: {
         tags: ['Auth'],
         security: [],
-        summary: 'Verify SMS or Email OTP code',
+        summary: 'Verify SMS or Email OTP code and update signup verification state',
         responses: { '200': { description: 'Verified' }, '400': { description: 'Invalid OTP' }, '410': { description: 'Expired' }, '429': { description: 'Locked' } },
+      },
+    },
+    '/api/driver/auth/signup/verify-otp': {
+      post: {
+        tags: ['Auth'],
+        security: [],
+        summary: 'Verify mobile and/or email signup OTPs together',
+        responses: { '200': { description: 'Signup OTP verification updated' }, '400': { description: 'Invalid OTP' } },
+      },
+    },
+    '/api/driver/auth/google': {
+      post: {
+        tags: ['Auth'],
+        security: [],
+        summary: 'Sign up or sign in Driver/Captain with Google ID token',
+        responses: { '200': { description: 'Existing Google account logged in' }, '201': { description: 'New Google Captain account created' }, '401': { description: 'Invalid Google token' } },
+      },
+    },
+    '/api/driver/auth/apple': {
+      post: {
+        tags: ['Auth'],
+        security: [],
+        summary: 'Sign up or sign in Driver/Captain with Apple ID token',
+        responses: { '200': { description: 'Existing Apple account logged in' }, '201': { description: 'New Apple Captain account created' }, '401': { description: 'Invalid Apple token' } },
+      },
+    },
+    '/api/driver/auth/oauth': {
+      post: {
+        tags: ['Auth'],
+        security: [],
+        summary: 'Unified Google/Apple OAuth sign-up and sign-in',
+        responses: { '200': { description: 'Signed in' }, '201': { description: 'Signed up' } },
       },
     },
     '/api/driver/auth/login': {
       post: {
         tags: ['Auth'],
         security: [],
-        summary: 'Driver/Admin login returning JWT access + refresh tokens and tracked session',
-        responses: { '200': { description: 'Authenticated' }, '401': { description: 'Invalid credentials or password not set' } },
+        summary: 'Driver/Admin login returning JWT access + refresh tokens and tracked session (enforces signup OTP verification)',
+        responses: {
+          '200': { description: 'Authenticated' },
+          '401': { description: 'Invalid credentials or password not set' },
+          '403': { description: 'SIGNUP_OTP_VERIFICATION_REQUIRED or suspended account' },
+        },
       },
     },
     '/api/driver/auth/refresh': {

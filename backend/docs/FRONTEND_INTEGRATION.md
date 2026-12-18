@@ -148,7 +148,7 @@ export function connectDriverSocket(jwtAccessToken: string) {
 ---
 
 ## 5. Module-by-Module Endpoint Summary
-- **Auth (`RiderWelcome` → `Login`)**: `POST /auth/register`, `POST /auth/verify-otp`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`
+- **Auth (`RiderWelcome` → `Login`)**: `POST /auth/register`, `POST /auth/send-otp`, `POST /auth/resend-otp`, `POST /auth/verify-otp`, `POST /auth/signup/verify-otp`, `POST /auth/google`, `POST /auth/apple`, `POST /auth/oauth`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`
 - **KYC Docs & Vehicle**: `POST /documents`, `POST /vehicles`, `POST /vehicles/:id/images`, `POST /onboarding/submit`, `GET /onboarding/status`
 - **Availability & Dashboard**: `PATCH /availability`, `GET /dashboard`, `GET /rides/requests`
 - **Active Trip & OTP**: `POST /rides/:id/accept`, `POST /rides/:id/arrived`, `POST /rides/:id/verify-otp`, `POST /rides/:id/location`, `POST /rides/:id/complete`, `POST /rides/:id/cancel`
