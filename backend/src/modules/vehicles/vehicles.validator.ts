@@ -36,5 +36,5 @@ export const createOrUpdateVehicleSchema = z.object({
 });
 
 export const toggleServicesSchema = z.object({
-  services: z.record(z.boolean()),
+  services: z.record(z.string(), z.boolean()),
 });
