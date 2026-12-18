@@ -1,5 +1,5 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React from 'react';
+import React, { useState } from 'react';
 
 import { useAppState } from '@/hooks/AppStateContext';
 import type { AuthStackParamList } from '@/types';
@@ -11,16 +11,56 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'EmailVerification'>;
  * Email OTP verification screen matching Figma `c-mail verification` (`119:329`).
  */
 export function EmailVerificationScreen({ navigation, route }: Props) {
-  const { email, fullName, phone } = route.params;
-  const { completeCustomerSignUp } = useAppState();
+  const {
+    email,
+    fullName,
+    phone,
+    scope = 'customer',
+    purpose = 'signup',
+    devOtpHint: initialHint,
+    nextRoute,
+  } = route.params;
+  const { completeCustomerSignUp, pendingCustomerSignUp, resendAuthOtp, verifyAuthOtp } =
+    useAppState();
+  const [devOtpHint, setDevOtpHint] = useState<string | undefined>(
+    initialHint ?? (scope === 'customer' ? pendingCustomerSignUp?.devEmailOtp : undefined)
+  );
 
   return (
     <VerificationCodeView
       title="Verify Email"
       subtitle={`Enter the 4-digit code sent to ${email || 'your email address'}`}
+      devOtpHint={devOtpHint}
       onBackPress={() => navigation.goBack()}
-      onVerified={() => {
-        void completeCustomerSignUp({ email, fullName, phone });
+      onResend={async () => {
+        const res = await resendAuthOtp({
+          scope,
+          target: email,
+          channel: 'email',
+          purpose,
+        });
+        if (res.devOtpCode) {
+          setDevOtpHint(res.devOtpCode);
+        }
+      }}
+      onVerified={async (code) => {
+        await verifyAuthOtp({
+          scope,
+          target: email,
+          code,
+          channel: 'email',
+          purpose,
+        });
+
+        if (nextRoute === 'Login') {
+          navigation.navigate('Login', { role: scope });
+          return;
+        }
+        if (scope === 'captain' || nextRoute === 'RiderDocumentUpload') {
+          navigation.navigate('RiderDocumentUpload');
+          return;
+        }
+        await completeCustomerSignUp({ email, fullName, phone });
       }}
     />
   );

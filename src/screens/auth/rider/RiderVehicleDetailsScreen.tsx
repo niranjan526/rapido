@@ -79,6 +79,7 @@ interface Step3Errors {
   vehicleColor?: string | null;
   manufacturingYear?: string | null;
   vehicleImages?: string | null;
+  notice?: string | null;
 }
 
 /**
@@ -92,6 +93,7 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
 
   const [typeModalOpen, setTypeModalOpen] = useState(false);
   const [yearModalOpen, setYearModalOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Step3Errors>({});
 
   const uploadedVehiclePhotoCount = VEHICLE_IMAGE_SLOTS.filter(
@@ -149,8 +151,9 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
     RIDER_VEHICLE_CATEGORIES.find((c) => c.id === vehicle.vehicleType) ??
     RIDER_VEHICLE_CATEGORIES[0];
 
-  const handleSubmit = () => {
-    const regClean = vehicle.registrationNumber.replace(/\s+/g, '').toUpperCase();
+  const handleSubmit = async () => {
+    if (submitting) return;
+    const regClean = vehicle.registrationNumber.replace(/[\s-]/g, '').toUpperCase();
     const nextErrors: Step3Errors = {
       vehicleType: vehicle.vehicleType ? null : 'Select a vehicle type.',
       vehicleMake:
@@ -183,8 +186,20 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
     }
 
     setErrors({});
-    submitApplication();
-    navigation.navigate('RiderVerificationStatus');
+    setSubmitting(true);
+    try {
+      await submitApplication();
+      navigation.navigate('RiderVerificationStatus');
+    } catch (err) {
+      setErrors({
+        notice:
+          err instanceof Error
+            ? err.message
+            : 'Unable to submit Rider application. Please try again.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -499,6 +514,7 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
             Your application enters manual verification after submission. All IDs & registration numbers are masked in status views.
           </Text>
         </View>
+        {errors.notice ? <Text style={styles.errorText}>{errors.notice}</Text> : null}
       </View>
 
       {/* Bottom Action Bar */}
@@ -510,8 +526,11 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
           style={styles.backActionBtn}
         />
         <PrimaryButton
-          label="Submit Application"
-          onPress={handleSubmit}
+          label={submitting ? 'Submitting...' : 'Submit Application'}
+          onPress={() => {
+            void handleSubmit();
+          }}
+          disabled={submitting}
           rightIcon={
             <Ionicons name="checkmark-circle" size={18} color={COLORS.textPrimary} />
           }

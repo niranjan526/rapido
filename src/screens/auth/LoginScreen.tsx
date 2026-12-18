@@ -11,7 +11,9 @@ import {
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
+import { useOAuthAuth } from '@/hooks/useOAuthAuth';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { ApiRequestError } from '@/services/authApi';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import { validatePassword, validatePhoneOrEmail } from '@/utils/validation';
@@ -31,13 +33,15 @@ const ROLE_OPTIONS = [
 export function LoginScreen({ navigation, route }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
     useResponsiveLayout();
-  const { signInCustomer, signInRider } = useAppState();
+  const { resendAuthOtp, signInCustomer, signInRider, signInWithOAuth } = useAppState();
+  const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
   const [role, setRole] = useState<RoleMode>(
     route.params?.role === 'captain' ? 'captain' : 'customer'
   );
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<{
     identifier?: string | null;
     password?: string | null;
@@ -45,6 +49,7 @@ export function LoginScreen({ navigation, route }: Props) {
   }>({});
 
   const handleLogin = async () => {
+    if (submitting) return;
     const identifierError = validatePhoneOrEmail(identifier);
     const passwordError = validatePassword(password);
 
@@ -54,22 +59,102 @@ export function LoginScreen({ navigation, route }: Props) {
     }
 
     setErrors({});
+    setSubmitting(true);
     const payload = {
       identifier: identifier.trim(),
+      password,
       rememberMe,
     };
 
-    if (role === 'captain') {
-      await signInRider(payload);
-    } else {
-      await signInCustomer({ ...payload, role: 'customer' });
+    try {
+      if (role === 'captain') {
+        await signInRider(payload);
+      } else {
+        await signInCustomer({ ...payload, role: 'customer' });
+      }
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.code === 'SIGNUP_OTP_VERIFICATION_REQUIRED') {
+        const pendingChannels = Array.isArray(err.details?.pendingChannels)
+          ? (err.details.pendingChannels as ('sms' | 'email')[])
+          : [];
+        const pendingPhone =
+          typeof err.details?.phone === 'string' ? err.details.phone : '';
+        const pendingEmail =
+          typeof err.details?.email === 'string' ? err.details.email : '';
+
+        if (pendingChannels.includes('sms') && pendingPhone) {
+          const otp = await resendAuthOtp({
+            scope: role,
+            target: pendingPhone,
+            channel: 'sms',
+            purpose: 'signup',
+          }).catch(() => ({ devOtpCode: undefined }));
+          navigation.navigate('MobileVerification', {
+            phone: pendingPhone,
+            email: pendingEmail || undefined,
+            scope: role,
+            purpose: 'signup',
+            devOtpHint: otp.devOtpCode,
+            nextRoute: pendingChannels.includes('email') ? 'EmailVerification' : 'Login',
+          });
+          return;
+        }
+        if (pendingChannels.includes('email') && pendingEmail) {
+          const otp = await resendAuthOtp({
+            scope: role,
+            target: pendingEmail,
+            channel: 'email',
+            purpose: 'signup',
+          }).catch(() => ({ devOtpCode: undefined }));
+          navigation.navigate('EmailVerification', {
+            email: pendingEmail,
+            phone: pendingPhone || undefined,
+            scope: role,
+            purpose: 'signup',
+            devOtpHint: otp.devOtpCode,
+            nextRoute: 'Login',
+          });
+          return;
+        }
+      }
+      setErrors({
+        notice: err instanceof Error ? err.message : 'Unable to log in. Please try again.',
+      });
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const handleSocialNotice = (provider: 'Google' | 'Apple') => {
-    setErrors({
-      notice: `${provider} sign-in will be connected once backend OAuth is configured in Stage 6.`,
-    });
+  const handleSocialLogin = async (provider: 'google' | 'apple') => {
+    if (submitting) return;
+    setErrors({});
+    setSubmitting(true);
+    try {
+      const cred =
+        provider === 'google'
+          ? await requestGoogleCredential(role)
+          : await requestAppleCredential(role);
+      if (!cred) return;
+      await signInWithOAuth({
+        provider: cred.provider,
+        role,
+        idToken: cred.idToken,
+        authorizationCode: cred.authorizationCode,
+        email: cred.email,
+        fullName: cred.fullName,
+        firstName: cred.firstName,
+        lastName: cred.lastName,
+      });
+    } catch (err) {
+      setErrors({
+        notice:
+          err instanceof Error
+            ? err.message
+            : `${provider === 'google' ? 'Google' : 'Apple'} sign-in failed.`,
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -197,7 +282,7 @@ export function LoginScreen({ navigation, route }: Props) {
             </Pressable>
 
             <Pressable
-              onPress={() => navigation.navigate('ResetPassword')}
+              onPress={() => navigation.navigate('ResetPassword', { role })}
               hitSlop={8}
             >
               <Text style={styles.forgotText}>Forgot Password?</Text>
@@ -205,8 +290,11 @@ export function LoginScreen({ navigation, route }: Props) {
           </View>
 
           <PrimaryButton
-            label="Login"
-            onPress={handleLogin}
+            label={submitting ? 'Signing In...' : 'Login'}
+            onPress={() => {
+              void handleLogin();
+            }}
+            disabled={submitting}
             rightIcon={
               <Ionicons name="arrow-forward" size={17} color={COLORS.textPrimary} />
             }
@@ -224,7 +312,10 @@ export function LoginScreen({ navigation, route }: Props) {
 
           <View style={styles.socialRow}>
             <Pressable
-              onPress={() => handleSocialNotice('Google')}
+              onPress={() => {
+                void handleSocialLogin('google');
+              }}
+              disabled={submitting}
               style={({ pressed }) => [
                 styles.socialGoogle,
                 pressed && styles.pressed,
@@ -234,7 +325,10 @@ export function LoginScreen({ navigation, route }: Props) {
               <Text style={styles.socialGoogleText}>Google</Text>
             </Pressable>
             <Pressable
-              onPress={() => handleSocialNotice('Apple')}
+              onPress={() => {
+                void handleSocialLogin('apple');
+              }}
+              disabled={submitting}
               style={({ pressed }) => [
                 styles.socialApple,
                 pressed && styles.pressed,
