@@ -10,11 +10,13 @@ import {
   RiderAllOrdersScreen,
   RiderDocumentsScreen,
   RiderEarningsGuideScreen,
+  RiderEarningsScreen,
   RiderEditProfileScreen,
   RiderIdCardScreen,
   RiderIncentivesScreen,
   RiderLanguageSettingsScreen,
   RiderNotificationsScreen,
+  RiderPassesScreen,
   RiderRaiseIssueScreen,
   RiderRateCardScreen,
   RiderRequestSubstituteScreen,
@@ -143,6 +145,8 @@ function RootRoutes() {
               name="RiderNotifications"
               component={RiderNotificationsScreen}
             />
+            <RootStack.Screen name="RiderPasses" component={RiderPassesScreen} />
+            <RootStack.Screen name="RiderEarnings" component={RiderEarningsScreen} />
             <RootStack.Screen name="ReportIssue" component={ReportIssueScreen} />
             <RootStack.Screen name="ReportSubmitted" component={ReportSubmittedScreen} />
             <RootStack.Screen name="EditProfile" component={EditProfileScreen} />

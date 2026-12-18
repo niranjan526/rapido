@@ -12,7 +12,6 @@ import {
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import {
-  ELIGIBLE_COLLEAGUE_RIDERS,
   type EligibleColleagueRider,
   type RiderRideItem,
   useRiderState,
@@ -38,15 +37,19 @@ const REASONS = [
 
 export function RiderRequestSubstituteScreen({ navigation, route }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { rides, requestPassReassignment } = useRiderState();
+  const {
+    rides,
+    eligibleColleagues,
+    isSyncing,
+    requestPassReassignment,
+  } = useRiderState();
   const ride = rides.find((item) => item.id === route.params.rideId);
 
   const [unavailableDate, setUnavailableDate] = useState<string>(UNAVAILABLE_DATES[0]);
   const [reason, setReason] = useState<string>(REASONS[0].key);
   const [mode, setMode] = useState<'dispatcher' | 'colleague'>('dispatcher');
-  const [selectedColleague, setSelectedColleague] = useState<EligibleColleagueRider>(
-    ELIGIBLE_COLLEAGUE_RIDERS[0]
-  );
+  const [selectedColleague, setSelectedColleague] =
+    useState<EligibleColleagueRider | null>(eligibleColleagues[0] ?? null);
   const [colleagueModalOpen, setColleagueModalOpen] = useState(false);
   const [note, setNote] = useState('');
   const [reassignedRide, setReassignedRide] = useState<RiderRideItem | null>(null);
@@ -69,26 +72,33 @@ export function RiderRequestSubstituteScreen({ navigation, route }: Props) {
     );
   }
 
-  const handleSubmit = () => {
-    const result = requestPassReassignment({
+  const handleSubmit = async () => {
+    if (mode === 'colleague' && !selectedColleague) {
+      setSubmitError('Select an eligible colleague or use dispatcher reassignment.');
+      return;
+    }
+    const res = await requestPassReassignment({
       rideId: ride.id,
       unavailableDate,
       reason,
       mode,
+      targetRiderId: mode === 'colleague' ? selectedColleague?.id : undefined,
       targetRiderName:
-        mode === 'colleague'
+        mode === 'colleague' && selectedColleague
           ? `${selectedColleague.name} (${selectedColleague.vehicle})`
           : undefined,
       note,
     });
 
-    if (!result) {
-      setSubmitError('This pass booking has already been reassigned or cannot be modified.');
+    if (!res.ok || !res.data) {
+      setSubmitError(
+        res.error ?? 'Unable to reassign booking. Live dispatch backend required.'
+      );
       return;
     }
 
     setSubmitError(null);
-    setReassignedRide(result);
+    setReassignedRide(res.data);
   };
 
   if (reassignedRide) {
@@ -240,8 +250,14 @@ export function RiderRequestSubstituteScreen({ navigation, route }: Props) {
         </Pressable>
 
         <Pressable
-          onPress={() => setMode('colleague')}
-          style={[styles.modeCard, mode === 'colleague' && styles.modeCardActive]}
+          onPress={() => {
+            if (eligibleColleagues.length > 0) setMode('colleague');
+          }}
+          style={[
+            styles.modeCard,
+            mode === 'colleague' && styles.modeCardActive,
+            eligibleColleagues.length === 0 && { opacity: 0.6 },
+          ]}
         >
           <View style={styles.modeHead}>
             <Ionicons name="swap-horizontal-outline" size={20} color={COLORS.textPrimary} />
@@ -253,20 +269,26 @@ export function RiderRequestSubstituteScreen({ navigation, route }: Props) {
             </View>
           </View>
 
-          <View style={styles.colleagueRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.colName}>{selectedColleague.name}</Text>
-              <Text style={styles.colMeta}>
-                {`${selectedColleague.vehicle} • ${selectedColleague.distanceKm} km away • ${selectedColleague.rating} ★`}
-              </Text>
+          {selectedColleague ? (
+            <View style={styles.colleagueRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.colName}>{selectedColleague.name}</Text>
+                <Text style={styles.colMeta}>
+                  {`${selectedColleague.vehicle}${selectedColleague.distanceKm !== null ? ` • ${selectedColleague.distanceKm} km away` : ''}${selectedColleague.rating !== null ? ` • ${selectedColleague.rating} ★` : ''}`}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setColleagueModalOpen(true)}
+                style={styles.changeBtn}
+              >
+                <Text style={styles.changeBtnText}>Change</Text>
+              </Pressable>
             </View>
-            <Pressable
-              onPress={() => setColleagueModalOpen(true)}
-              style={styles.changeBtn}
-            >
-              <Text style={styles.changeBtnText}>Change</Text>
-            </Pressable>
-          </View>
+          ) : (
+            <Text style={styles.colMeta}>
+              No nearby colleague list synced from backend dispatch. Use dispatcher reassignment above.
+            </Text>
+          )}
         </Pressable>
 
         {/* Note */}
@@ -283,7 +305,11 @@ export function RiderRequestSubstituteScreen({ navigation, route }: Props) {
 
         {submitError ? <Text style={styles.errorText}>{submitError}</Text> : null}
 
-        <PrimaryButton label="Submit Reassignment Request" onPress={handleSubmit} />
+        <PrimaryButton
+          label="Submit Reassignment Request"
+          loading={isSyncing}
+          onPress={() => void handleSubmit()}
+        />
       </View>
 
       <BottomSheetModal
@@ -292,8 +318,8 @@ export function RiderRequestSubstituteScreen({ navigation, route }: Props) {
         title="Select Eligible Rider"
       >
         <View style={styles.colList}>
-          {ELIGIBLE_COLLEAGUE_RIDERS.map((col) => {
-            const active = col.id === selectedColleague.id;
+          {eligibleColleagues.map((col) => {
+            const active = col.id === selectedColleague?.id;
             return (
               <Pressable
                 key={col.id}
@@ -307,7 +333,7 @@ export function RiderRequestSubstituteScreen({ navigation, route }: Props) {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.colName}>{col.name}</Text>
                   <Text style={styles.colMeta}>
-                    {`${col.vehicle} • ${col.distanceKm} km away • ${col.status}`}
+                    {`${col.vehicle}${col.distanceKm !== null ? ` • ${col.distanceKm} km away` : ''} • ${col.status}`}
                   </Text>
                 </View>
                 <Ionicons

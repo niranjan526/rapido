@@ -17,7 +17,9 @@ import {
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
+import { useOAuthAuth } from '@/hooks/useOAuthAuth';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { ApiRequestError } from '@/services/authApi';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import {
@@ -60,7 +62,9 @@ interface FormErrors {
 export function SignUpScreen({ navigation }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
     useResponsiveLayout();
-  const { setPendingCustomerSignUp } = useAppState();
+  const { registerCustomerWithBackend, signInWithOAuth } = useAppState();
+  const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
+  const [submitting, setSubmitting] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [countryCode, setCountryCode] = useState<CountryOption>(
@@ -75,7 +79,8 @@ export function SignUpScreen({ navigation }: Props) {
   const [termsModalOpen, setTermsModalOpen] = useState(false);
   const [errors, setErrors] = useState<FormErrors>({});
 
-  const handleSignUp = () => {
+  const handleSignUp = async () => {
+    if (submitting) return;
     const nextErrors: FormErrors = {
       fullName: validateFullName(fullName),
       email: validateEmail(email),
@@ -95,22 +100,74 @@ export function SignUpScreen({ navigation }: Props) {
     }
 
     setErrors({});
+    setSubmitting(true);
     const formattedPhone = `${countryCode.code} ${phone.trim()}`;
     const trimmedName = fullName.trim();
     const trimmedEmail = email.trim();
 
-    setPendingCustomerSignUp({
-      fullName: trimmedName,
-      email: trimmedEmail,
-      phone: formattedPhone,
-    });
+    try {
+      const res = await registerCustomerWithBackend({
+        fullName: trimmedName,
+        email: trimmedEmail,
+        countryCode: countryCode.code,
+        phone: phone.trim(),
+        password,
+      });
 
-    navigation.navigate('MobileVerification', {
-      phone: formattedPhone,
-      email: trimmedEmail,
-      fullName: trimmedName,
-      nextRoute: 'EmailVerification',
-    });
+      navigation.navigate('MobileVerification', {
+        phone: formattedPhone,
+        email: trimmedEmail,
+        fullName: trimmedName,
+        scope: 'customer',
+        purpose: 'signup',
+        devOtpHint: res.verification?.sms?.devOtpCode,
+        nextRoute: 'EmailVerification',
+      });
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        setErrors({
+          notice: err.message,
+        });
+      } else {
+        setErrors({
+          notice: err instanceof Error ? err.message : 'Unable to create account right now.',
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSocialSignUp = async (provider: 'google' | 'apple') => {
+    if (submitting) return;
+    setErrors({});
+    setSubmitting(true);
+    try {
+      const cred =
+        provider === 'google'
+          ? await requestGoogleCredential('customer')
+          : await requestAppleCredential('customer');
+      if (!cred) return;
+      await signInWithOAuth({
+        provider: cred.provider,
+        role: 'customer',
+        idToken: cred.idToken,
+        authorizationCode: cred.authorizationCode,
+        email: cred.email,
+        fullName: cred.fullName,
+        firstName: cred.firstName,
+        lastName: cred.lastName,
+      });
+    } catch (err) {
+      setErrors({
+        notice:
+          err instanceof Error
+            ? err.message
+            : `${provider === 'google' ? 'Google' : 'Apple'} sign-up failed.`,
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -298,8 +355,11 @@ export function SignUpScreen({ navigation }: Props) {
         </View>
 
         <PrimaryButton
-          label="Sign Up"
-          onPress={handleSignUp}
+          label={submitting ? 'Creating Account...' : 'Sign Up'}
+          onPress={() => {
+            void handleSignUp();
+          }}
+          disabled={submitting}
           rightIcon={
             <Ionicons name="arrow-forward" size={17} color={COLORS.textPrimary} />
           }
@@ -327,13 +387,10 @@ export function SignUpScreen({ navigation }: Props) {
 
           <View style={styles.socialRow}>
             <Pressable
-              onPress={() =>
-                setErrors((p) => ({
-                  ...p,
-                  notice:
-                    'Google sign-up will be connected once backend OAuth is configured in Stage 6.',
-                }))
-              }
+              onPress={() => {
+                void handleSocialSignUp('google');
+              }}
+              disabled={submitting}
               style={({ pressed }) => [
                 styles.socialGoogle,
                 pressed && styles.pressed,
@@ -343,13 +400,10 @@ export function SignUpScreen({ navigation }: Props) {
               <Text style={styles.socialGoogleText}>Google</Text>
             </Pressable>
             <Pressable
-              onPress={() =>
-                setErrors((p) => ({
-                  ...p,
-                  notice:
-                    'Apple sign-up will be connected once backend OAuth is configured in Stage 6.',
-                }))
-              }
+              onPress={() => {
+                void handleSocialSignUp('apple');
+              }}
+              disabled={submitting}
               style={({ pressed }) => [
                 styles.socialApple,
                 pressed && styles.pressed,

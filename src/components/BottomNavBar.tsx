@@ -100,7 +100,7 @@ export function BottomNavBar({ state, descriptors, navigation }: BottomTabBarPro
               onPress={onPress}
               style={({ pressed }) => [styles.tabItem, pressed && styles.pressed]}
             >
-              <View style={styles.iconSlot}>
+              <View style={[styles.iconSlot, isFocused && styles.iconSlotActive]}>
                 <FigmaIcon
                   name={isFocused ? meta.activeIcon : meta.inactiveIcon}
                   width={NAV_ICON_SIZE}
@@ -150,10 +150,14 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   iconSlot: {
-    width: NAV_ICON_SIZE,
-    height: NAV_ICON_SIZE,
+    width: 44,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  iconSlotActive: {
+    backgroundColor: COLORS.brandYellow,
   },
   label: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,

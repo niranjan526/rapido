@@ -34,10 +34,17 @@ interface JwtPayload {
   picture?: string;
 }
 
-interface JsonWebKeyWithMeta extends crypto.JsonWebKey {
+interface JsonWebKeyWithMeta {
+  kty: string;
+  n?: string;
+  e?: string;
+  crv?: string;
+  x?: string;
+  y?: string;
   kid?: string;
   alg?: string;
   use?: string;
+  [key: string]: unknown;
 }
 
 const jwksCache = new Map<string, { expiresAt: number; keys: JsonWebKeyWithMeta[] }>();

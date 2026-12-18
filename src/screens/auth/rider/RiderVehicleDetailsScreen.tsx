@@ -79,6 +79,8 @@ interface Step3Errors {
   vehicleColor?: string | null;
   manufacturingYear?: string | null;
   vehicleImages?: string | null;
+  contactVerification?: string | null;
+  notice?: string | null;
 }
 
 /**
@@ -92,6 +94,7 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
 
   const [typeModalOpen, setTypeModalOpen] = useState(false);
   const [yearModalOpen, setYearModalOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Step3Errors>({});
 
   const uploadedVehiclePhotoCount = VEHICLE_IMAGE_SLOTS.filter(
@@ -149,8 +152,11 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
     RIDER_VEHICLE_CATEGORIES.find((c) => c.id === vehicle.vehicleType) ??
     RIDER_VEHICLE_CATEGORIES[0];
 
-  const handleSubmit = () => {
-    const regClean = vehicle.registrationNumber.replace(/\s+/g, '').toUpperCase();
+  const handleSubmit = async () => {
+    if (submitting) return;
+    const contactVerified =
+      draft.verification.phone.verified && draft.verification.email.verified;
+    const regClean = vehicle.registrationNumber.replace(/[\s-]/g, '').toUpperCase();
     const nextErrors: Step3Errors = {
       vehicleType: vehicle.vehicleType ? null : 'Select a vehicle type.',
       vehicleMake:
@@ -175,6 +181,9 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
       vehicleImages: allVehiclePhotosUploaded
         ? null
         : `Upload all ${VEHICLE_IMAGE_SLOTS.length} vehicle photos (${VEHICLE_IMAGE_SLOTS.length - uploadedVehiclePhotoCount} remaining).`,
+      contactVerification: contactVerified
+        ? null
+        : 'Phone and email OTP verification must be completed in Step 1 before submitting.',
     };
 
     if (Object.values(nextErrors).some(Boolean)) {
@@ -183,8 +192,20 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
     }
 
     setErrors({});
-    submitApplication();
-    navigation.navigate('RiderVerificationStatus');
+    setSubmitting(true);
+    try {
+      await submitApplication();
+      navigation.navigate('RiderVerificationStatus');
+    } catch (err) {
+      setErrors({
+        notice:
+          err instanceof Error
+            ? err.message
+            : 'Unable to submit Rider application. Please try again.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -493,12 +514,26 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
           </View>
         </View>
 
+        {errors.contactVerification ? (
+          <View style={styles.verificationErrBox}>
+            <Ionicons name="alert-circle-outline" size={16} color={COLORS.dangerRed} />
+            <Text style={styles.verificationErrText}>{errors.contactVerification}</Text>
+            <Pressable
+              onPress={() => navigation.navigate('RiderProfileSetup')}
+              hitSlop={6}
+            >
+              <Text style={styles.verificationErrLink}>Verify Now</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         <View style={styles.assuranceCard}>
           <Ionicons name="shield-checkmark" size={18} color={COLORS.successGreen} />
           <Text style={styles.assuranceText}>
             Your application enters manual verification after submission. All IDs & registration numbers are masked in status views.
           </Text>
         </View>
+        {errors.notice ? <Text style={styles.errorText}>{errors.notice}</Text> : null}
       </View>
 
       {/* Bottom Action Bar */}
@@ -510,8 +545,11 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
           style={styles.backActionBtn}
         />
         <PrimaryButton
-          label="Submit Application"
-          onPress={handleSubmit}
+          label={submitting ? 'Submitting...' : 'Submit Application'}
+          onPress={() => {
+            void handleSubmit();
+          }}
+          disabled={submitting}
           rightIcon={
             <Ionicons name="checkmark-circle" size={18} color={COLORS.textPrimary} />
           }
@@ -1012,5 +1050,27 @@ const styles = StyleSheet.create({
   },
   yearCellTextActive: {
     fontFamily: FONT_FAMILIES.poppinsBold,
+  },
+  verificationErrBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+  },
+  verificationErrText: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.dangerRed,
+  },
+  verificationErrLink: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12,
+    color: COLORS.brandGoldText,
   },
 });

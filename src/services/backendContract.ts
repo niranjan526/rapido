@@ -1,3 +1,5 @@
+import { DRIVER_API_BASE_URL } from '@/config/api';
+import { normalizeDigitsPhone } from '@/services/authApi';
 import type {
   ActivePass,
   BookingType,
@@ -549,5 +551,590 @@ export const distancePassService: DistancePassBackendContract = {
       method: 'POST',
       body: JSON.stringify({ reason: payload.reason }),
     });
+  },
+};
+
+export interface RiderSummaryDto {
+  isOnline: boolean;
+  currentZone: string;
+  todayEarningsInr: number | null;
+  completedCount: number | null;
+  acceptedCount: number | null;
+  totalDistanceKm: number | null;
+  riderRating: number | null;
+  passesAcceptedToday: number | null;
+  passesAcceptedMonth: number | null;
+  passesAcceptedTotal: number | null;
+  lowWalletBalanceInr?: number | null;
+}
+
+export interface RiderNotificationDto {
+  id: string;
+  rideId?: string;
+  title: string;
+  detail: string;
+  timestampLabel: string;
+  kind:
+    | 'request'
+    | 'acceptance'
+    | 'cancelled'
+    | 'schedule'
+    | 'assignment'
+    | 'earnings'
+    | 'wallet'
+    | 'kyc';
+  isUnread?: boolean;
+}
+
+export interface RiderDashboardRideDto {
+  id: string;
+  customerName: string;
+  customerRating: number | null;
+  maskedPhone: string;
+  pickupAddress: string;
+  dropAddress: string;
+  distanceKm: string;
+  etaMinutes: string;
+  pickupDistanceKm?: string;
+  dateLabel: string;
+  fareInr: number;
+  bonusInr: number;
+  tipInr?: number;
+  paymentMode: 'Cash' | 'UPI' | 'Ultra Pass' | 'Distance Pass' | 'Wallet';
+  bookingType: BookingType;
+  isPassRide: boolean;
+  passTypeLabel?: 'Route Pass' | 'Distance Pass' | 'Ultra Pass';
+  passId?: string;
+  passTier?: PassTier;
+  passActivatedAtIso?: string;
+  passValidUntilIso?: string;
+  passRidesRemaining?: number;
+  passRemainingKm?: number;
+  passTotalKm?: number;
+  passTitle?: string;
+  scheduledAtIso?: string;
+  scheduledAtLabel?: string;
+  journeySlot?: JourneySlot;
+  requestExpiresAtIso?: string;
+  otpExpiresAtIso?: string;
+  otpStatusMessage?: string;
+  arrivedAtPickup?: boolean;
+  assignedRiderId?: string;
+  assignedRiderName?: string;
+  assignmentStatus?:
+    | 'assigned'
+    | 'reassignment_requested'
+    | 'reassignment_in_progress'
+    | 'reassigned'
+    | 'cancelled';
+  scheduleChanges?: {
+    previousScheduleLabel: string;
+    updatedScheduleLabel: string;
+    changedAtLabel: string;
+  }[];
+  assignmentHistory?: {
+    status:
+      | 'assigned'
+      | 'reassignment_requested'
+      | 'reassignment_in_progress'
+      | 'reassigned'
+      | 'cancelled';
+    timestampLabel: string;
+    riderName?: string;
+    note?: string;
+  }[];
+  vehicleId: VehicleId;
+  vehicleLabel: string;
+  status:
+    | 'requested'
+    | 'active'
+    | 'in_progress'
+    | 'upcoming'
+    | 'completed'
+    | 'cancelled';
+  notes?: string;
+}
+
+export interface RiderColleagueDto {
+  id: string;
+  name: string;
+  rating: number | null;
+  vehicle: string;
+  distanceKm: number | null;
+  status: string;
+}
+
+export interface RiderDashboardSnapshotDto {
+  summary: RiderSummaryDto;
+  incomingRequests: RiderDashboardRideDto[];
+  rides: RiderDashboardRideDto[];
+  notifications: RiderNotificationDto[];
+  eligibleColleagues: RiderColleagueDto[];
+}
+
+export interface RiderDashboardBackendContract {
+  fetchDashboardSnapshot(riderId?: string): Promise<RiderDashboardSnapshotDto>;
+  setAvailability(isOnline: boolean): Promise<{ isOnline: boolean }>;
+  acceptRideRequest(requestId: string): Promise<RiderDashboardRideDto>;
+  rejectRideRequest(requestId: string): Promise<{ requestId: string; rejected: boolean }>;
+  markArrivedAtPickup(rideId: string): Promise<RiderDashboardRideDto>;
+  completeAssignedRide(
+    rideId: string,
+    payload?: { collectionMethod?: 'qr' | 'cash' | 'pass' }
+  ): Promise<RiderDashboardRideDto>;
+  cancelAssignedRide(rideId: string, reason?: string): Promise<RiderDashboardRideDto>;
+  requestPassReassignment(payload: {
+    rideId: string;
+    unavailableDate: string;
+    reason: string;
+    mode: 'dispatcher' | 'colleague';
+    targetRiderId?: string;
+    targetRiderName?: string;
+    note?: string;
+  }): Promise<RiderDashboardRideDto>;
+}
+
+export const riderDashboardService: RiderDashboardBackendContract = {
+  async fetchDashboardSnapshot(riderId) {
+    const query = riderId ? `?riderId=${encodeURIComponent(riderId)}` : '';
+    return requestJson<RiderDashboardSnapshotDto>(`/rider/dashboard${query}`, {
+      method: 'GET',
+    });
+  },
+  async setAvailability(isOnline) {
+    return requestJson<{ isOnline: boolean }>('/rider/availability', {
+      method: 'POST',
+      body: JSON.stringify({ isOnline }),
+    });
+  },
+  async acceptRideRequest(requestId) {
+    return requestJson<RiderDashboardRideDto>(
+      `/rider/requests/${encodeURIComponent(requestId)}/accept`,
+      { method: 'POST' }
+    );
+  },
+  async rejectRideRequest(requestId) {
+    return requestJson<{ requestId: string; rejected: boolean }>(
+      `/rider/requests/${encodeURIComponent(requestId)}/reject`,
+      { method: 'POST' }
+    );
+  },
+  async markArrivedAtPickup(rideId) {
+    return requestJson<RiderDashboardRideDto>(
+      `/rider/rides/${encodeURIComponent(rideId)}/arrive`,
+      { method: 'POST' }
+    );
+  },
+  async completeAssignedRide(rideId, payload) {
+    return requestJson<RiderDashboardRideDto>(
+      `/rider/rides/${encodeURIComponent(rideId)}/complete`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      }
+    );
+  },
+  async cancelAssignedRide(rideId, reason) {
+    return requestJson<RiderDashboardRideDto>(
+      `/rider/rides/${encodeURIComponent(rideId)}/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    );
+  },
+  async requestPassReassignment(payload) {
+    return requestJson<RiderDashboardRideDto>(
+      `/rider/rides/${encodeURIComponent(payload.rideId)}/reassign`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+};
+
+export interface RiderProfileDetailsDto {
+  fullName: string;
+  phone: string;
+  email: string;
+  gender: string;
+  dob: string;
+  languagesSpoken: string;
+  emergencyContact: string;
+  captainId: string;
+  accountStatus: string;
+  rating: number | null;
+  ordersCount: number | null;
+  yearsActive: string;
+  bloodGroup: string;
+  validUpto: string;
+  avatarUri?: string;
+  autoAcceptRides: boolean;
+}
+
+export interface RiderVehicleDto {
+  vehicleType: VehicleId;
+  vehicleLabel: string;
+  vehicleMake: string;
+  vehicleModel: string;
+  vehicleNumber: string;
+  vehicleColor: string;
+  vehicleYear: string;
+  seatingCapacity: string;
+  operatingZone: string;
+  rcStatus: 'Verified' | 'Pending' | 'Action Required' | 'Not Submitted';
+  insurancePolicy: string;
+  insuranceValidUntil: string;
+}
+
+export interface RiderDocumentDto {
+  key: 'drivingLicence' | 'vehicleRc' | 'insurance' | 'aadhaarCard' | 'selfieId';
+  title: string;
+  maskedNumber: string;
+  subtitle: string;
+  expiryLabel: string;
+  status: 'verified' | 'pending_review' | 'action_required' | 'not_submitted';
+  fileName?: string;
+}
+
+export interface RiderOrderEarningDto {
+  id: string;
+  orderCode: string;
+  vehicle: 'Bike' | 'Auto' | 'Cab';
+  dateGroup: 'Today' | 'This Week' | 'This Month';
+  dateTime: string;
+  pickup: string;
+  drop: string;
+  distanceKm: number;
+  durationMins: number;
+  baseFareInr: number;
+  bonusInr: number;
+  platformFeeInr: number;
+  netEarningInr: number;
+  paymentMode: 'UPI' | 'Cash' | 'Ultra Pass' | 'Distance Pass' | 'Wallet';
+  status: 'Done' | 'Cancelled';
+  cancelNote?: string;
+}
+
+export interface RiderWalletTxDto {
+  id: string;
+  title: string;
+  subtitle: string;
+  dateGroup: 'TODAY' | 'YESTERDAY' | 'EARLIER';
+  amountInr: number;
+  type: 'credit' | 'debit';
+  status: 'Completed' | 'Pending' | 'Failed';
+}
+
+export interface RiderEarningsBreakdownDto {
+  todayEarningsInr: number | null;
+  weeklyEarningsInr: number | null;
+  monthlyEarningsInr: number | null;
+  totalEarningsInr: number | null;
+  completedRidesToday: number | null;
+  completedRidesTotal: number | null;
+  incentivesEarnedInr: number | null;
+  commissionTotalInr: number | null;
+  walletBalanceInr: number | null;
+  transfersRemaining: number | null;
+  payoutAccountLabel: string;
+}
+
+export interface RiderProfileSnapshotDto {
+  profile: RiderProfileDetailsDto | null;
+  vehicle: RiderVehicleDto | null;
+  documents: RiderDocumentDto[];
+  earnings: RiderEarningsBreakdownDto | null;
+  orders: RiderOrderEarningDto[];
+  walletTransactions: RiderWalletTxDto[];
+}
+
+export interface RiderProfileBackendContract {
+  fetchProfileSnapshot(riderId?: string): Promise<RiderProfileSnapshotDto>;
+  updateProfile(
+    patch: Partial<Pick<RiderProfileDetailsDto, 'fullName' | 'email' | 'emergencyContact' | 'languagesSpoken' | 'bloodGroup' | 'autoAcceptRides'>>
+  ): Promise<RiderProfileDetailsDto>;
+  uploadDocument(payload: {
+    key: RiderDocumentDto['key'];
+    fileName: string;
+    fileUri?: string;
+  }): Promise<RiderDocumentDto>;
+  requestWithdrawal(payload: {
+    amountInr: number;
+    destinationLabel: string;
+  }): Promise<{ transaction: RiderWalletTxDto; walletBalanceInr: number }>;
+  submitSupportTicket(payload: {
+    issueType: string;
+    txnId: string;
+    amountInr: string;
+    description: string;
+    attachmentName?: string;
+  }): Promise<{ ticketId: string; createdAtLabel: string }>;
+}
+
+export const riderProfileService: RiderProfileBackendContract = {
+  async fetchProfileSnapshot(riderId) {
+    const query = riderId ? `?riderId=${encodeURIComponent(riderId)}` : '';
+    return requestJson<RiderProfileSnapshotDto>(`/rider/profile${query}`, {
+      method: 'GET',
+    });
+  },
+  async updateProfile(patch) {
+    return requestJson<RiderProfileDetailsDto>('/rider/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+  async uploadDocument(payload) {
+    return requestJson<RiderDocumentDto>('/rider/documents', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async requestWithdrawal(payload) {
+    return requestJson<{ transaction: RiderWalletTxDto; walletBalanceInr: number }>(
+      '/rider/wallet/withdraw',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+  async submitSupportTicket(payload) {
+    return requestJson<{ ticketId: string; createdAtLabel: string }>(
+      '/rider/support/tickets',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+};
+
+export type RiderSignupOtpChannel = 'phone' | 'email';
+
+export interface SendRiderSignupOtpResult {
+  sent: boolean;
+  status: 'sent' | 'backend_not_configured' | 'duplicate' | 'rate_limited' | 'error';
+  message: string;
+  resendCooldownSeconds?: number;
+  expiresInSeconds?: number;
+  verificationToken?: string;
+  devOtpCode?: string;
+}
+
+export interface VerifyRiderSignupOtpResult {
+  verified: boolean;
+  status:
+    | 'verified'
+    | 'incorrect'
+    | 'expired'
+    | 'locked'
+    | 'backend_not_configured'
+    | 'error';
+  message: string;
+  verifiedAtIso?: string;
+  attemptsRemaining?: number;
+}
+
+export interface RiderSignupOtpBackendContract {
+  sendOtp(payload: {
+    channel: RiderSignupOtpChannel;
+    destination: string;
+  }): Promise<SendRiderSignupOtpResult>;
+  verifyOtp(payload: {
+    channel: RiderSignupOtpChannel;
+    destination: string;
+    otp: string;
+    verificationToken?: string;
+  }): Promise<VerifyRiderSignupOtpResult>;
+}
+
+function normalizeRiderOtpTarget(
+  channel: RiderSignupOtpChannel,
+  destination: string
+): string {
+  return channel === 'phone'
+    ? normalizeDigitsPhone('+91', destination)
+    : destination.trim().toLowerCase();
+}
+
+export const riderSignupOtpService: RiderSignupOtpBackendContract = {
+  async sendOtp({ channel, destination }): Promise<SendRiderSignupOtpResult> {
+    const channelLabel = channel === 'phone' ? 'Phone' : 'Email';
+    const backendChannel = channel === 'phone' ? 'sms' : 'email';
+    const target = normalizeRiderOtpTarget(channel, destination);
+
+    try {
+      const response = await fetch(`${DRIVER_API_BASE_URL}/auth/send-otp`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          target,
+          channel: backendChannel,
+          purpose: 'signup',
+        }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as Partial<
+        SendRiderSignupOtpResult & { retryAfterSeconds?: number; error?: { message?: string } }
+      > & { message?: string };
+
+      if (response.ok && data.sent !== false) {
+        return {
+          sent: true,
+          status: 'sent',
+          message:
+            data.message ??
+            `Verification code sent to ${destination.trim()}.`,
+          resendCooldownSeconds:
+            typeof data.resendCooldownSeconds === 'number' &&
+            data.resendCooldownSeconds > 0
+              ? data.resendCooldownSeconds
+              : 30,
+          expiresInSeconds: data.expiresInSeconds,
+          verificationToken: data.verificationToken,
+          devOtpCode: data.devOtpCode,
+        };
+      }
+
+      if (response.status === 409) {
+        return {
+          sent: false,
+          status: 'duplicate',
+          message:
+            data.error?.message ??
+            data.message ??
+            `This ${channel === 'phone' ? 'mobile number' : 'email address'} is already registered.`,
+        };
+      }
+
+      if (response.status === 429) {
+        return {
+          sent: false,
+          status: 'rate_limited',
+          resendCooldownSeconds:
+            typeof data.retryAfterSeconds === 'number'
+              ? data.retryAfterSeconds
+              : 30,
+          message:
+            data.error?.message ??
+            data.message ??
+            'Too many OTP requests. Please wait before requesting another code.',
+        };
+      }
+
+      return {
+        sent: false,
+        status: 'error',
+        message:
+          data.error?.message ??
+          data.message ??
+          `Unable to send ${channelLabel.toLowerCase()} OTP (HTTP ${response.status}).`,
+      };
+    } catch {
+      return {
+        sent: false,
+        status: 'error',
+        message: `Network error while requesting ${channelLabel.toLowerCase()} OTP.`,
+      };
+    }
+  },
+
+  async verifyOtp({
+    channel,
+    destination,
+    otp,
+  }): Promise<VerifyRiderSignupOtpResult> {
+    const cleanedOtp = otp.replace(/\D/g, '');
+    if (!/^\d{4}$/.test(cleanedOtp)) {
+      return {
+        verified: false,
+        status: 'incorrect',
+        message: 'Enter the 4-digit verification code.',
+      };
+    }
+
+    const backendChannel = channel === 'phone' ? 'sms' : 'email';
+    const target = normalizeRiderOtpTarget(channel, destination);
+
+    try {
+      const response = await fetch(`${DRIVER_API_BASE_URL}/auth/verify-otp`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          target,
+          code: cleanedOtp,
+          channel: backendChannel,
+          purpose: 'signup',
+        }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as Partial<VerifyRiderSignupOtpResult> & {
+        message?: string;
+        error?: { message?: string; details?: { attemptsRemaining?: number } };
+      };
+
+      if (response.ok && data.verified === true) {
+        return {
+          verified: true,
+          status: 'verified',
+          message:
+            data.message ??
+            `${channel === 'phone' ? 'Mobile number' : 'Email address'} verified.`,
+          verifiedAtIso: data.verifiedAtIso,
+        };
+      }
+
+      if (response.status === 410) {
+        return {
+          verified: false,
+          status: 'expired',
+          message:
+            data.error?.message ??
+            data.message ??
+            'This verification code has expired. Please request a new OTP.',
+        };
+      }
+
+      if (response.status === 429) {
+        return {
+          verified: false,
+          status: 'locked',
+          attemptsRemaining: 0,
+          message:
+            data.error?.message ??
+            data.message ??
+            'Too many incorrect attempts. Please request a new OTP later.',
+        };
+      }
+
+      const attemptsRemaining =
+        data.attemptsRemaining ?? data.error?.details?.attemptsRemaining;
+      return {
+        verified: false,
+        status: 'incorrect',
+        attemptsRemaining,
+        message:
+          data.error?.message ??
+          data.message ??
+          (typeof attemptsRemaining === 'number'
+            ? `Incorrect OTP. ${attemptsRemaining} attempt(s) remaining.`
+            : 'Incorrect verification code. Please check and try again.'),
+      };
+    } catch {
+      return {
+        verified: false,
+        status: 'error',
+        message: 'Network error while verifying OTP with the server.',
+      };
+    }
   },
 };

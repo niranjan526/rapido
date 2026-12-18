@@ -1,5 +1,5 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React from 'react';
+import React, { useState } from 'react';
 
 import { useAppState } from '@/hooks/AppStateContext';
 import type { AuthStackParamList } from '@/types';
@@ -21,24 +21,68 @@ function maskPhone(phone: string): string {
  * Mobile OTP verification screen matching Figma `c-mobile verification` (`119:299`).
  */
 export function MobileVerificationScreen({ navigation, route }: Props) {
-  const { phone, email, fullName, nextRoute } = route.params;
-  const { completeCustomerSignUp } = useAppState();
+  const {
+    phone,
+    email,
+    fullName,
+    nextRoute,
+    scope = 'customer',
+    purpose = 'signup',
+    devOtpHint: initialHint,
+  } = route.params;
+  const { completeCustomerSignUp, pendingCustomerSignUp, resendAuthOtp, verifyAuthOtp } =
+    useAppState();
+  const [devOtpHint, setDevOtpHint] = useState<string | undefined>(
+    initialHint ?? pendingCustomerSignUp?.devSmsOtp
+  );
 
   return (
     <VerificationCodeView
       title="Verify Phone"
       subtitle={`Enter the 4-digit code sent to ${maskPhone(phone)}`}
+      devOtpHint={devOtpHint}
       onBackPress={() => navigation.goBack()}
-      onVerified={() => {
+      onResend={async () => {
+        const res = await resendAuthOtp({
+          scope,
+          target: phone,
+          channel: 'sms',
+          purpose,
+        });
+        if (res.devOtpCode) {
+          setDevOtpHint(res.devOtpCode);
+        }
+      }}
+      onVerified={async (code) => {
+        await verifyAuthOtp({
+          scope,
+          target: phone,
+          code,
+          channel: 'sms',
+          purpose,
+        });
+
         if (nextRoute === 'EmailVerification') {
           navigation.navigate('EmailVerification', {
             email: email ?? 'your email address',
             fullName,
             phone,
+            scope,
+            purpose,
+            devOtpHint: pendingCustomerSignUp?.devEmailOtp,
+            nextRoute: scope === 'captain' ? 'RiderDocumentUpload' : 'MainTabs',
           });
           return;
         }
-        void completeCustomerSignUp({ fullName, email, phone });
+        if (nextRoute === 'RiderDocumentUpload') {
+          navigation.navigate('RiderDocumentUpload');
+          return;
+        }
+        if (nextRoute === 'Login') {
+          navigation.navigate('Login', { role: scope });
+          return;
+        }
+        await completeCustomerSignUp({ fullName, email, phone });
       }}
     />
   );
