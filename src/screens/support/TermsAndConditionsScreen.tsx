@@ -26,6 +26,10 @@ const TERMS_SECTIONS = [
     title: '4. Safety & Privacy',
     body: 'Trusted contacts and trip summaries are shared only when explicitly triggered by you with required device permissions configured.',
   },
+  {
+    title: '5. Acceptable Use & Policy Updates',
+    body: 'Riders and captains must maintain respectful conduct and comply with local traffic regulations. Continued use of Ultra Rapido following updated terms constitutes acceptance of the revised policy.',
+  },
 ] as const;
 
 export function TermsAndConditionsScreen({ navigation }: Props) {

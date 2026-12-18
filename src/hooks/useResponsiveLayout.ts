@@ -27,16 +27,16 @@ function clamp(value: number, min: number, max: number): number {
 /**
  * Responsive viewport metrics powered by React Native's `useWindowDimensions()`.
  * On tablet/desktop viewports (`windowWidth >= 520`), reports the dimensions of
- * the centered mobile frame (`<= 430x860`) so all screens stay mobile-proportioned.
+ * the centered mobile frame (`<= 412x915`) so all screens stay mobile-proportioned.
  */
 export function useResponsiveLayout(): ResponsiveMetrics {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
   const showMobileFrame = windowWidth >= 520;
-  const width = showMobileFrame ? Math.min(windowWidth - 32, 430) : windowWidth;
-  const height = showMobileFrame ? Math.min(windowHeight - 24, 860) : windowHeight;
+  const width = showMobileFrame ? Math.min(windowWidth - 32, 412) : windowWidth;
+  const height = showMobileFrame ? Math.min(windowHeight - 24, 915) : windowHeight;
 
-  const isVeryCompact = width < 360;
+  const isVeryCompact = width <= 360;
   const isCompactMobile = width < 400 || height < 700;
   const isMobile = true;
   const isTablet = false;

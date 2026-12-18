@@ -9,6 +9,7 @@ import {
   PrimaryButton,
   ScreenContainer,
   StatusBadge,
+  showMobileToast,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
@@ -22,7 +23,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'RiderSettings'>;
 export function RiderSettingsScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
   const { signOutCustomer } = useAppState();
-  const { profile, updateProfile, appLanguage } = useRiderProfile();
+  const { profile, isSyncing, updateProfile, appLanguage } = useRiderProfile();
   const [signOutOpen, setSignOutOpen] = useState(false);
 
   const renderRow = (
@@ -58,10 +59,15 @@ export function RiderSettingsScreen({ navigation }: Props) {
             <Ionicons name="person" size={22} color={COLORS.brandGoldText} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.captainName}>{profile.fullName}</Text>
-            <Text style={styles.captainId}>{`Captain ID • ${profile.captainId}`}</Text>
+            <Text style={styles.captainName}>{profile.fullName || 'Rider Account'}</Text>
+            <Text style={styles.captainId}>
+              {profile.captainId ? `Captain ID • ${profile.captainId}` : profile.accountStatus}
+            </Text>
           </View>
-          <StatusBadge label={`★ ${profile.rating.toFixed(2)}`} variant="upcoming" />
+          <StatusBadge
+            label={profile.rating !== null ? `★ ${profile.rating.toFixed(2)}` : '★ —'}
+            variant="upcoming"
+          />
         </View>
 
         <Text style={styles.sectionTitle}>Preferences</Text>
@@ -76,7 +82,18 @@ export function RiderSettingsScreen({ navigation }: Props) {
             </View>
             <Switch
               value={profile.autoAcceptRides}
-              onValueChange={(v) => updateProfile({ autoAcceptRides: v })}
+              disabled={isSyncing}
+              onValueChange={(v) => {
+                void updateProfile({ autoAcceptRides: v }).then((res) => {
+                  if (!res.ok) {
+                    showMobileToast({
+                      title: 'Sync Failed',
+                      message: res.error ?? 'Backend unavailable.',
+                      tone: 'warning',
+                    });
+                  }
+                });
+              }}
               trackColor={{ false: '#CBD5E1', true: COLORS.brandYellow }}
               thumbColor={COLORS.textPrimary}
             />

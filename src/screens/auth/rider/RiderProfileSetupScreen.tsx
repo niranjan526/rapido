@@ -18,12 +18,12 @@ import {
   TextField,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
-import { useAppState } from '@/hooks/AppStateContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import { validateEmail, validatePhone } from '@/utils/validation';
 import { CalendarDateModal } from './CalendarDateModal';
+import { RiderOtpVerificationCard } from './RiderOtpVerificationCard';
 import { formatFileSize, useRiderSignup } from './RiderSignupContext';
 import { RiderStepHeader } from './RiderStepHeader';
 
@@ -42,18 +42,20 @@ interface Step1Errors {
   lastName?: string | null;
   dob?: string | null;
   email?: string | null;
+  emailVerification?: string | null;
   phone?: string | null;
+  phoneVerification?: string | null;
   notice?: string | null;
 }
 
 /**
- * Step 1 of 3: Rider Profile Setup (Photo upload, Name, Calendar DOB, Email, Mobile).
+ * Step 1 of 3: Rider Profile Setup (Photo upload, Name, Calendar DOB, Email, Mobile, Phone/Email OTP).
  */
 export function RiderProfileSetupScreen({ navigation }: Props) {
   const { authMaxWidth, horizontalPadding } = useResponsiveLayout();
-  const { setPendingCustomerSignUp } = useAppState();
-  const { draft, updateProfile, registerRiderWithBackend } = useRiderSignup();
-  const { profile } = draft;
+  const { draft, updateProfile, updateChannelOtp, registerRiderWithBackend } =
+    useRiderSignup();
+  const { profile, verification } = draft;
 
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [countryOpen, setCountryOpen] = useState(false);
@@ -91,8 +93,25 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
     }
   };
 
+  const validateEmailField = () => {
+    const emailErr = validateEmail(profile.email);
+    setErrors((p) => ({ ...p, email: emailErr, emailVerification: null }));
+    return !emailErr;
+  };
+
+  const validatePhoneField = () => {
+    const phoneErr = validatePhone(profile.phone);
+    setErrors((p) => ({ ...p, phone: phoneErr, phoneVerification: null }));
+    return !phoneErr;
+  };
+
+  const normalizedPhoneDestination = `${profile.countryCode}${profile.phone.replace(/\D/g, '')}`;
+  const normalizedEmailDestination = profile.email.trim().toLowerCase();
+
   const handleNext = async () => {
     if (submitting) return;
+    const emailErr = validateEmail(profile.email);
+    const phoneErr = validatePhone(profile.phone);
     const nextErrors: Step1Errors = {
       photo: profile.profilePhoto ? null : 'Please upload a clear profile photo.',
       firstName:
@@ -102,8 +121,16 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
       lastName:
         profile.lastName.trim().length < 1 ? 'Last name is required.' : null,
       dob: profile.dateOfBirth ? null : 'Select your Date of Birth.',
-      email: validateEmail(profile.email),
-      phone: validatePhone(profile.phone),
+      email: emailErr,
+      emailVerification:
+        !emailErr && !verification.email.verified
+          ? 'Verify your email address via OTP before continuing.'
+          : null,
+      phone: phoneErr,
+      phoneVerification:
+        !phoneErr && !verification.phone.verified
+          ? 'Verify your mobile number via OTP before continuing.'
+          : null,
     };
 
     if (Object.values(nextErrors).some(Boolean)) {
@@ -114,25 +141,8 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
     setErrors({});
     setSubmitting(true);
     try {
-      const res = await registerRiderWithBackend();
-      const formattedPhone = `${profile.countryCode} ${profile.phone.trim()}`;
-      const fullName = `${profile.firstName.trim()} ${profile.lastName.trim()}`.trim();
-      setPendingCustomerSignUp({
-        fullName,
-        email: profile.email.trim(),
-        phone: formattedPhone,
-        devSmsOtp: res.otpVerifications?.sms?.devOtpCode ?? res.otpVerification?.devOtpCode,
-        devEmailOtp: res.otpVerifications?.email?.devOtpCode,
-      });
-      navigation.navigate('MobileVerification', {
-        phone: formattedPhone,
-        email: profile.email.trim(),
-        fullName,
-        scope: 'captain',
-        purpose: 'signup',
-        devOtpHint: res.otpVerifications?.sms?.devOtpCode ?? res.otpVerification?.devOtpCode,
-        nextRoute: 'EmailVerification',
-      });
+      await registerRiderWithBackend();
+      navigation.navigate('RiderDocumentUpload');
     } catch (err) {
       setErrors({
         notice:
@@ -285,21 +295,117 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
             {errors.dob ? <Text style={styles.errorText}>{errors.dob}</Text> : null}
           </View>
 
-          <TextField
-            label="Email Address"
-            leftIconName="mail-outline"
-            value={profile.email}
-            onChangeText={(text) => {
-              updateProfile({ email: text });
-              if (errors.email) setErrors((p) => ({ ...p, email: null }));
-            }}
-            placeholder="rider@example.com"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            error={errors.email}
-          />
+          <View style={styles.verificationSummaryCard}>
+            <Text style={styles.verificationSummaryTitle}>
+              Mandatory Contact Verification
+            </Text>
+            <View style={styles.verificationPillsRow}>
+              <View
+                style={[
+                  styles.summaryPill,
+                  verification.email.verified
+                    ? styles.summaryPillDone
+                    : styles.summaryPillPending,
+                ]}
+              >
+                <Ionicons
+                  name={
+                    verification.email.verified
+                      ? 'checkmark-circle'
+                      : 'ellipse-outline'
+                  }
+                  size={13}
+                  color={
+                    verification.email.verified
+                      ? COLORS.successGreen
+                      : COLORS.brandGoldText
+                  }
+                />
+                <Text
+                  style={[
+                    styles.summaryPillText,
+                    verification.email.verified
+                      ? styles.summaryPillTextDone
+                      : styles.summaryPillTextPending,
+                  ]}
+                >
+                  {verification.email.verified ? 'Email Verified' : 'Email Pending'}
+                </Text>
+              </View>
 
-          {/* Mobile Number with Country Code */}
+              <View
+                style={[
+                  styles.summaryPill,
+                  verification.phone.verified
+                    ? styles.summaryPillDone
+                    : styles.summaryPillPending,
+                ]}
+              >
+                <Ionicons
+                  name={
+                    verification.phone.verified
+                      ? 'checkmark-circle'
+                      : 'ellipse-outline'
+                  }
+                  size={13}
+                  color={
+                    verification.phone.verified
+                      ? COLORS.successGreen
+                      : COLORS.brandGoldText
+                  }
+                />
+                <Text
+                  style={[
+                    styles.summaryPillText,
+                    verification.phone.verified
+                      ? styles.summaryPillTextDone
+                      : styles.summaryPillTextPending,
+                  ]}
+                >
+                  {verification.phone.verified ? 'Phone Verified' : 'Phone Pending'}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.fieldWrap}>
+            <TextField
+              label="Email Address"
+              leftIconName="mail-outline"
+              value={profile.email}
+              onChangeText={(text) => {
+                updateProfile({ email: text });
+                if (errors.email || errors.emailVerification) {
+                  setErrors((p) => ({
+                    ...p,
+                    email: null,
+                    emailVerification: null,
+                  }));
+                }
+              }}
+              placeholder="rider@example.com"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              error={errors.email}
+            />
+            <RiderOtpVerificationCard
+              channel="email"
+              destination={normalizedEmailDestination}
+              displayDestination={profile.email.trim() || 'your email'}
+              isDestinationValid={!validateEmail(profile.email)}
+              onValidateDestination={validateEmailField}
+              state={verification.email}
+              onChangeState={(patch) => {
+                updateChannelOtp('email', patch);
+                if (patch.verified && errors.emailVerification) {
+                  setErrors((p) => ({ ...p, emailVerification: null }));
+                }
+              }}
+              stepError={errors.emailVerification}
+            />
+          </View>
+
+          {/* Mobile Number with Country Code + OTP Verification */}
           <View style={styles.fieldWrap}>
             <Text style={styles.fieldLabel}>Mobile Number</Text>
             <View
@@ -336,7 +442,13 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
                 value={profile.phone}
                 onChangeText={(text) => {
                   updateProfile({ phone: text });
-                  if (errors.phone) setErrors((p) => ({ ...p, phone: null }));
+                  if (errors.phone || errors.phoneVerification) {
+                    setErrors((p) => ({
+                      ...p,
+                      phone: null,
+                      phoneVerification: null,
+                    }));
+                  }
                 }}
                 placeholder="10-digit mobile number"
                 placeholderTextColor={COLORS.textPlaceholder}
@@ -347,6 +459,21 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
               />
             </View>
             {errors.phone ? <Text style={styles.errorText}>{errors.phone}</Text> : null}
+            <RiderOtpVerificationCard
+              channel="phone"
+              destination={normalizedPhoneDestination}
+              displayDestination={`${profile.countryCode} ${profile.phone.trim()}`}
+              isDestinationValid={!validatePhone(profile.phone)}
+              onValidateDestination={validatePhoneField}
+              state={verification.phone}
+              onChangeState={(patch) => {
+                updateChannelOtp('phone', patch);
+                if (patch.verified && errors.phoneVerification) {
+                  setErrors((p) => ({ ...p, phoneVerification: null }));
+                }
+              }}
+              stepError={errors.phoneVerification}
+            />
             {errors.notice ? <Text style={styles.errorText}>{errors.notice}</Text> : null}
           </View>
         </View>
@@ -699,6 +826,51 @@ const styles = StyleSheet.create({
   countryDial: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
     fontSize: 14,
+    color: COLORS.brandGoldText,
+  },
+  verificationSummaryCard: {
+    backgroundColor: COLORS.canvasLight,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+    gap: 8,
+  },
+  verificationSummaryTitle: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
+  },
+  verificationPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  summaryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  summaryPillDone: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  summaryPillPending: {
+    backgroundColor: COLORS.creamTag,
+    borderColor: '#FDE68A',
+  },
+  summaryPillText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11.5,
+  },
+  summaryPillTextDone: {
+    color: COLORS.successGreen,
+  },
+  summaryPillTextPending: {
     color: COLORS.brandGoldText,
   },
 });

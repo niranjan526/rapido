@@ -79,6 +79,7 @@ interface Step3Errors {
   vehicleColor?: string | null;
   manufacturingYear?: string | null;
   vehicleImages?: string | null;
+  contactVerification?: string | null;
   notice?: string | null;
 }
 
@@ -153,6 +154,8 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
 
   const handleSubmit = async () => {
     if (submitting) return;
+    const contactVerified =
+      draft.verification.phone.verified && draft.verification.email.verified;
     const regClean = vehicle.registrationNumber.replace(/[\s-]/g, '').toUpperCase();
     const nextErrors: Step3Errors = {
       vehicleType: vehicle.vehicleType ? null : 'Select a vehicle type.',
@@ -178,6 +181,9 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
       vehicleImages: allVehiclePhotosUploaded
         ? null
         : `Upload all ${VEHICLE_IMAGE_SLOTS.length} vehicle photos (${VEHICLE_IMAGE_SLOTS.length - uploadedVehiclePhotoCount} remaining).`,
+      contactVerification: contactVerified
+        ? null
+        : 'Phone and email OTP verification must be completed in Step 1 before submitting.',
     };
 
     if (Object.values(nextErrors).some(Boolean)) {
@@ -507,6 +513,19 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
             ) : null}
           </View>
         </View>
+
+        {errors.contactVerification ? (
+          <View style={styles.verificationErrBox}>
+            <Ionicons name="alert-circle-outline" size={16} color={COLORS.dangerRed} />
+            <Text style={styles.verificationErrText}>{errors.contactVerification}</Text>
+            <Pressable
+              onPress={() => navigation.navigate('RiderProfileSetup')}
+              hitSlop={6}
+            >
+              <Text style={styles.verificationErrLink}>Verify Now</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <View style={styles.assuranceCard}>
           <Ionicons name="shield-checkmark" size={18} color={COLORS.successGreen} />
@@ -1031,5 +1050,27 @@ const styles = StyleSheet.create({
   },
   yearCellTextActive: {
     fontFamily: FONT_FAMILIES.poppinsBold,
+  },
+  verificationErrBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+  },
+  verificationErrText: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.dangerRed,
+  },
+  verificationErrLink: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12,
+    color: COLORS.brandGoldText,
   },
 });
