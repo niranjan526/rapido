@@ -1,7 +1,7 @@
+import { initInMemoryTestDb } from './setupTestDb.js';
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { initInMemoryTestDb } from './setupTestDb.js';
 
 let app: ReturnType<typeof createApp>;
 let customerToken = '';

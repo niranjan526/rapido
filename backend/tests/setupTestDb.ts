@@ -1,3 +1,5 @@
+process.env.API_PREFIX = '/api/v1';
+
 import { newDb } from 'pg-mem';
 import type { Pool } from 'pg';
 import { setDatabasePool } from '../src/config/db.js';
