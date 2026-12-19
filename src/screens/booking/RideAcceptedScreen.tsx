@@ -119,6 +119,7 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
       />
 
       <View style={styles.content}>
+        {/* Highlighted Ride Start OTP Card right at top of booking confirmation */}
         <RideOtpCard
           trip={activeTrip}
           isRefreshing={refreshingOtp}
@@ -148,7 +149,7 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
 
           <Text style={styles.headline}>Captain is on the way</Text>
           <Text style={styles.subheadline}>
-            {`Verify your captain details when your ${vehicle.name} arrives.`}
+            {`Verify the rider and vehicle details when your ${vehicle.name} arrives.`}
           </Text>
         </SectionCard>
 
@@ -183,7 +184,9 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
                 <Image source={CAPTAIN_IMG} style={styles.captainSmallImg} resizeMode="cover" />
               </View>
               <View style={styles.captainInfo}>
-                <Text style={styles.captainName}>Rajesh Kumar</Text>
+                <Text style={styles.captainName}>
+                  {activeTrip.driverName || 'Rajesh Kumar'}
+                </Text>
                 <View style={styles.ratingChip}>
                   <Ionicons name="star" size={12} color={COLORS.brandYellow} />
                   <Text style={styles.ratingText}>4.9 • 1,420 rides</Text>
@@ -200,7 +203,9 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
             </View>
 
             <View style={styles.plateCol}>
-              <Text style={styles.plateText}>AP 30 UR 4829</Text>
+              <Text style={styles.plateText}>
+                {activeTrip.vehiclePlate || 'AP 30 UR 4829'}
+              </Text>
               <Text style={styles.modelText}>{vehicle.name}</Text>
             </View>
           </View>

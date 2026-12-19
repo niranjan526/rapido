@@ -2,12 +2,14 @@
   "expo": {
     "name": "Ultra Rapido",
     "slug": "ultra-rapido",
+    "scheme": "ultrarapido",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "usesAppleSignIn": true
     },
     "android": {
       "package": "com.ultrarapido.customer",
@@ -24,7 +26,17 @@
     },
     "plugins": [
       "expo-font",
-      "expo-splash-screen"
+      "expo-splash-screen",
+      "expo-image-picker",
+      "expo-document-picker",
+      "expo-web-browser",
+      "expo-apple-authentication",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Ultra Rapido to access your location to center pickup search on the map."
+        }
+      ]
     ]
   }
 }

@@ -93,6 +93,20 @@ export function TripCard({ trip, onPress }: TripCardProps) {
         </View>
       </View>
 
+      {isUpcoming && trip.driverName && trip.otpStatus !== 'verified' ? (
+        <View style={styles.otpHighlightBanner}>
+          <View style={styles.otpBadgeIcon}>
+            <Ionicons name="key" size={13} color={COLORS.brandDarkOnYellow} />
+          </View>
+          <Text style={styles.otpHighlightText} numberOfLines={1}>
+            {trip.pinCode
+              ? `Ride Start OTP: ${trip.pinCode}`
+              : 'Ride Start OTP • Tap to view'}
+          </Text>
+          <Ionicons name="chevron-forward" size={15} color={COLORS.brandGoldText} />
+        </View>
+      ) : null}
+
       {isPassCovered && passCoverage ? (
         <View style={styles.passCoverageBox}>
           <View style={styles.passBadgeRow}>
@@ -251,6 +265,31 @@ const styles = StyleSheet.create({
   mutedContent: {
     opacity: 0.7,
   },
+  otpHighlightBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFF7D6',
+    borderWidth: 1.5,
+    borderColor: COLORS.brandYellow,
+    borderRadius: RADII.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 7,
+  },
+  otpBadgeIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: COLORS.brandYellow,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  otpHighlightText: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12,
+    color: COLORS.textPrimary,
+  },
   passCoverageBox: {
     backgroundColor: '#FFFBEB',
     borderWidth: 1.5,
@@ -291,31 +330,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.poppinsRegular,
     fontSize: 11.5,
     color: COLORS.textSecondary,
-  },
-  otpHighlightBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#FFF7D6',
-    borderWidth: 1.5,
-    borderColor: COLORS.brandYellow,
-    borderRadius: RADII.sm,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 7,
-  },
-  otpBadgeIcon: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: COLORS.brandYellow,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  otpHighlightText: {
-    flex: 1,
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 12,
-    color: COLORS.textPrimary,
   },
   footerRow: {
     flexDirection: 'row',

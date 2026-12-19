@@ -1,7 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
 import {
-  Alert,
   Image,
   Pressable,
   StyleSheet,
@@ -10,7 +9,7 @@ import {
   View,
 } from 'react-native';
 
-import { FigmaIcon, ScreenContainer } from '@/components';
+import { FigmaIcon, ScreenContainer, showMobileAlert } from '@/components';
 import { SUPPORTED_LANGUAGES } from '@/constants/appCatalog';
 import { COLORS, FONT_FAMILIES } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
@@ -82,7 +81,7 @@ export function EditProfileScreen({ navigation }: Props) {
         <View style={styles.photoSection}>
           <Pressable
             onPress={() =>
-              Alert.alert(
+              showMobileAlert(
                 'Profile Photo',
                 'Photo gallery picker connects in Stage 6 device storage integration.'
               )
@@ -102,7 +101,7 @@ export function EditProfileScreen({ navigation }: Props) {
           </Pressable>
           <Pressable
             onPress={() =>
-              Alert.alert(
+              showMobileAlert(
                 'Change Profile Photo',
                 'Photo upload connects when cloud media storage is configured.'
               )

@@ -26,8 +26,18 @@ function splitAddressTitle(address: string): { title: string; detail: string } {
  */
 export function RideBookingDetailScreen({ navigation, route }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { vehicleId, pickupAddress, dropAddress, routeDistanceKm } = route.params;
-  const { promoApplied } = useBookingState();
+  const {
+    vehicleId,
+    pickupAddress,
+    dropAddress,
+    routeDistanceKm: paramDistanceKm,
+    routeDurationMinutes: paramDurationMinutes,
+  } = route.params;
+  const { promoApplied, pickupLocation, dropLocation, routeMetrics } =
+    useBookingState();
+  const routeDistanceKm = routeMetrics?.distanceKm ?? paramDistanceKm;
+  const routeDurationMinutes =
+    routeMetrics?.durationMinutes ?? paramDurationMinutes;
   const { activePasses, activeDistancePass, getEligibleDistancePassForVehicle } =
     useAppState();
 
@@ -50,8 +60,12 @@ export function RideBookingDetailScreen({ navigation, route }: Props) {
       : baseFareInr;
   const originalDisplayFare = vehicle.fareInr + 20;
 
-  const pickupParts = splitAddressTitle(pickupAddress);
-  const dropParts = splitAddressTitle(dropAddress);
+  const pickupParts = pickupLocation
+    ? { title: pickupLocation.locationName, detail: pickupLocation.address }
+    : splitAddressTitle(pickupAddress);
+  const dropParts = dropLocation
+    ? { title: dropLocation.locationName, detail: dropLocation.address }
+    : splitAddressTitle(dropAddress);
 
   const navigateToPayment = () =>
     navigation.navigate('RidePaymentSelection', {
@@ -60,6 +74,7 @@ export function RideBookingDetailScreen({ navigation, route }: Props) {
       pickupAddress,
       dropAddress,
       routeDistanceKm,
+      routeDurationMinutes,
       passCoverage: passCoverage ?? undefined,
     });
 
@@ -99,7 +114,11 @@ export function RideBookingDetailScreen({ navigation, route }: Props) {
 
         {/* Location Details matching Figma 1465:448 */}
         <View style={styles.locationSection}>
-          <Text style={styles.sectionHeading}>Location Details</Text>
+          <Text style={styles.sectionHeading}>
+            {routeDistanceKm
+              ? `Location Details · ${routeDistanceKm} km${routeDurationMinutes ? ` (${routeDurationMinutes} min)` : ''}`
+              : 'Location Details'}
+          </Text>
 
           <View style={styles.timelineWrap}>
             <View style={styles.stopRow}>

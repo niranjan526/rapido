@@ -32,10 +32,22 @@ export type TripStatus = 'upcoming' | 'completed' | 'cancelled' | 'pending';
 
 export type PaymentMethodType = 'wallet' | 'upi' | 'card' | 'pass' | 'cash';
 
+export type LocationSelectionType = 'pickup' | 'drop';
+
+export interface SelectedLocationData {
+  placeId?: string;
+  locationName: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  locationType: LocationSelectionType;
+}
+
 export interface GeoLocation {
   id: string;
   title: string;
   address: string;
+  placeId?: string;
   latitude?: number;
   longitude?: number;
   label?: 'Home' | 'Work' | 'Other';
@@ -147,6 +159,8 @@ export interface TripRecord {
   dateLabel: string;
   pickupAddress: string;
   dropAddress: string;
+  pickupLocation?: SelectedLocationData;
+  dropLocation?: SelectedLocationData;
   vehicleName: string;
   vehicleId: VehicleId;
   fareInr: number;

@@ -4,17 +4,20 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
-  FigmaIcon,
   PrimaryButton,
   ScreenContainer,
   SegmentedToggle,
   TextField,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
+import { useOAuthAuth } from '@/hooks/useOAuthAuth';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { ApiRequestError } from '@/services/authApi';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import { validatePassword, validatePhoneOrEmail } from '@/utils/validation';
+import { AuthBrandLockup, GoogleIcon } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
 type RoleMode = 'customer' | 'captain';
@@ -27,27 +30,26 @@ const ROLE_OPTIONS = [
 /**
  * Customer login screen matching Figma `layout0.1` (`90:68`) & `layout0.2` (`91:133`).
  */
-export function LoginScreen({ navigation }: Props) {
+export function LoginScreen({ navigation, route }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
     useResponsiveLayout();
-  const [role, setRole] = useState<RoleMode>('customer');
+  const { resendAuthOtp, signInCustomer, signInRider, signInWithOAuth } = useAppState();
+  const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
+  const [role, setRole] = useState<RoleMode>(
+    route.params?.role === 'captain' ? 'captain' : 'customer'
+  );
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<{
     identifier?: string | null;
     password?: string | null;
     notice?: string | null;
   }>({});
 
-  const handleLogin = () => {
-    if (role === 'captain') {
-      setErrors({
-        notice: 'This app is built for Customer bookings. Switch to Customer to sign in.',
-      });
-      return;
-    }
-
+  const handleLogin = async () => {
+    if (submitting) return;
     const identifierError = validatePhoneOrEmail(identifier);
     const passwordError = validatePassword(password);
 
@@ -57,13 +59,102 @@ export function LoginScreen({ navigation }: Props) {
     }
 
     setErrors({});
-    navigation.navigate('VerificationComplete', { mode: 'login' });
+    setSubmitting(true);
+    const payload = {
+      identifier: identifier.trim(),
+      password,
+      rememberMe,
+    };
+
+    try {
+      if (role === 'captain') {
+        await signInRider(payload);
+      } else {
+        await signInCustomer({ ...payload, role: 'customer' });
+      }
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.code === 'SIGNUP_OTP_VERIFICATION_REQUIRED') {
+        const pendingChannels = Array.isArray(err.details?.pendingChannels)
+          ? (err.details.pendingChannels as ('sms' | 'email')[])
+          : [];
+        const pendingPhone =
+          typeof err.details?.phone === 'string' ? err.details.phone : '';
+        const pendingEmail =
+          typeof err.details?.email === 'string' ? err.details.email : '';
+
+        if (pendingChannels.includes('sms') && pendingPhone) {
+          const otp = await resendAuthOtp({
+            scope: role,
+            target: pendingPhone,
+            channel: 'sms',
+            purpose: 'signup',
+          }).catch(() => ({ devOtpCode: undefined }));
+          navigation.navigate('MobileVerification', {
+            phone: pendingPhone,
+            email: pendingEmail || undefined,
+            scope: role,
+            purpose: 'signup',
+            devOtpHint: otp.devOtpCode,
+            nextRoute: pendingChannels.includes('email') ? 'EmailVerification' : 'Login',
+          });
+          return;
+        }
+        if (pendingChannels.includes('email') && pendingEmail) {
+          const otp = await resendAuthOtp({
+            scope: role,
+            target: pendingEmail,
+            channel: 'email',
+            purpose: 'signup',
+          }).catch(() => ({ devOtpCode: undefined }));
+          navigation.navigate('EmailVerification', {
+            email: pendingEmail,
+            phone: pendingPhone || undefined,
+            scope: role,
+            purpose: 'signup',
+            devOtpHint: otp.devOtpCode,
+            nextRoute: 'Login',
+          });
+          return;
+        }
+      }
+      setErrors({
+        notice: err instanceof Error ? err.message : 'Unable to log in. Please try again.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleSocialNotice = (provider: 'Google' | 'Apple') => {
-    setErrors({
-      notice: `${provider} sign-in will be connected once backend OAuth is configured in Stage 6.`,
-    });
+  const handleSocialLogin = async (provider: 'google' | 'apple') => {
+    if (submitting) return;
+    setErrors({});
+    setSubmitting(true);
+    try {
+      const cred =
+        provider === 'google'
+          ? await requestGoogleCredential(role)
+          : await requestAppleCredential(role);
+      if (!cred) return;
+      await signInWithOAuth({
+        provider: cred.provider,
+        role,
+        idToken: cred.idToken,
+        authorizationCode: cred.authorizationCode,
+        email: cred.email,
+        fullName: cred.fullName,
+        firstName: cred.firstName,
+        lastName: cred.lastName,
+      });
+    } catch (err) {
+      setErrors({
+        notice:
+          err instanceof Error
+            ? err.message
+            : `${provider === 'google' ? 'Google' : 'Apple'} sign-in failed.`,
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -79,22 +170,12 @@ export function LoginScreen({ navigation }: Props) {
           { paddingHorizontal: horizontalPadding },
         ]}
       >
-        <View
-          style={[
-            styles.brandBlock,
-            isShortScreen && styles.brandBlockCompact,
-          ]}
-        >
-          <Text
-            style={[
-              styles.brandTitle,
-              isVeryCompact && styles.brandTitleCompact,
-            ]}
-          >
-            Ultra Rapido
-          </Text>
-          <Text style={styles.subtitle}>Welcome back</Text>
-        </View>
+        <AuthBrandLockup
+          centered
+          variant={isVeryCompact ? 'compact' : 'hero'}
+          subtitle="Welcome back • Fast, safe city commutes"
+          style={isShortScreen ? styles.brandBlockCompact : styles.brandBlock}
+        />
 
         <View style={styles.formArea}>
           <SegmentedToggle
@@ -106,14 +187,42 @@ export function LoginScreen({ navigation }: Props) {
                 ...prev,
                 notice:
                   nextRole === 'captain'
-                    ? 'Rider Captain portal is outside the Customer flow.'
+                    ? 'New to Ultra Rapido? Complete Rider Signup to start earning.'
                     : null,
               }));
             }}
             style={styles.roleToggle}
           />
 
-          {errors.notice ? (
+          {role === 'captain' ? (
+            <View style={styles.captainCard}>
+              <View style={styles.captainCardBody}>
+                <Text style={styles.captainCardTitle}>
+                  Become a Rider Captain
+                </Text>
+                <Text style={styles.captainCardSubtitle}>
+                  {errors.notice ??
+                    'Register your profile, documents, and vehicle in 3 quick steps.'}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => navigation.navigate('RiderWelcome')}
+                style={({ pressed }) => [
+                  styles.captainSignupPill,
+                  pressed && { opacity: 0.88 },
+                ]}
+                accessibilityRole="button"
+                testID="login-rider-signup-btn"
+              >
+                <Text style={styles.captainSignupPillText}>Rider Signup</Text>
+                <Ionicons
+                  name="arrow-forward"
+                  size={14}
+                  color={COLORS.brandDarkOnYellow}
+                />
+              </Pressable>
+            </View>
+          ) : errors.notice ? (
             <View style={styles.noticeBanner}>
               <Ionicons
                 name="information-circle-outline"
@@ -126,6 +235,7 @@ export function LoginScreen({ navigation }: Props) {
 
           <View style={styles.inputsStack}>
             <TextField
+              label="Phone or Email"
               value={identifier}
               onChangeText={(text) => {
                 setIdentifier(text);
@@ -141,6 +251,7 @@ export function LoginScreen({ navigation }: Props) {
             />
 
             <TextField
+              label="Password"
               value={password}
               onChangeText={(text) => {
                 setPassword(text);
@@ -148,7 +259,7 @@ export function LoginScreen({ navigation }: Props) {
                   setErrors((prev) => ({ ...prev, password: null }));
                 }
               }}
-              placeholder="Password"
+              placeholder="Enter password"
               leftIconName="lock-closed-outline"
               isPassword
               error={errors.password}
@@ -171,7 +282,7 @@ export function LoginScreen({ navigation }: Props) {
             </Pressable>
 
             <Pressable
-              onPress={() => navigation.navigate('ResetPassword')}
+              onPress={() => navigation.navigate('ResetPassword', { role })}
               hitSlop={8}
             >
               <Text style={styles.forgotText}>Forgot Password?</Text>
@@ -179,10 +290,13 @@ export function LoginScreen({ navigation }: Props) {
           </View>
 
           <PrimaryButton
-            label="Login"
-            onPress={handleLogin}
+            label={submitting ? 'Signing In...' : 'Login'}
+            onPress={() => {
+              void handleLogin();
+            }}
+            disabled={submitting}
             rightIcon={
-              <Ionicons name="arrow-forward" size={16} color={COLORS.textPrimary} />
+              <Ionicons name="arrow-forward" size={17} color={COLORS.textPrimary} />
             }
             style={styles.loginButton}
             textStyle={styles.loginButtonText}
@@ -192,35 +306,56 @@ export function LoginScreen({ navigation }: Props) {
         <View style={styles.bottomArea}>
           <View style={styles.dividerRow}>
             <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>Or login with</Text>
+            <Text style={styles.dividerText}>OR LOGIN WITH</Text>
             <View style={styles.dividerLine} />
           </View>
 
           <View style={styles.socialRow}>
             <Pressable
-              onPress={() => handleSocialNotice('Google')}
+              onPress={() => {
+                void handleSocialLogin('google');
+              }}
+              disabled={submitting}
               style={({ pressed }) => [
                 styles.socialGoogle,
                 pressed && styles.pressed,
               ]}
             >
-              <FigmaIcon name="auth-google" width={24} height={24} />
+              <GoogleIcon size={20} />
+              <Text style={styles.socialGoogleText}>Google</Text>
             </Pressable>
             <Pressable
-              onPress={() => handleSocialNotice('Apple')}
+              onPress={() => {
+                void handleSocialLogin('apple');
+              }}
+              disabled={submitting}
               style={({ pressed }) => [
                 styles.socialApple,
                 pressed && styles.pressed,
               ]}
             >
-              <FigmaIcon name="auth-apple" width={24} height={24} />
+              <Ionicons name="logo-apple" size={20} color={COLORS.white} />
+              <Text style={styles.socialAppleText}>Apple</Text>
             </Pressable>
           </View>
 
           <View style={styles.footerRow}>
-            <Text style={styles.footerText}>{"Don't have an account? "}</Text>
-            <Pressable onPress={() => navigation.navigate('SignUp')} hitSlop={8}>
-              <Text style={styles.footerLink}>Sign Up</Text>
+            <Text style={styles.footerText}>
+              {role === 'captain'
+                ? 'Want to drive with us? '
+                : "Don't have an account? "}
+            </Text>
+            <Pressable
+              onPress={() =>
+                navigation.navigate(
+                  role === 'captain' ? 'RiderWelcome' : 'SignUp',
+                )
+              }
+              hitSlop={8}
+            >
+              <Text style={styles.footerLink}>
+                {role === 'captain' ? 'Rider Signup' : 'Sign Up'}
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -237,37 +372,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   brandBlock: {
-    alignItems: 'center',
-    paddingTop: 48,
-    paddingBottom: SPACING.xxl,
+    paddingTop: 36,
+    paddingBottom: SPACING.xl,
   },
   brandBlockCompact: {
-    paddingTop: SPACING.xl,
-    paddingBottom: SPACING.lg,
-  },
-  brandTitle: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 32,
-    lineHeight: 38,
-    letterSpacing: -0.8,
-    color: COLORS.textPrimary,
-  },
-  brandTitleCompact: {
-    fontSize: 26,
-    lineHeight: 32,
-  },
-  subtitle: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 16,
-    lineHeight: 24,
-    color: COLORS.textMuted,
-    marginTop: 4,
+    paddingTop: SPACING.lg,
+    paddingBottom: SPACING.md,
   },
   formArea: {
     flex: 1,
   },
   roleToggle: {
-    marginBottom: SPACING.xxl,
+    marginBottom: SPACING.xl,
   },
   noticeBanner: {
     flexDirection: 'row',
@@ -288,8 +404,50 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     color: COLORS.brandGoldText,
   },
+  captainCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.creamTag,
+    borderWidth: 1,
+    borderColor: COLORS.borderYellowSoft,
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  captainCardBody: {
+    flex: 1,
+  },
+  captainCardTitle: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13,
+    color: COLORS.brandDarkOnYellow,
+    marginBottom: 2,
+  },
+  captainCardSubtitle: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: COLORS.brandGoldText,
+  },
+  captainSignupPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.brandYellow,
+    borderRadius: RADII.pill,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 9,
+  },
+  captainSignupPillText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12,
+    color: COLORS.brandDarkOnYellow,
+  },
   inputsStack: {
-    gap: SPACING.lg,
+    gap: SPACING.md,
   },
   optionsRow: {
     flexDirection: 'row',
@@ -309,9 +467,9 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: RADII.xs,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    backgroundColor: COLORS.canvasLight,
+    borderWidth: 1.5,
+    borderColor: COLORS.borderInput,
+    backgroundColor: COLORS.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -325,27 +483,28 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   forgotText: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
     fontSize: 14,
-    color: COLORS.textPrimary,
+    color: COLORS.brandGoldText,
   },
   loginButton: {
-    marginTop: SPACING.xxl,
+    marginTop: SPACING.xl,
     minHeight: 56,
+    borderRadius: 14,
   },
   loginButtonText: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontFamily: FONT_FAMILIES.poppinsBold,
     fontSize: 15,
     color: COLORS.textPrimary,
   },
   bottomArea: {
     gap: SPACING.lg,
-    paddingTop: SPACING.xxl,
+    paddingTop: SPACING.xl,
   },
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.lg,
+    gap: SPACING.md,
   },
   dividerLine: {
     flex: 1,
@@ -353,33 +512,48 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.borderLight,
   },
   dividerText: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 14,
-    color: COLORS.textMuted,
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 11.5,
+    letterSpacing: 0.6,
+    color: COLORS.textPlaceholder,
   },
   socialRow: {
     flexDirection: 'row',
-    gap: SPACING.lg,
+    gap: SPACING.md,
   },
   socialGoogle: {
     flex: 1,
-    height: 54,
+    height: 52,
     borderRadius: RADII.md,
-    backgroundColor: COLORS.canvasLight,
+    backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: SPACING.sm,
     ...SHADOWS.cardSoft,
+  },
+  socialGoogleText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 14,
+    color: COLORS.textPrimary,
   },
   socialApple: {
     flex: 1,
-    height: 54,
+    height: 52,
     borderRadius: RADII.md,
     backgroundColor: COLORS.textPrimary,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: SPACING.sm,
     ...SHADOWS.cardSoft,
+  },
+  socialAppleText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 14,
+    color: COLORS.white,
   },
   footerRow: {
     flexDirection: 'row',
@@ -390,13 +564,14 @@ const styles = StyleSheet.create({
   },
   footerText: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 15,
+    fontSize: 14.5,
     color: COLORS.textMuted,
   },
   footerLink: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 15,
-    color: COLORS.textPrimary,
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 14.5,
+    color: COLORS.brandGoldText,
+    textDecorationLine: 'underline',
   },
   pressed: {
     opacity: 0.8,

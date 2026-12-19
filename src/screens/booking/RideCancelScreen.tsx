@@ -30,7 +30,9 @@ export function RideCancelScreen({ navigation, route }: Props) {
   );
 
   const handleConfirmCancel = () => {
-    void cancelBookedRide(tripId, selectedReason);
+    if (tripId && tripId !== 'PENDING') {
+      void cancelBookedRide(tripId, selectedReason);
+    }
     navigation.reset({
       index: 0,
       routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }],

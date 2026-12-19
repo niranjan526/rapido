@@ -2,9 +2,15 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import React from 'react';
 
 import { BottomNavBar } from '@/components';
+import { useAppState } from '@/hooks/AppStateContext';
 import { DashboardScreen } from '@/screens/home';
 import { PassesScreen } from '@/screens/passes';
 import { ProfileScreen } from '@/screens/profile';
+import {
+  RiderDashboardScreen,
+  RiderMyRidesScreen,
+  RiderProfileScreen,
+} from '@/screens/rider';
 import { TripsScreen } from '@/screens/trips';
 import { WalletScreen } from '@/screens/wallet';
 import type { MainTabParamList } from '@/types';
@@ -12,6 +18,33 @@ import type { MainTabParamList } from '@/types';
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
 export function MainTabNavigator() {
+  const { appRole } = useAppState();
+
+  if (appRole === 'captain') {
+    return (
+      <Tab.Navigator
+        tabBar={(props) => <BottomNavBar {...props} />}
+        screenOptions={{ headerShown: false }}
+      >
+        <Tab.Screen
+          name="HomeTab"
+          component={RiderDashboardScreen}
+          options={{ title: 'Home' }}
+        />
+        <Tab.Screen
+          name="MyRidesTab"
+          component={RiderMyRidesScreen}
+          options={{ title: 'My Rides' }}
+        />
+        <Tab.Screen
+          name="ProfileTab"
+          component={RiderProfileScreen}
+          options={{ title: 'Profile' }}
+        />
+      </Tab.Navigator>
+    );
+  }
+
   return (
     <Tab.Navigator
       tabBar={(props) => <BottomNavBar {...props} />}

@@ -1,17 +1,25 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
 import {
-  AppHeader,
-  FigmaIcon,
+  MobileFrameModal,
   PrimaryButton,
   ScreenContainer,
   TextField,
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
+import { useOAuthAuth } from '@/hooks/useOAuthAuth';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import { ApiRequestError } from '@/services/authApi';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import {
@@ -20,8 +28,23 @@ import {
   validatePassword,
   validatePhone,
 } from '@/utils/validation';
+import { AuthBrandLockup, GoogleIcon } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'SignUp'>;
+
+interface CountryOption {
+  code: string;
+  iso: string;
+  label: string;
+}
+
+const COUNTRY_CODES: CountryOption[] = [
+  { code: '+91', iso: 'IN', label: 'India' },
+  { code: '+1', iso: 'US', label: 'United States' },
+  { code: '+44', iso: 'GB', label: 'United Kingdom' },
+  { code: '+971', iso: 'AE', label: 'United Arab Emirates' },
+  { code: '+65', iso: 'SG', label: 'Singapore' },
+];
 
 interface FormErrors {
   fullName?: string | null;
@@ -39,15 +62,25 @@ interface FormErrors {
 export function SignUpScreen({ navigation }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
     useResponsiveLayout();
+  const { registerCustomerWithBackend, signInWithOAuth } = useAppState();
+  const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
+  const [submitting, setSubmitting] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [countryCode, setCountryCode] = useState<CountryOption>(
+    COUNTRY_CODES[0]
+  );
+  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
+  const [phoneFocused, setPhoneFocused] = useState(false);
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [agreedTerms, setAgreedTerms] = useState(false);
+  const [termsModalOpen, setTermsModalOpen] = useState(false);
   const [errors, setErrors] = useState<FormErrors>({});
 
-  const handleSignUp = () => {
+  const handleSignUp = async () => {
+    if (submitting) return;
     const nextErrors: FormErrors = {
       fullName: validateFullName(fullName),
       email: validateEmail(email),
@@ -67,11 +100,74 @@ export function SignUpScreen({ navigation }: Props) {
     }
 
     setErrors({});
-    navigation.navigate('MobileVerification', {
-      phone: phone.trim(),
-      email: email.trim(),
-      nextRoute: 'EmailVerification',
-    });
+    setSubmitting(true);
+    const formattedPhone = `${countryCode.code} ${phone.trim()}`;
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim();
+
+    try {
+      const res = await registerCustomerWithBackend({
+        fullName: trimmedName,
+        email: trimmedEmail,
+        countryCode: countryCode.code,
+        phone: phone.trim(),
+        password,
+      });
+
+      navigation.navigate('MobileVerification', {
+        phone: formattedPhone,
+        email: trimmedEmail,
+        fullName: trimmedName,
+        scope: 'customer',
+        purpose: 'signup',
+        devOtpHint: res.verification?.sms?.devOtpCode,
+        nextRoute: 'EmailVerification',
+      });
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        setErrors({
+          notice: err.message,
+        });
+      } else {
+        setErrors({
+          notice: err instanceof Error ? err.message : 'Unable to create account right now.',
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSocialSignUp = async (provider: 'google' | 'apple') => {
+    if (submitting) return;
+    setErrors({});
+    setSubmitting(true);
+    try {
+      const cred =
+        provider === 'google'
+          ? await requestGoogleCredential('customer')
+          : await requestAppleCredential('customer');
+      if (!cred) return;
+      await signInWithOAuth({
+        provider: cred.provider,
+        role: 'customer',
+        idToken: cred.idToken,
+        authorizationCode: cred.authorizationCode,
+        email: cred.email,
+        fullName: cred.fullName,
+        firstName: cred.firstName,
+        lastName: cred.lastName,
+      });
+    } catch (err) {
+      setErrors({
+        notice:
+          err instanceof Error
+            ? err.message
+            : `${provider === 'google' ? 'Google' : 'Apple'} sign-up failed.`,
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -81,78 +177,132 @@ export function SignUpScreen({ navigation }: Props) {
       maxWidth={authMaxWidth}
       backgroundColor={COLORS.white}
     >
-      <AppHeader
-        variant="back"
-        title=""
-        backgroundColor={COLORS.white}
-        onBackPress={() => navigation.goBack()}
-      />
-
       <View
         style={[
           styles.container,
           { paddingHorizontal: horizontalPadding },
         ]}
       >
-        <View
-          style={[
-            styles.headerBlock,
-            isShortScreen && styles.headerBlockCompact,
-          ]}
-        >
-          <Text
-            style={[
-              styles.brandTitle,
-              isVeryCompact && styles.brandTitleCompact,
-            ]}
+        {/* Top Bar with Back Circle & Mobility Registration Pill */}
+        <View style={styles.topBar}>
+          <Pressable
+            onPress={() => navigation.goBack()}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
           >
-            Ultra Rapido
-          </Text>
-          <Text style={styles.subtitle}>Create an account to get started.</Text>
+            <Ionicons name="arrow-back" size={19} color={COLORS.textPrimary} />
+          </Pressable>
+
+          <View style={styles.modeBadge}>
+            <Ionicons name="shield-checkmark" size={12} color={COLORS.brandGoldText} />
+            <Text style={styles.modeBadgeText}>RIDER REGISTRATION</Text>
+          </View>
+
+          <View style={styles.topSpacer} />
         </View>
+
+        <AuthBrandLockup
+          variant={isVeryCompact ? 'compact' : 'hero'}
+          subtitle="Create your account to start booking fast, safe rides."
+          style={isShortScreen ? styles.heroCompact : styles.heroBlock}
+        />
 
         <View style={styles.formStack}>
           <TextField
+            label="Full Name"
+            leftIconName="person-outline"
             value={fullName}
             onChangeText={(text) => {
               setFullName(text);
               if (errors.fullName) setErrors((p) => ({ ...p, fullName: null }));
             }}
-            placeholder="Full Name"
+            placeholder="Enter your full name"
             error={errors.fullName}
           />
+
           <TextField
+            label="Email Address"
+            leftIconName="mail-outline"
             value={email}
             onChangeText={(text) => {
               setEmail(text);
               if (errors.email) setErrors((p) => ({ ...p, email: null }));
             }}
-            placeholder="Email Address"
+            placeholder="name@example.com"
             keyboardType="email-address"
             autoCapitalize="none"
             error={errors.email}
           />
+
+          {/* Phone Number with Country Code Selector */}
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>Phone Number</Text>
+            <View
+              style={[
+                styles.phoneBox,
+                phoneFocused && styles.phoneBoxFocused,
+                Boolean(errors.phone) && styles.phoneBoxError,
+              ]}
+            >
+              <Pressable
+                onPress={() => setCountryPickerOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Select country code"
+                style={({ pressed }) => [
+                  styles.countryBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <View style={styles.flagBadge}>
+                  <Text style={styles.flagBadgeText}>{countryCode.iso}</Text>
+                </View>
+                <Text style={styles.countryCodeText}>{countryCode.code}</Text>
+                <Ionicons
+                  name="chevron-down"
+                  size={13}
+                  color={COLORS.textMuted}
+                />
+              </Pressable>
+
+              <View style={styles.phoneDivider} />
+
+              <TextInput
+                value={phone}
+                onChangeText={(text) => {
+                  setPhone(text);
+                  if (errors.phone) setErrors((p) => ({ ...p, phone: null }));
+                }}
+                placeholder="10-digit mobile number"
+                placeholderTextColor={COLORS.textPlaceholder}
+                keyboardType="phone-pad"
+                onFocus={() => setPhoneFocused(true)}
+                onBlur={() => setPhoneFocused(false)}
+                style={styles.phoneInput}
+              />
+            </View>
+            {errors.phone ? (
+              <Text style={styles.errorText}>{errors.phone}</Text>
+            ) : null}
+          </View>
+
           <TextField
-            value={phone}
-            onChangeText={(text) => {
-              setPhone(text);
-              if (errors.phone) setErrors((p) => ({ ...p, phone: null }));
-            }}
-            placeholder="Phone Number"
-            keyboardType="phone-pad"
-            error={errors.phone}
-          />
-          <TextField
+            label="Password"
+            leftIconName="lock-closed-outline"
             value={password}
             onChangeText={(text) => {
               setPassword(text);
               if (errors.password) setErrors((p) => ({ ...p, password: null }));
             }}
-            placeholder="Password"
+            placeholder="Create password (min. 6 chars)"
             isPassword
             error={errors.password}
           />
+
           <TextField
+            label="Confirm Password"
+            leftIconName="shield-checkmark-outline"
             value={confirmPassword}
             onChangeText={(text) => {
               setConfirmPassword(text);
@@ -160,45 +310,72 @@ export function SignUpScreen({ navigation }: Props) {
                 setErrors((p) => ({ ...p, confirmPassword: null }));
               }
             }}
-            placeholder="Confirm Password"
+            placeholder="Re-enter your password"
             isPassword
             error={errors.confirmPassword}
           />
 
+          {/* Highlighted Terms & Conditions Card */}
           <View>
-            <Pressable
-              onPress={() => {
-                setAgreedTerms((prev) => !prev);
-                if (errors.terms) setErrors((p) => ({ ...p, terms: null }));
-              }}
-              style={styles.termsRow}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: agreedTerms }}
-            >
-              <View style={[styles.checkbox, agreedTerms && styles.checkboxChecked]}>
-                {agreedTerms ? (
-                  <Ionicons name="checkmark" size={14} color={COLORS.brandDarkOnYellow} />
-                ) : null}
-              </View>
-              <Text style={styles.termsText}>
-                {'I agree to the '}
-                <Text style={styles.termsLink}>{'Terms & Conditions'}</Text>
-              </Text>
-            </Pressable>
-            {errors.terms ? <Text style={styles.errorText}>{errors.terms}</Text> : null}
+            <View style={styles.termsCard}>
+              <Pressable
+                onPress={() => {
+                  setAgreedTerms((prev) => !prev);
+                  if (errors.terms) setErrors((p) => ({ ...p, terms: null }));
+                }}
+                style={styles.termsCheckHit}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: agreedTerms }}
+              >
+                <View
+                  style={[styles.checkbox, agreedTerms && styles.checkboxChecked]}
+                >
+                  {agreedTerms ? (
+                    <Ionicons
+                      name="checkmark"
+                      size={14}
+                      color={COLORS.brandDarkOnYellow}
+                    />
+                  ) : null}
+                </View>
+                <Text style={styles.termsText}>I agree to the</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setTermsModalOpen(true)}
+                hitSlop={6}
+                accessibilityRole="button"
+              >
+                <Text style={styles.termsLink}>Terms & Conditions</Text>
+              </Pressable>
+            </View>
+            {errors.terms ? (
+              <Text style={styles.errorText}>{errors.terms}</Text>
+            ) : null}
           </View>
         </View>
 
         <PrimaryButton
-          label="Sign Up"
-          variant="pill"
-          onPress={handleSignUp}
+          label={submitting ? 'Creating Account...' : 'Sign Up'}
+          onPress={() => {
+            void handleSignUp();
+          }}
+          disabled={submitting}
+          rightIcon={
+            <Ionicons name="arrow-forward" size={17} color={COLORS.textPrimary} />
+          }
           style={styles.signUpButton}
           textStyle={styles.signUpButtonText}
         />
 
         {errors.notice ? (
-          <Text style={styles.noticeText}>{errors.notice}</Text>
+          <View style={styles.noticeBanner}>
+            <Ionicons
+              name="information-circle-outline"
+              size={16}
+              color={COLORS.brandGoldText}
+            />
+            <Text style={styles.noticeText}>{errors.notice}</Text>
+          </View>
         ) : null}
 
         <View style={styles.socialSection}>
@@ -210,29 +387,29 @@ export function SignUpScreen({ navigation }: Props) {
 
           <View style={styles.socialRow}>
             <Pressable
-              onPress={() =>
-                setErrors((p) => ({
-                  ...p,
-                  notice:
-                    'Google sign-up will be connected once backend OAuth is configured in Stage 6.',
-                }))
-              }
-              style={({ pressed }) => [styles.socialGoogle, pressed && styles.pressed]}
+              onPress={() => {
+                void handleSocialSignUp('google');
+              }}
+              disabled={submitting}
+              style={({ pressed }) => [
+                styles.socialGoogle,
+                pressed && styles.pressed,
+              ]}
             >
-              <FigmaIcon name="auth-google" width={20} height={20} />
+              <GoogleIcon size={19} />
               <Text style={styles.socialGoogleText}>Google</Text>
             </Pressable>
             <Pressable
-              onPress={() =>
-                setErrors((p) => ({
-                  ...p,
-                  notice:
-                    'Apple sign-up will be connected once backend OAuth is configured in Stage 6.',
-                }))
-              }
-              style={({ pressed }) => [styles.socialApple, pressed && styles.pressed]}
+              onPress={() => {
+                void handleSocialSignUp('apple');
+              }}
+              disabled={submitting}
+              style={({ pressed }) => [
+                styles.socialApple,
+                pressed && styles.pressed,
+              ]}
             >
-              <FigmaIcon name="auth-apple" width={20} height={20} />
+              <Ionicons name="logo-apple" size={18} color={COLORS.white} />
               <Text style={styles.socialAppleText}>Apple</Text>
             </Pressable>
           </View>
@@ -244,7 +421,102 @@ export function SignUpScreen({ navigation }: Props) {
             <Text style={styles.footerLink}>Login</Text>
           </Pressable>
         </View>
+
+        <Text style={styles.safetyNote}>
+          Protected with OTP verification & live ride PIN security
+        </Text>
       </View>
+
+      {/* Country Code Picker Modal */}
+      <MobileFrameModal
+        visible={countryPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCountryPickerOpen(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setCountryPickerOpen(false)}
+        >
+          <Pressable
+            style={styles.modalSheet}
+            onPress={() => undefined}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Select Country Code</Text>
+              <Pressable
+                onPress={() => setCountryPickerOpen(false)}
+                hitSlop={8}
+                accessibilityLabel="Close"
+              >
+                <Ionicons name="close" size={20} color={COLORS.textPrimary} />
+              </Pressable>
+            </View>
+            {COUNTRY_CODES.map((opt) => {
+              const selected = opt.code === countryCode.code;
+              return (
+                <Pressable
+                  key={opt.code}
+                  onPress={() => {
+                    setCountryCode(opt);
+                    setCountryPickerOpen(false);
+                  }}
+                  style={[
+                    styles.countryOptionRow,
+                    selected && styles.countryOptionSelected,
+                  ]}
+                >
+                  <View style={styles.countryOptionLeft}>
+                    <View style={styles.flagBadge}>
+                      <Text style={styles.flagBadgeText}>{opt.iso}</Text>
+                    </View>
+                    <Text style={styles.countryLabel}>{opt.label}</Text>
+                  </View>
+                  <Text style={styles.countryDialText}>{opt.code}</Text>
+                </Pressable>
+              );
+            })}
+          </Pressable>
+        </Pressable>
+      </MobileFrameModal>
+
+      {/* Terms Preview Modal */}
+      <MobileFrameModal
+        visible={termsModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setTermsModalOpen(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setTermsModalOpen(false)}
+        >
+          <Pressable style={styles.modalSheet} onPress={() => undefined}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Terms & Conditions</Text>
+              <Pressable
+                onPress={() => setTermsModalOpen(false)}
+                hitSlop={8}
+                accessibilityLabel="Close"
+              >
+                <Ionicons name="close" size={20} color={COLORS.textPrimary} />
+              </Pressable>
+            </View>
+            <Text style={styles.termsBody}>
+              By creating an Ultra Rapido customer account, you agree to provide accurate contact information for ride pickups, OTP verification, fare receipts, and trusted safety alerts.
+            </Text>
+            <PrimaryButton
+              label="Accept & Continue"
+              onPress={() => {
+                setAgreedTerms(true);
+                if (errors.terms) setErrors((p) => ({ ...p, terms: null }));
+                setTermsModalOpen(false);
+              }}
+              style={styles.modalBtn}
+            />
+          </Pressable>
+        </Pressable>
+      </MobileFrameModal>
     </ScreenContainer>
   );
 }
@@ -252,49 +524,144 @@ export function SignUpScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    paddingHorizontal: SPACING.lg,
-    paddingBottom: SPACING.xxl,
-  },
-  headerBlock: {
     paddingTop: SPACING.md,
     paddingBottom: SPACING.xxl,
-    gap: 4,
   },
-  headerBlockCompact: {
-    paddingTop: SPACING.xs,
-    paddingBottom: SPACING.lg,
-  },
-  brandTitle: {
-    fontFamily: FONT_FAMILIES.poppinsExtraBold,
-    fontSize: 32,
-    lineHeight: 38,
-    letterSpacing: -0.64,
-    color: COLORS.textSlate,
-  },
-  brandTitleCompact: {
-    fontSize: 26,
-    lineHeight: 32,
-  },
-  subtitle: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 16,
-    lineHeight: 24,
-    color: '#4B5563',
-  },
-  formStack: {
-    gap: SPACING.lg,
-  },
-  termsRow: {
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.md,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#F9F9FA',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.creamTag,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: RADII.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  modeBadgeText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 10.5,
+    letterSpacing: 0.4,
+    color: COLORS.brandGoldText,
+  },
+  topSpacer: {
+    width: 38,
+  },
+  heroBlock: {
+    marginBottom: SPACING.lg,
+  },
+  heroCompact: {
+    marginBottom: SPACING.md,
+  },
+  formStack: {
     gap: SPACING.md,
-    paddingTop: SPACING.xs,
+  },
+  fieldGroup: {
+    width: '100%',
+  },
+  fieldLabel: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: COLORS.textSecondary,
+    marginBottom: 6,
+  },
+  phoneBox: {
+    minHeight: 54,
+    backgroundColor: COLORS.canvasLight,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADII.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: SPACING.md,
+    gap: 10,
+  },
+  phoneBoxFocused: {
+    borderColor: COLORS.brandYellow,
+    backgroundColor: COLORS.white,
+  },
+  phoneBoxError: {
+    borderColor: COLORS.dangerRed,
+  },
+  countryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: RADII.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  flagBadge: {
+    backgroundColor: COLORS.creamTag,
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  flagBadgeText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 10,
+    color: COLORS.brandGoldText,
+  },
+  countryCodeText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  phoneDivider: {
+    width: 1,
+    height: 22,
+    backgroundColor: COLORS.borderLight,
+  },
+  phoneInput: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 15,
+    color: COLORS.textPrimary,
+    paddingVertical: SPACING.md,
+  },
+  termsCard: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFFDF5',
+    borderWidth: 1,
+    borderColor: '#ECEBE6',
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 11,
+    marginTop: 2,
+  },
+  termsCheckHit: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   checkbox: {
     width: 20,
     height: 20,
     borderRadius: RADII.xs,
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderColor: COLORS.borderInput,
     backgroundColor: COLORS.white,
     alignItems: 'center',
@@ -305,42 +672,57 @@ const styles = StyleSheet.create({
     borderColor: COLORS.brandYellow,
   },
   termsText: {
-    flex: 1,
-    flexShrink: 1,
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 14,
+    fontSize: 13.5,
     lineHeight: 20,
-    color: '#4B5563',
+    color: COLORS.textSecondary,
   },
   termsLink: {
-    color: COLORS.brandYellow,
-    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: COLORS.brandGoldText,
+    textDecorationLine: 'underline',
   },
   errorText: {
     marginTop: 4,
     fontFamily: FONT_FAMILIES.poppinsRegular,
     fontSize: 12,
+    lineHeight: 16,
     color: COLORS.dangerRed,
   },
   signUpButton: {
-    marginTop: SPACING.xxl,
-    minHeight: 48,
+    marginTop: SPACING.xl,
+    minHeight: 54,
+    borderRadius: 14,
   },
   signUpButtonText: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 14,
-    color: COLORS.brandDarkGoldText,
+    fontSize: 15,
+    color: COLORS.textPrimary,
+  },
+  noticeBanner: {
+    marginTop: SPACING.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.creamTag,
+    borderWidth: 1,
+    borderColor: COLORS.borderYellowSoft,
+    borderRadius: RADII.sm,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
   },
   noticeText: {
-    marginTop: SPACING.sm,
+    flex: 1,
     fontFamily: FONT_FAMILIES.poppinsRegular,
     fontSize: 12,
+    lineHeight: 17,
     color: COLORS.brandGoldText,
-    textAlign: 'center',
   },
   socialSection: {
-    marginTop: SPACING.xxl,
-    gap: SPACING.lg,
+    marginTop: SPACING.xl,
+    gap: SPACING.md,
   },
   dividerRow: {
     flexDirection: 'row',
@@ -354,22 +736,21 @@ const styles = StyleSheet.create({
   },
   dividerText: {
     fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 12,
+    fontSize: 11.5,
     letterSpacing: 0.6,
     color: COLORS.textPlaceholder,
   },
   socialRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: SPACING.md,
   },
   socialGoogle: {
     flex: 1,
-    height: 48,
-    borderRadius: RADII.pill,
+    height: 50,
+    borderRadius: RADII.md,
     backgroundColor: COLORS.white,
     borderWidth: 1,
-    borderColor: COLORS.borderInput,
+    borderColor: COLORS.borderLight,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -377,15 +758,15 @@ const styles = StyleSheet.create({
     ...SHADOWS.cardSoft,
   },
   socialGoogleText: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
     fontSize: 14,
-    color: COLORS.textSlate,
+    color: COLORS.textPrimary,
   },
   socialApple: {
     flex: 1,
-    height: 48,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.black,
+    height: 50,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.textPrimary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -393,7 +774,7 @@ const styles = StyleSheet.create({
     ...SHADOWS.cardSoft,
   },
   socialAppleText: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
     fontSize: 14,
     color: COLORS.white,
   },
@@ -402,19 +783,91 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: SPACING.xxl,
+    marginTop: SPACING.xl,
   },
   footerText: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 15,
-    color: '#4B5563',
+    fontSize: 14.5,
+    color: COLORS.textMuted,
   },
   footerLink: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 15,
-    color: COLORS.brandYellow,
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 14.5,
+    color: COLORS.brandGoldText,
+    textDecorationLine: 'underline',
+  },
+  safetyNote: {
+    marginTop: SPACING.sm,
+    textAlign: 'center',
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11.5,
+    color: COLORS.textPlaceholder,
   },
   pressed: {
     opacity: 0.8,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: SPACING.xl,
+  },
+  modalSheet: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: COLORS.white,
+    borderRadius: 20,
+    padding: SPACING.xl,
+    gap: SPACING.sm,
+    ...SHADOWS.card,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.xs,
+  },
+  modalTitle: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 16,
+    color: COLORS.textPrimary,
+  },
+  countryOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 11,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADII.md,
+  },
+  countryOptionSelected: {
+    backgroundColor: COLORS.creamTag,
+  },
+  countryOptionLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  countryLabel: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 14,
+    color: COLORS.textPrimary,
+  },
+  countryDialText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 14,
+    color: COLORS.brandGoldText,
+  },
+  termsBody: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: COLORS.textSecondary,
+    marginBottom: SPACING.sm,
+  },
+  modalBtn: {
+    minHeight: 48,
+    borderRadius: 12,
   },
 });

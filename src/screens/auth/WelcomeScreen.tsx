@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FigmaIcon, PrimaryButton } from '@/components';
+import { PrimaryButton } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import type { AuthStackParamList } from '@/types';
@@ -29,9 +29,13 @@ const LOGO_IMG = require('../../../assets/images/ultra-rapido-logo.png');
 export function WelcomeScreen({ navigation }: Props) {
   const { width, height, isVeryCompact } = useResponsiveLayout();
 
-  const isCompactWidth = isVeryCompact || width < 360;
-  const isShortFrame = height < 700;
-  const isTightHeight = height < 620;
+  const showMobileFrame = width >= 520;
+  const frameWidth = showMobileFrame ? Math.min(width - 32, 430) : width;
+  const frameHeight = showMobileFrame ? Math.min(height - 24, 860) : height;
+
+  const isCompactWidth = isVeryCompact || frameWidth < 360;
+  const isShortFrame = frameHeight < 700;
+  const isTightHeight = frameHeight < 620;
   const framePadding = isCompactWidth ? 16 : 22;
 
   const logoSize = isTightHeight
@@ -42,7 +46,7 @@ export function WelcomeScreen({ navigation }: Props) {
 
   const headlineFontSize = Math.min(
     36,
-    Math.max(23, Math.round(Math.min(width * 0.082, height * 0.048)))
+    Math.max(23, Math.round(Math.min(frameWidth * 0.082, frameHeight * 0.048)))
   );
   const headlineLineHeight = Math.round(headlineFontSize * 1.16);
 
@@ -166,10 +170,10 @@ export function WelcomeScreen({ navigation }: Props) {
           (isCompactWidth || isShortFrame) && styles.safetyBannerCompact,
         ]}
       >
-        <FigmaIcon
-          name="welcome-shield"
-          width={isCompactWidth || isShortFrame ? 16 : 18}
-          height={isCompactWidth || isShortFrame ? 20 : 22}
+        <Ionicons
+          name="shield-checkmark"
+          size={isCompactWidth || isShortFrame ? 18 : 20}
+          color={COLORS.safetyBlueText}
           style={styles.safetyIcon}
         />
         <View style={styles.safetyTextBlock}>
@@ -183,57 +187,90 @@ export function WelcomeScreen({ navigation }: Props) {
   );
 
   return (
-    <View style={styles.frameFull}>
-      <Image source={WELCOME_BG} style={styles.bgImage} resizeMode="cover" />
-      <LinearGradient
-        colors={['rgba(0,0,0,0.4)', 'rgba(0,0,0,0.2)', 'rgba(0,0,0,0.9)']}
-        locations={[0, 0.5, 1]}
-        style={StyleSheet.absoluteFill}
-      />
+    <View style={[styles.viewport, showMobileFrame && styles.viewportFramed]}>
+      <View
+        style={[
+          styles.frameBase,
+          showMobileFrame
+            ? [
+                styles.mobileFrameCard,
+                { width: frameWidth, height: frameHeight },
+              ]
+            : styles.frameFull,
+        ]}
+      >
+        <Image source={WELCOME_BG} style={styles.bgImage} resizeMode="cover" />
+        <LinearGradient
+          colors={['rgba(0,0,0,0.4)', 'rgba(0,0,0,0.2)', 'rgba(0,0,0,0.9)']}
+          locations={[0, 0.5, 1]}
+          style={StyleSheet.absoluteFill}
+        />
 
-      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={[
-            styles.scrollContent,
-            {
-              paddingHorizontal: framePadding,
-              paddingTop: isTightHeight
-                ? SPACING.sm
-                : isShortFrame
-                ? SPACING.md
-                : SPACING.xl,
-              paddingBottom: isTightHeight
-                ? SPACING.sm
-                : isShortFrame
-                ? SPACING.md
-                : SPACING.xxl,
-            },
-          ]}
-          showsVerticalScrollIndicator={false}
-        >
-          <View
-            style={[
-              styles.innerFrame,
-              (isShortFrame || isCompactWidth) && styles.innerFrameCompact,
+        <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={[
+              styles.scrollContent,
+              {
+                paddingHorizontal: framePadding,
+                paddingTop: isTightHeight
+                  ? SPACING.sm
+                  : isShortFrame
+                  ? SPACING.md
+                  : SPACING.xl,
+                paddingBottom: isTightHeight
+                  ? SPACING.sm
+                  : isShortFrame
+                  ? SPACING.md
+                  : SPACING.xxl,
+              },
             ]}
+            showsVerticalScrollIndicator={false}
           >
-            {heroSection}
-            {actionsSection}
-          </View>
-        </ScrollView>
-      </SafeAreaView>
+            <View
+              style={[
+                styles.innerFrame,
+                (isShortFrame || isCompactWidth) && styles.innerFrameCompact,
+              ]}
+            >
+              {heroSection}
+              {actionsSection}
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  frameFull: {
+  viewport: {
     flex: 1,
     width: '100%',
     height: '100%',
     backgroundColor: COLORS.black,
     overflow: 'hidden',
+  },
+  viewportFramed: {
+    backgroundColor: '#0A0A0D',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  frameBase: {
+    backgroundColor: COLORS.black,
+    overflow: 'hidden',
+  },
+  frameFull: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
+  mobileFrameCard: {
+    flexGrow: 0,
+    flexShrink: 0,
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
   },
   bgImage: {
     position: 'absolute',

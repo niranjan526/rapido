@@ -6,6 +6,7 @@ import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { SHADOWS } from '@/styles/shadows';
 import type { TripRecord } from '@/types';
 import { formatScheduledDateTimeLabel } from '@/utils/dailyOtp';
+import { showMobileToast } from './MobileFramePortal';
 import { StatusBadge } from './StatusBadge';
 
 type RideOtpSource = Pick<
@@ -81,6 +82,11 @@ export function RideOtpCard({
       ) {
         await navigator.clipboard.writeText(code);
         setCopied(true);
+        showMobileToast({
+          title: 'Ride OTP Copied',
+          message: `OTP ${code} copied. Share it with your rider to start.`,
+          tone: 'success',
+        });
         setTimeout(() => setCopied(false), 2000);
         return;
       }
@@ -90,7 +96,11 @@ export function RideOtpCard({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      setCopied(false);
+      showMobileToast({
+        title: 'Share OTP Verbally',
+        message: `Provide ${code} directly to your rider.`,
+        tone: 'info',
+      });
     }
   };
 

@@ -13,6 +13,7 @@ import {
 import { NEARBY_CAPTAINS, VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
+import { useBookingState } from '@/hooks/BookingContext';
 import type { RootStackParamList } from '@/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideSearching'>;
@@ -52,6 +53,7 @@ export function RideSearchingScreen({ navigation, route }: Props) {
     passCoverage,
   } = route.params;
   const { registerBookedRide } = useAppState();
+  const { pickupLocation, dropLocation } = useBookingState();
   const dispatchedRef = useRef(false);
   const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
 
@@ -59,12 +61,19 @@ export function RideSearchingScreen({ navigation, route }: Props) {
     if (dispatchedRef.current) return;
     dispatchedRef.current = true;
     const tripId = `TRIP-${Date.now().toString().slice(-5)}`;
+    const assignedCaptain = NEARBY_CAPTAINS[0];
     void registerBookedRide({
       id: tripId,
+      vehicleName: vehicle?.name ?? 'Ride',
+      driverName: assignedCaptain?.name ?? 'Rajesh Kumar',
+      assignedRiderId: assignedCaptain?.id ?? 'cap-1',
+      vehiclePlate: 'AP 30 UR 4829',
       vehicleId,
       fareInr,
       pickupAddress,
       dropAddress,
+      pickupLocation: pickupLocation ?? undefined,
+      dropLocation: dropLocation ?? undefined,
       paymentLabel,
       distanceKm: routeDistanceKm,
       passCoverage,
@@ -81,13 +90,16 @@ export function RideSearchingScreen({ navigation, route }: Props) {
     });
   }, [
     dropAddress,
+    dropLocation,
     fareInr,
     navigation,
     passCoverage,
     paymentLabel,
     pickupAddress,
+    pickupLocation,
     registerBookedRide,
     routeDistanceKm,
+    vehicle?.name,
     vehicleId,
   ]);
 

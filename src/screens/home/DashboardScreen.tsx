@@ -5,7 +5,6 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useState } from 'react';
 import {
-  Alert,
   Image,
   ImageBackground,
   Pressable,
@@ -20,6 +19,7 @@ import {
   DistancePassBanner,
   FigmaIcon,
   RoutePassBanner,
+  showMobileAlert,
 } from '@/components';
 import {
   EXPLORE_CATEGORIES,
@@ -104,7 +104,7 @@ export function DashboardScreen({ navigation }: Props) {
   );
 
   const handleCancelScheduled = () => {
-    Alert.alert(
+    showMobileAlert(
       'Cancel Scheduled Ride',
       'Are you sure you want to cancel your Ultra Pass scheduled ride?',
       [
