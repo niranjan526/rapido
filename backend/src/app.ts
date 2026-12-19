@@ -4,27 +4,22 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import path from 'node:path';
-import swaggerUi from 'swagger-ui-express';
+import { query } from './config/db.js';
 import { env } from './config/env.js';
-import { getPrisma } from './db/prisma.js';
-import { openApiSpec } from './docs/openapi.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
-import { adminRouter } from './modules/admin/admin.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
-import { availabilityRouter } from './modules/availability/availability.routes.js';
-import { documentsRouter } from './modules/documents/documents.routes.js';
-import { financeRouter } from './modules/finance/finance.routes.js';
-import { notificationsRouter } from './modules/notifications/notifications.routes.js';
-import { driverPassesRouter } from './modules/passes/driverPasses.routes.js';
-import { profileRouter } from './modules/profile/profile.routes.js';
-import { driverRidesRouter } from './modules/rides/driverRides.routes.js';
+import { passesRouter } from './modules/passes/passes.routes.js';
+import { placesRouter } from './modules/places/places.routes.js';
+import { ridesRouter } from './modules/rides/rides.routes.js';
+import { safetyRouter } from './modules/safety/safety.routes.js';
 import { supportRouter } from './modules/support/support.routes.js';
-import { vehiclesRouter } from './modules/vehicles/vehicles.routes.js';
+import { usersRouter } from './modules/users/users.routes.js';
+import { walletRouter } from './modules/wallet/wallet.routes.js';
 
 export function createApp() {
   const app = express();
 
-  app.use(helmet({ contentSecurityPolicy: false }));
+  app.use(helmet());
   app.use(compression());
   app.use(
     cors({
@@ -50,38 +45,30 @@ export function createApp() {
 
   app.get('/health', async (_req, res) => {
     try {
-      await getPrisma().$queryRaw`SELECT 1`;
-      res.json({ status: 'ok', service: 'ultra-rapido-driver-backend', db: 'connected' });
+      await query('SELECT 1');
+      res.json({ status: 'ok', service: 'ultra-rapido-customer-backend', db: 'connected' });
     } catch {
-      res.status(503).json({
-        status: 'degraded',
-        service: 'ultra-rapido-driver-backend',
-        db: 'disconnected',
-      });
+      res.status(503).json({ status: 'degraded', service: 'ultra-rapido-customer-backend', db: 'disconnected' });
     }
   });
 
-  // Swagger / OpenAPI Documentation
-  app.get('/api-docs.json', (_req, res) => {
-    res.json(openApiSpec);
-  });
-  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+  const apiRouter = express.Router();
+  apiRouter.use('/auth', authRouter);
+  apiRouter.use('/users', usersRouter);
+  apiRouter.use('/places', placesRouter);
+  apiRouter.use('/rides', ridesRouter);
+  apiRouter.use('/passes', passesRouter);
+  apiRouter.use('/wallet', walletRouter);
+  apiRouter.use('/safety', safetyRouter);
+  apiRouter.use('/support', supportRouter);
 
-  // Driver Backend APIs mounted at /api/driver
-  const driverRouter = express.Router();
-  driverRouter.use('/auth', authRouter);
-  driverRouter.use('/', profileRouter);
-  driverRouter.use('/documents', documentsRouter);
-  driverRouter.use('/', vehiclesRouter);
-  driverRouter.use('/availability', availabilityRouter);
-  driverRouter.use('/', driverRidesRouter);
-  driverRouter.use('/passes', driverPassesRouter);
-  driverRouter.use('/', financeRouter);
-  driverRouter.use('/notifications', notificationsRouter);
-  driverRouter.use('/support', supportRouter);
+  app.use(env.API_PREFIX, apiRouter);
 
-  app.use('/api/driver', driverRouter);
-  app.use('/api/admin', adminRouter);
+  // Root compatibility paths for src/services/backendContract.ts
+  if (env.API_PREFIX !== '/') {
+    app.use('/rides', ridesRouter);
+    app.use('/passes', passesRouter);
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);

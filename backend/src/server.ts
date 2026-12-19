@@ -1,23 +1,23 @@
-import http from 'node:http';
 import { createApp } from './app.js';
+import { closeDatabasePool } from './config/db.js';
 import { env } from './config/env.js';
-import { disconnectPrisma } from './db/prisma.js';
-import { initSocketServer } from './realtime/socket.js';
+import { runMigrations } from './db/migrate.js';
+import { seedDatabase } from './db/seed.js';
 
 async function bootstrap() {
-  const app = createApp();
-  const httpServer = http.createServer(app);
-  initSocketServer(httpServer);
+  await runMigrations();
+  if (env.NODE_ENV === 'development') {
+    await seedDatabase();
+  }
 
-  httpServer.listen(env.PORT, () => {
-    console.log(
-      `Ultra Rapido Driver Backend listening on http://localhost:${env.PORT} (Swagger: /api-docs)`
-    );
+  const app = createApp();
+  const server = app.listen(env.PORT, () => {
+    console.log(`Ultra Rapido Backend listening on http://localhost:${env.PORT}${env.API_PREFIX}`);
   });
 
   const shutdown = async () => {
-    httpServer.close(async () => {
-      await disconnectPrisma();
+    server.close(async () => {
+      await closeDatabasePool();
       process.exit(0);
     });
   };
@@ -27,6 +27,6 @@ async function bootstrap() {
 }
 
 bootstrap().catch((err) => {
-  console.error('Failed to start Ultra Rapido Driver Backend:', err);
+  console.error('Failed to start Ultra Rapido backend:', err);
   process.exit(1);
 });

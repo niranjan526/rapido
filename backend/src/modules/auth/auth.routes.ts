@@ -1,37 +1,136 @@
 import { Router } from 'express';
-import { authenticate } from '../../middlewares/auth.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
-import { authController } from './auth.controller.js';
 import {
-  changePasswordSchema,
-  forgotPasswordSchema,
-  loginDriverSchema,
-  refreshSessionSchema,
-  registerDriverSchema,
-  resetPasswordSchema,
+  appleOAuthSchema,
+  googleOAuthSchema,
+  loginSchema,
+  oauthSchema,
+  passwordResetConfirmSchema,
+  passwordResetRequestSchema,
+  refreshTokenSchema,
+  registerSchema,
   sendOtpSchema,
+  signupVerifyOtpSchema,
   verifyOtpSchema,
-} from './auth.validator.js';
+} from './auth.schemas.js';
+import * as authService from './auth.service.js';
 
 export const authRouter = Router();
 
-authRouter.post('/register', validateBody(registerDriverSchema), asyncHandler(authController.register));
-authRouter.post('/send-otp', validateBody(sendOtpSchema), asyncHandler(authController.sendOtp));
-authRouter.post('/verify-otp', validateBody(verifyOtpSchema), asyncHandler(authController.verifyOtp));
-authRouter.post('/login', validateBody(loginDriverSchema), asyncHandler(authController.login));
-authRouter.post('/refresh', validateBody(refreshSessionSchema), asyncHandler(authController.refresh));
-authRouter.post('/forgot-password', validateBody(forgotPasswordSchema), asyncHandler(authController.forgotPassword));
-authRouter.post('/reset-password', validateBody(resetPasswordSchema), asyncHandler(authController.resetPassword));
-
-// Authenticated Session & Password Management
-authRouter.post('/logout', authenticate, asyncHandler(authController.logout));
-authRouter.post('/logout-all', authenticate, asyncHandler(authController.logoutAll));
-authRouter.get('/sessions', authenticate, asyncHandler(authController.listSessions));
-authRouter.delete('/sessions/:sessionId', authenticate, asyncHandler(authController.revokeSession));
 authRouter.post(
-  '/change-password',
-  authenticate,
-  validateBody(changePasswordSchema),
-  asyncHandler(authController.changePassword)
+  '/register',
+  validateBody(registerSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.registerUser(req.body);
+    res.status(201).json(result);
+  })
+);
+
+authRouter.post(
+  '/login',
+  validateBody(loginSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.loginUser(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/google',
+  validateBody(googleOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.oauthSignIn({ ...req.body, provider: 'google' });
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
+  '/apple',
+  validateBody(appleOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.oauthSignIn({ ...req.body, provider: 'apple' });
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
+  '/oauth',
+  validateBody(oauthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.oauthSignIn(req.body);
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
+  '/otp/send',
+  validateBody(sendOtpSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.sendOtpChallenge(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/otp/resend',
+  validateBody(sendOtpSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.sendOtpChallenge(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/otp/verify',
+  validateBody(verifyOtpSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.verifyOtpChallenge(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/signup/verify-otp',
+  validateBody(signupVerifyOtpSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.verifySignupOtps(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/password-reset/request',
+  validateBody(passwordResetRequestSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.requestPasswordReset(req.body.target);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/password-reset/confirm',
+  validateBody(passwordResetConfirmSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.confirmPasswordReset(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/refresh',
+  validateBody(refreshTokenSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.refreshAccessToken(req.body.refreshToken);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/logout',
+  validateBody(refreshTokenSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.revokeRefreshToken(req.body.refreshToken);
+    res.json(result);
+  })
 );
