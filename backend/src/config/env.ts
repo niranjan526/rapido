@@ -7,7 +7,11 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
   API_PREFIX: z.string().default('/api/v1'),
-  CORS_ORIGINS: z.string().default('http://localhost:8081,http://localhost:19006,http://localhost:3000'),
+  CORS_ORIGINS: z
+    .string()
+    .default(
+      'http://localhost:8081,http://127.0.0.1:8081,http://localhost:19006,http://127.0.0.1:19006,http://localhost:3000,http://127.0.0.1:3000'
+    ),
   DATABASE_URL: z.string().default('postgresql://postgres:postgres@localhost:5432/ultra_rapido'),
   DB_POOL_MAX: z.coerce.number().int().positive().default(20),
   DB_SSL: z

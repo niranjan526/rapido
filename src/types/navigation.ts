@@ -57,10 +57,16 @@ export type RootStackParamList = {
     focusField?: 'pickup' | 'drop';
     pickupAddress?: string;
     dropAddress?: string;
+    returnTo?: 'LocationSearch' | 'PassConfig' | 'VehicleSelection';
   };
   SelectOnMap: {
     field: 'pickup' | 'drop';
     initialAddress?: string;
+    initialLatitude?: number;
+    initialLongitude?: number;
+    initialPlaceId?: string;
+    initialTitle?: string;
+    returnTo?: 'LocationSearch' | 'PassConfig' | 'VehicleSelection';
   };
   SavedPlaces: {
     onSelectMode?: boolean;
@@ -73,12 +79,15 @@ export type RootStackParamList = {
     dropAddress: string;
     stops?: string[];
     preselectedVehicleId?: VehicleId;
+    routeDistanceKm?: number;
+    routeDurationMinutes?: number;
   };
   RideBookingDetail: {
     vehicleId: VehicleId;
     pickupAddress: string;
     dropAddress: string;
     routeDistanceKm?: number;
+    routeDurationMinutes?: number;
   };
   RidePaymentSelection: {
     vehicleId: VehicleId;
@@ -86,6 +95,7 @@ export type RootStackParamList = {
     pickupAddress: string;
     dropAddress: string;
     routeDistanceKm?: number;
+    routeDurationMinutes?: number;
     passCoverage?: RidePassCoverage;
   };
   RideSearching: {
@@ -95,6 +105,7 @@ export type RootStackParamList = {
     dropAddress: string;
     paymentLabel: string;
     routeDistanceKm?: number;
+    routeDurationMinutes?: number;
     passCoverage?: RidePassCoverage;
   };
   RideAccepted: {

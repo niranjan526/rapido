@@ -372,4 +372,54 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(chat.status).toBe(201);
     expect(chat.body.botReply.text).toContain('Ride Schedule Options');
   });
+
+  it('persists pickup/drop coordinates and computes coordinate distance on quotes & ride booking', async () => {
+    const quoteRes = await request(app)
+      .post('/api/v1/rides/quotes')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        pickupAddress: 'Madhurawada, Visakhapatnam, Andhra Pradesh',
+        dropAddress: 'RTC Complex, Dwaraka Nagar, Visakhapatnam, Andhra Pradesh',
+        pickupLat: 17.8206,
+        pickupLng: 83.3422,
+        dropLat: 17.7289,
+        dropLng: 83.3075,
+      });
+    expect(quoteRes.status).toBe(200);
+    expect(quoteRes.body.routeDistanceKm).toBeGreaterThan(5);
+
+    const bookRes = await request(app)
+      .post('/api/v1/rides/book')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        pickupAddress: 'Madhurawada, Visakhapatnam, Andhra Pradesh',
+        dropAddress: 'RTC Complex, Dwaraka Nagar, Visakhapatnam, Andhra Pradesh',
+        pickupLocation: {
+          placeId: 'ChIJ_madhurawada_test',
+          locationName: 'Madhurawada',
+          address: 'Madhurawada, Visakhapatnam, Andhra Pradesh',
+          latitude: 17.8206,
+          longitude: 83.3422,
+          locationType: 'pickup',
+        },
+        dropLocation: {
+          placeId: 'ChIJ_rtc_complex_test',
+          locationName: 'RTC Complex',
+          address: 'RTC Complex, Dwaraka Nagar, Visakhapatnam, Andhra Pradesh',
+          latitude: 17.7289,
+          longitude: 83.3075,
+          locationType: 'drop',
+        },
+        vehicleId: 'auto',
+        paymentMethodId: 'cash',
+        quotedFareInr: 185,
+        routeDistanceKm: 14.2,
+      });
+    expect(bookRes.status).toBe(201);
+    expect(bookRes.body.trip.pickupLat).toBeCloseTo(17.8206, 4);
+    expect(bookRes.body.trip.pickupLng).toBeCloseTo(83.3422, 4);
+    expect(bookRes.body.trip.dropLat).toBeCloseTo(17.7289, 4);
+    expect(bookRes.body.trip.dropLng).toBeCloseTo(83.3075, 4);
+    expect(bookRes.body.trip.routeDistanceKm).toBeCloseTo(14.2, 1);
+  });
 });

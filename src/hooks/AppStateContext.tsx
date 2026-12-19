@@ -27,10 +27,11 @@ import {
 import {
   BackendNotConfiguredError,
   type RideOtpDetails,
-  backendConfig,
+  customerBackendConfig,
   distancePassService,
   rideOtpService,
   routePassService,
+  setBackendAuthToken,
 } from '@/services/backendContract';
 import type {
   ActivePass,
@@ -44,6 +45,7 @@ import type {
   PaymentMethodItem,
   RidePassCoverage,
   RoutePassDailyRide,
+  SelectedLocationData,
   SupportIssueTopic,
   TripRecord,
   TrustedContact,
@@ -207,6 +209,8 @@ interface AppStateValue {
     fareInr: number;
     pickupAddress: string;
     dropAddress: string;
+    pickupLocation?: SelectedLocationData;
+    dropLocation?: SelectedLocationData;
     vehicleName?: string;
     driverName?: string;
     assignedRiderId?: string;
@@ -409,7 +413,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshRoutePasses = useCallback(async () => {
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       return;
     }
     try {
@@ -428,9 +432,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, [persistRoutePassDailyRides, persistRoutePasses]);
 
   const refreshDistancePasses = useCallback(async () => {
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       setDistancePassSyncError(
-        'Distance Pass backend API is not configured (EXPO_PUBLIC_API_BASE_URL unset).'
+        'Distance Pass backend API is not configured.'
       );
       return;
     }
@@ -523,6 +527,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (sessionRaw) {
           const parsed = JSON.parse(sessionRaw) as Partial<PersistedCustomerSession>;
           if (parsed.isAuthenticated && parsed.user) {
+            setBackendAuthToken(parsed.accessToken ?? null);
             setUser(parsed.user);
             setAppRole(parsed.role === 'captain' ? 'captain' : 'customer');
             setAccessToken(parsed.accessToken ?? null);
@@ -589,6 +594,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       });
 
       const nextUser = mapBackendUser(res.user);
+      setBackendAuthToken(res.accessToken);
       setUser(nextUser);
       setAccessToken(res.accessToken);
       setRefreshToken(res.refreshToken);
@@ -657,6 +663,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     });
 
     const nextUser = mapBackendUser(res.user);
+    setBackendAuthToken(res.accessToken);
     setUser(nextUser);
     setAppRole(payload.role);
     setAccessToken(res.accessToken);
@@ -664,6 +671,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setPendingCustomerSignUp(null);
     setIsAuthenticated(true);
     await persistSession(nextUser, payload.role, res.accessToken, res.refreshToken);
+    if (payload.role === 'customer') {
+      void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
+    }
     return res;
   };
 
@@ -687,6 +697,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       });
 
       const nextUser = mapBackendUser(res.user);
+      setBackendAuthToken(res.accessToken);
       setUser(nextUser);
       setAppRole(role);
       setAccessToken(res.accessToken);
@@ -702,6 +713,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // Ignore storage cleanup errors after clearing in-memory auth state.
         }
+      }
+      if (role === 'customer') {
+        void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
       }
       return;
     }
@@ -760,11 +774,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       phone: mergedPhone || INITIAL_CUSTOMER_USER.phone,
     };
 
+    setBackendAuthToken(accessToken);
     setUser(nextUser);
     setAppRole('customer');
     setPendingCustomerSignUp(null);
     setIsAuthenticated(true);
     await persistSession(nextUser, 'customer', accessToken, refreshToken);
+    void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
   };
 
   const signInRider: AppStateValue['signInRider'] = async (payload) => {
@@ -781,14 +797,23 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Clear local session cleanly even if backend is unreachable.
     }
+    setBackendAuthToken(null);
     setIsAuthenticated(false);
     setAppRole('customer');
     setAccessToken(null);
     setRefreshToken(null);
     setPendingCustomerSignUp(null);
     setUser(INITIAL_CUSTOMER_USER);
+    setRoutePasses([]);
+    setDistancePasses([]);
+    setRoutePassDailyRides([]);
     try {
-      await AsyncStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
+      await AsyncStorage.multiRemove([
+        CUSTOMER_SESSION_STORAGE_KEY,
+        ROUTE_PASSES_STORAGE_KEY,
+        DISTANCE_PASSES_STORAGE_KEY,
+        ROUTE_PASS_DAILY_RIDES_STORAGE_KEY,
+      ]);
     } catch {
       // Ignore storage cleanup errors after clearing in-memory auth state.
     }
@@ -900,11 +925,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           ? payload.passCoverage
           : undefined;
 
-      if (backendConfig.isConfigured) {
+      if (customerBackendConfig.isConfigured) {
         try {
           const response = await distancePassService.bookRideWithDistancePass({
             pickupAddress: payload.pickupAddress,
             dropAddress: payload.dropAddress,
+            pickupLat: payload.pickupLocation?.latitude,
+            pickupLng: payload.pickupLocation?.longitude,
+            dropLat: payload.dropLocation?.latitude,
+            dropLng: payload.dropLocation?.longitude,
+            pickupLocation: payload.pickupLocation,
+            dropLocation: payload.dropLocation,
             vehicleId: payload.vehicleId,
             paymentMethodId: effectiveCoverage ? 'pass' : 'cash',
             quotedFareInr: payload.fareInr,
@@ -953,6 +984,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         dateLabel: `Today, ${formatNowTime()}`,
         pickupAddress: payload.pickupAddress,
         dropAddress: payload.dropAddress,
+        pickupLocation: payload.pickupLocation,
+        dropLocation: payload.dropLocation,
         vehicleName: resolvedVehicleName,
         vehicleId: payload.vehicleId,
         fareInr:
@@ -1002,11 +1035,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (processedDeductionTripIds.includes(tripId)) {
         return {
           deductedDistanceKm: 0,
-          syncedWithBackend: backendConfig.isConfigured,
+          syncedWithBackend: customerBackendConfig.isConfigured,
         };
       }
 
-      if (!backendConfig.isConfigured) {
+      if (!customerBackendConfig.isConfigured) {
         setTrips((prev) => {
           const next = prev.map((item) =>
             item.id === tripId
@@ -1085,7 +1118,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const cancelBookedRide: AppStateValue['cancelBookedRide'] = useCallback(
     async (tripId, reason = 'Cancelled by customer') => {
-      if (backendConfig.isConfigured) {
+      if (customerBackendConfig.isConfigured) {
         try {
           await distancePassService.cancelRideWithoutDeduction({
             rideId: tripId,

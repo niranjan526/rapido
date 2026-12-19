@@ -11,8 +11,9 @@ import {
   View,
 } from 'react-native';
 
-import { FigmaIcon, ScreenContainer } from '@/components';
-import { DEFAULT_PICKUP_ADDRESS, VEHICLE_IMAGES } from '@/constants/rideCatalog';
+import { FigmaIcon, GoogleMapView, ScreenContainer } from '@/components';
+import { hasGoogleMapsApiKey } from '@/config/api';
+import { VEHICLE_IMAGES } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import { useBookingState } from '@/hooks/BookingContext';
@@ -53,47 +54,46 @@ function formatCoverageEstimate(km: number): string {
 export function PassConfigScreen({ navigation, route }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
   const { tier, passType = 'route', ridePref = 'self' } = route.params;
-  const { pickupAddress, dropAddress, setPickupAddress, setDropAddress } =
-    useBookingState();
+  const {
+    pickupAddress,
+    dropAddress,
+    pickupLocation,
+    dropLocation,
+    routeMetrics,
+    routeLoading,
+    routeError: bookingRouteError,
+    setPickupAddress,
+    setDropAddress,
+  } = useBookingState();
   const { scheduleRoutePassDailyRides } = useAppState();
-
-  const hasCustomPickup =
-    Boolean(pickupAddress?.trim()) &&
-    pickupAddress.trim() !== DEFAULT_PICKUP_ADDRESS;
-  const hasCustomDrop = Boolean(dropAddress?.trim());
 
   // Route Pass state
   const [routeStep, setRouteStep] = useState<'rides' | 'schedule'>('rides');
   const [rideCount, setRideCount] = useState<1 | 2>(1);
-  const [fromStop, setFromStop] = useState(
-    hasCustomPickup
-      ? pickupAddress.split(',')[0]?.trim() || 'Madhurawada'
-      : 'Madhurawada'
-  );
-  const [toStop, setToStop] = useState(
-    hasCustomDrop
-      ? dropAddress.split(',')[0]?.trim() || 'Visakhapatnam'
-      : 'Visakhapatnam'
-  );
   const [pickupTime, setPickupTime] = useState('09:00 AM');
   const [returnTime, setReturnTime] = useState('05:30 PM');
-  const [editingField, setEditingField] = useState<'pickup' | 'drop' | null>(null);
   const [editingTime, setEditingTime] = useState<'out' | 'ret' | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
 
+  const pickupTitle =
+    pickupLocation?.locationName ||
+    (pickupAddress.trim()
+      ? pickupAddress.split(',')[0]?.trim() || pickupAddress.trim()
+      : 'Select pickup location');
   const pickupSubLabel =
-    fromStop.trim().toLowerCase() === 'madhurawada'
-      ? 'Madhurawada, Visakhapatnam'
-      : hasCustomPickup && pickupAddress.includes(',')
-        ? pickupAddress.split(',').slice(1).join(',').trim()
-        : `${fromStop.trim() || 'Madhurawada'}, Visakhapatnam`;
+    pickupLocation?.address ||
+    pickupAddress.trim() ||
+    'Tap to search area, landmark, or PIN on map';
 
+  const dropTitle =
+    dropLocation?.locationName ||
+    (dropAddress.trim()
+      ? dropAddress.split(',')[0]?.trim() || dropAddress.trim()
+      : 'Select drop location');
   const dropSubLabel =
-    toStop.trim().toLowerCase() === 'visakhapatnam'
-      ? 'Visakhapatnam, Andhra Pradesh'
-      : hasCustomDrop && dropAddress.includes(',')
-        ? dropAddress.split(',').slice(1).join(',').trim()
-        : `${toStop.trim() || 'Visakhapatnam'}, Andhra Pradesh`;
+    dropLocation?.address ||
+    dropAddress.trim() ||
+    'Tap to search destination or pin on map';
 
   // Distance Pass state
   const kmInputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -536,21 +536,39 @@ export function PassConfigScreen({ navigation, route }: Props) {
   }
 
   // Branch C & D: Route Pass Step 2 (`When would you like your ride?` 2898-754 / 2959-406)
+  const openMapLocationPicker = (field: 'pickup' | 'drop') => {
+    setRouteError(null);
+    const existing = field === 'pickup' ? pickupLocation : dropLocation;
+    const rawAddress = field === 'pickup' ? pickupAddress : dropAddress;
+    navigation.navigate('SelectOnMap', {
+      field,
+      initialAddress: existing?.address || rawAddress,
+      initialLatitude: existing?.latitude,
+      initialLongitude: existing?.longitude,
+      initialPlaceId: existing?.placeId,
+      initialTitle: existing?.locationName,
+      returnTo: 'PassConfig',
+    });
+  };
+
   const handleScheduleContinue = () => {
-    if (!fromStop.trim() || !toStop.trim()) {
-      setRouteError('Please enter both pickup and drop stops.');
+    const resolvedPickup = (pickupLocation?.address || pickupAddress).trim();
+    const resolvedDrop = (dropLocation?.address || dropAddress).trim();
+
+    if (!resolvedPickup || !resolvedDrop) {
+      setRouteError('Please select both pickup and drop locations on the map.');
       return;
     }
-    if (fromStop.trim().toLowerCase() === toStop.trim().toLowerCase()) {
+    if (resolvedPickup.toLowerCase() === resolvedDrop.toLowerCase()) {
       setRouteError('Pickup and drop locations must be different.');
       return;
     }
     setRouteError(null);
-    setPickupAddress(fromStop.trim());
-    setDropAddress(toStop.trim());
+    setPickupAddress(resolvedPickup);
+    setDropAddress(resolvedDrop);
     scheduleRoutePassDailyRides({
-      pickupAddress: fromStop.trim(),
-      dropAddress: toStop.trim(),
+      pickupAddress: resolvedPickup,
+      dropAddress: resolvedDrop,
       pickupTime,
       returnTime,
       rideCount,
@@ -612,32 +630,22 @@ export function PassConfigScreen({ navigation, route }: Props) {
 
         {/* Pickup Stop Card */}
         <Pressable
-          onPress={() => setEditingField(editingField === 'pickup' ? null : 'pickup')}
-          style={styles.stopCard}
+          onPress={() => openMapLocationPicker('pickup')}
+          accessibilityRole="button"
+          accessibilityLabel="Select pickup location"
+          style={({ pressed }) => [styles.stopCard, pressed && styles.pressed]}
         >
           <View style={styles.pickupIconBox}>
             <FigmaIcon name="pc-pickup-dot" width={18.5} height={18.5} />
           </View>
           <View style={styles.stopCardBody}>
             <Text style={styles.stopCardCap}>PICKUP LOCATION</Text>
-            {editingField === 'pickup' ? (
-              <TextInput
-                value={fromStop}
-                onChangeText={setFromStop}
-                autoFocus
-                placeholder="Enter pickup location"
-                style={styles.stopInlineInput}
-              />
-            ) : (
-              <>
-                <Text style={styles.stopCardTitle} numberOfLines={1}>
-                  {fromStop}
-                </Text>
-                <Text style={styles.stopCardSub} numberOfLines={1}>
-                  {pickupSubLabel}
-                </Text>
-              </>
-            )}
+            <Text style={styles.stopCardTitle} numberOfLines={1}>
+              {pickupTitle}
+            </Text>
+            <Text style={styles.stopCardSub} numberOfLines={2}>
+              {pickupSubLabel}
+            </Text>
           </View>
           <FigmaIcon name="pc-chev" width={6.5} height={10.5} />
         </Pressable>
@@ -649,7 +657,15 @@ export function PassConfigScreen({ navigation, route }: Props) {
             <View style={styles.routeDotItem} />
             <View style={styles.routeDotItem} />
           </View>
-          <Text style={styles.estRouteLabel}>Est. route ~ 14.2 km</Text>
+          <Text style={styles.estRouteLabel}>
+            {routeLoading
+              ? 'Calculating route distance...'
+              : routeMetrics
+                ? `Est. route ~ ${routeMetrics.distanceText} (${routeMetrics.durationText})`
+                : pickupLocation && dropLocation && bookingRouteError
+                  ? bookingRouteError
+                  : 'Select pickup & drop on map for route distance'}
+          </Text>
         </View>
 
         {/* Pickup Time Yellow Card */}
@@ -693,35 +709,48 @@ export function PassConfigScreen({ navigation, route }: Props) {
 
         {/* Drop Stop Card */}
         <Pressable
-          onPress={() => setEditingField(editingField === 'drop' ? null : 'drop')}
-          style={styles.stopCard}
+          onPress={() => openMapLocationPicker('drop')}
+          accessibilityRole="button"
+          accessibilityLabel="Select drop location"
+          style={({ pressed }) => [styles.stopCard, pressed && styles.pressed]}
         >
           <View style={styles.dropIconBox}>
             <FigmaIcon name="pc-drop-pin" width={15} height={18.5} />
           </View>
           <View style={styles.stopCardBody}>
             <Text style={styles.stopCardCap}>DROP LOCATION</Text>
-            {editingField === 'drop' ? (
-              <TextInput
-                value={toStop}
-                onChangeText={setToStop}
-                autoFocus
-                placeholder="Enter drop location"
-                style={styles.stopInlineInput}
-              />
-            ) : (
-              <>
-                <Text style={styles.stopCardTitle} numberOfLines={1}>
-                  {toStop}
-                </Text>
-                <Text style={styles.stopCardSub} numberOfLines={1}>
-                  {dropSubLabel}
-                </Text>
-              </>
-            )}
+            <Text style={styles.stopCardTitle} numberOfLines={1}>
+              {dropTitle}
+            </Text>
+            <Text style={styles.stopCardSub} numberOfLines={2}>
+              {dropSubLabel}
+            </Text>
           </View>
           <FigmaIcon name="pc-chev" width={6.5} height={10.5} />
         </Pressable>
+
+        {pickupLocation && dropLocation && hasGoogleMapsApiKey() ? (
+          <View style={styles.routeMapPreviewCard}>
+            <GoogleMapView
+              center={{
+                latitude: (pickupLocation.latitude + dropLocation.latitude) / 2,
+                longitude: (pickupLocation.longitude + dropLocation.longitude) / 2,
+              }}
+              zoom={13}
+              pickupMarker={{
+                latitude: pickupLocation.latitude,
+                longitude: pickupLocation.longitude,
+              }}
+              dropMarker={{
+                latitude: dropLocation.latitude,
+                longitude: dropLocation.longitude,
+              }}
+              routeCoordinates={routeMetrics?.polyline}
+              interactive={false}
+              showControls={false}
+            />
+          </View>
+        ) : null}
 
         {rideCount === 2 ? (
           <View style={styles.returnTimeCard}>
@@ -1417,15 +1446,23 @@ const styles = StyleSheet.create({
   },
   stopCardTitle: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 19,
-    lineHeight: 25,
+    fontSize: 17,
+    lineHeight: 22,
     color: '#1A1C1C',
   },
   stopCardSub: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontFamily: FONT_FAMILIES.poppinsMedium,
     fontSize: 12,
-    letterSpacing: 0.3,
+    lineHeight: 16,
     color: '#5F5E5E',
+  },
+  routeMapPreviewCard: {
+    height: 136,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    marginTop: 10,
   },
   stopInlineInput: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
