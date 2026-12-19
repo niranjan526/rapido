@@ -41,6 +41,19 @@ const envSchema = z.object({
     .string()
     .default('true')
     .transform((v) => v === 'true'),
+  TWILIO_ACCOUNT_SID: z.string().trim().optional().default(''),
+  TWILIO_AUTH_TOKEN: z.string().trim().optional().default(''),
+  TWILIO_FROM_NUMBER: z.string().trim().optional().default(''),
+  TWILIO_LOOKUP_ENABLED: z
+    .string()
+    .optional()
+    .default('false')
+    .transform((v) => v === 'true'),
+  STRICT_PHONE_DELIVERY: z
+    .string()
+    .optional()
+    .default('false')
+    .transform((v) => v === 'true'),
 });
 
 export const env = envSchema.parse(process.env);

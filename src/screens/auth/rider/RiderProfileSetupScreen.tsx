@@ -100,7 +100,7 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
   };
 
   const validatePhoneField = () => {
-    const phoneErr = validatePhone(profile.phone);
+    const phoneErr = validatePhone(profile.phone, profile.countryCode);
     setErrors((p) => ({ ...p, phone: phoneErr, phoneVerification: null }));
     return !phoneErr;
   };
@@ -111,7 +111,7 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
   const handleNext = async () => {
     if (submitting) return;
     const emailErr = validateEmail(profile.email);
-    const phoneErr = validatePhone(profile.phone);
+    const phoneErr = validatePhone(profile.phone, profile.countryCode);
     const nextErrors: Step1Errors = {
       photo: profile.profilePhoto ? null : 'Please upload a clear profile photo.',
       firstName:
@@ -463,7 +463,7 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
               channel="phone"
               destination={normalizedPhoneDestination}
               displayDestination={`${profile.countryCode} ${profile.phone.trim()}`}
-              isDestinationValid={!validatePhone(profile.phone)}
+              isDestinationValid={!validatePhone(profile.phone, profile.countryCode)}
               onValidateDestination={validatePhoneField}
               state={verification.phone}
               onChangeState={(patch) => {
