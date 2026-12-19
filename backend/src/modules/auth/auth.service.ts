@@ -1,16 +1,17 @@
-import crypto from 'node:crypto';
+import { withTransaction, query } from '../../config/db.js';
 import { env } from '../../config/env.js';
-import { getPrisma } from '../../db/prisma.js';
 import { signAccessToken } from '../../middlewares/auth.js';
-import type { AppRole } from '../../types/express.d.js';
+import type { AppRole } from '../../types/express.js';
 import {
   generateFourDigitOtp,
   generateOpaqueToken,
+  generatePrefixedId,
   hashPassword,
   sha256,
   verifyPassword,
 } from '../../utils/crypto.js';
 import {
+  AppError,
   BadRequestError,
   ConflictError,
   ForbiddenError,
@@ -19,60 +20,74 @@ import {
   TooManyRequestsError,
   UnauthorizedError,
 } from '../../utils/errors.js';
-import { authRepository } from './auth.repository.js';
+import { verifyOAuthIdToken, type OAuthProvider } from '../../utils/oauth.js';
+import {
+  dispatchSmsOtp,
+  verifyMobileNumberExists,
+} from '../../utils/phoneVerification.js';
 
-function validateMinimumAge18(dob: string): boolean {
-  const m = dob.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (!m) return false;
-  const day = Number(m[1]);
-  const month = Number(m[2]) - 1;
-  const year = Number(m[3]);
-  const dt = new Date(year, month, day);
-  if (dt.getFullYear() !== year || dt.getMonth() !== month || dt.getDate() !== day) {
-    return false;
-  }
-  const now = new Date();
-  let age = now.getFullYear() - dt.getFullYear();
-  const mDiff = now.getMonth() - dt.getMonth();
-  if (mDiff < 0 || (mDiff === 0 && now.getDate() < dt.getDate())) {
-    age--;
-  }
-  return age >= 18;
+interface UserRow {
+  id: string;
+  full_name: string;
+  email: string;
+  phone: string | null;
+  password_hash: string | null;
+  auth_provider: string;
+  google_id: string | null;
+  apple_id: string | null;
+  role_default: AppRole;
+  is_phone_verified: boolean;
+  is_email_verified: boolean;
+  avatar_url: string | null;
+  emergency_contact_phone: string | null;
+  customer_rating: string;
+  total_rides: number;
 }
 
-async function createSessionTokens(
-  user: { id: string; role: string; email: string; phone: string },
-  captainCode: string | null,
-  meta?: { deviceId?: string; deviceName?: string; platform?: string; ipAddress?: string; userAgent?: string; rememberMe?: boolean }
-) {
-  const sessionId = crypto.randomUUID();
-  const refreshToken = generateOpaqueToken(32);
-  const days = meta?.rememberMe ? 60 : 30;
-  const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+function toCustomerUserDto(row: UserRow) {
+  return {
+    id: row.id,
+    fullName: row.full_name,
+    email: row.email,
+    phone: row.phone,
+    role: row.role_default,
+    authProvider: row.auth_provider,
+    isPhoneVerified: row.is_phone_verified,
+    isEmailVerified: row.is_email_verified,
+    avatarUrl: row.avatar_url ?? undefined,
+    emergencyContact: row.emergency_contact_phone ?? undefined,
+    rating: Number(row.customer_rating),
+    totalRides: row.total_rides,
+  };
+}
 
-  await authRepository.createSession({
-    id: sessionId,
-    userId: user.id,
-    refreshTokenHash: sha256(refreshToken),
-    deviceId: meta?.deviceId,
-    deviceName: meta?.deviceName,
-    platform: meta?.platform,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-    expiresAt,
-  });
+async function issueTokens(user: UserRow, role: AppRole) {
+  let captainCode: string | null = null;
+  if (role === 'captain') {
+    const capRes = await query<{ captain_code: string }>(
+      'SELECT captain_code FROM rider_profiles WHERE user_id = $1',
+      [user.id]
+    );
+    captainCode = capRes.rows[0]?.captain_code ?? null;
+  }
 
   const accessToken = signAccessToken({
     userId: user.id,
-    role: user.role as AppRole,
+    role,
     email: user.email,
     phone: user.phone,
-    sessionId,
     captainCode,
   });
 
+  const refreshToken = generateOpaqueToken(32);
+  const refreshExpires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  await query(
+    `INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at)
+     VALUES ($1, $2, $3, $4)`,
+    [generatePrefixedId('RT'), user.id, sha256(refreshToken), refreshExpires.toISOString()]
+  );
+
   return {
-    sessionId,
     accessToken,
     refreshToken,
     tokenType: 'Bearer',
@@ -80,21 +95,23 @@ async function createSessionTokens(
   };
 }
 
-async function issueOtpChallenge(
+async function createOtpChallenge(
   target: string,
   channel: 'sms' | 'email',
-  purpose: 'signup' | 'login' | 'reset_password',
-  userId?: string
+  purpose: 'signup' | 'login' | 'reset'
 ) {
   const normalizedTarget = target.trim().toLowerCase().replace(/[\s-]/g, '');
-  const windowStart = new Date(Date.now() - 15 * 60 * 1000);
-  const recentCount = await authRepository.countRecentResends(
-    normalizedTarget,
-    channel,
-    purpose,
-    windowStart
+  if (channel === 'sms' && purpose === 'signup') {
+    await verifyMobileNumberExists(normalizedTarget);
+  }
+
+  const windowStart = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  const recentRes = await query<{ cnt: number }>(
+    `SELECT COUNT(*)::int AS cnt FROM otp_challenges
+     WHERE LOWER(target) = $1 AND channel = $2 AND purpose = $3 AND created_at >= $4`,
+    [normalizedTarget, channel, purpose, windowStart]
   );
-  if (recentCount >= env.OTP_MAX_RESENDS) {
+  if ((recentRes.rows[0]?.cnt ?? 0) >= env.OTP_MAX_RESENDS) {
     throw new TooManyRequestsError(
       'OTP resend limit reached. Please wait 15 minutes before requesting a new code.'
     );
@@ -103,420 +120,518 @@ async function issueOtpChallenge(
   const code = generateFourDigitOtp();
   const expiresAt = new Date(Date.now() + env.OTP_EXPIRY_MINUTES * 60 * 1000);
 
-  await getPrisma().$transaction(async (tx) => {
-    await tx.otpVerification.updateMany({
-      where: { target: normalizedTarget, channel, purpose, status: 'active' },
-      data: { status: 'invalidated' },
-    });
+  let deliveryProvider = 'email';
+  let delivered = false;
+  if (channel === 'sms') {
+    const smsRes = await dispatchSmsOtp(normalizedTarget, code);
+    deliveryProvider = smsRes.provider;
+    delivered = smsRes.delivered;
+  }
 
-    await tx.otpVerification.create({
-      data: {
-        userId: userId ?? null,
-        target: normalizedTarget,
-        channel,
-        purpose,
-        codeHash: sha256(code),
-        maxAttempts: env.OTP_MAX_ATTEMPTS,
-        resendCount: recentCount,
-        status: 'active',
-        expiresAt,
-      },
-    });
-  });
+  await query(
+    `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [generatePrefixedId('OTP'), normalizedTarget, channel, purpose, sha256(code), expiresAt.toISOString()]
+  );
 
   return {
     channel,
     target: normalizedTarget,
     expiresAtIso: expiresAt.toISOString(),
+    delivered,
+    provider: deliveryProvider,
+    // Exposed only in non-production environments when real SMS/email wasn't dispatched
     ...(env.NODE_ENV !== 'production' ? { devOtpCode: code } : {}),
   };
 }
 
-export const authService = {
-  async registerDriver(
-    input: {
-      firstName: string;
-      lastName: string;
-      dob: string;
-      email: string;
-      countryCode: string;
-      phone: string;
-      password?: string;
-      city?: string;
-      deviceId?: string;
-      deviceName?: string;
-      platform?: string;
+export async function registerUser(input: {
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  role: AppRole;
+}) {
+  await verifyMobileNumberExists(input.phone);
+
+  const existing = await query<{ id: string }>(
+    'SELECT id FROM users WHERE email = $1 OR phone = $2',
+    [input.email.toLowerCase(), input.phone]
+  );
+  if (existing.rowCount && existing.rowCount > 0) {
+    throw new ConflictError('An account with this email or phone number already exists.');
+  }
+
+  const userId = generatePrefixedId('usr');
+  const passwordHash = await hashPassword(input.password);
+
+  const createdUser = await withTransaction(async (client) => {
+    const userRes = await client.query<UserRow>(
+      `INSERT INTO users (id, full_name, email, phone, password_hash, role_default)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING *`,
+      [userId, input.fullName, input.email.toLowerCase(), input.phone, passwordHash, input.role]
+    );
+
+    await client.query('INSERT INTO user_settings (user_id) VALUES ($1)', [userId]);
+
+    await client.query(
+      `INSERT INTO wallet_accounts (id, user_id, account_scope, balance_inr)
+       VALUES ($1, $2, 'customer', 0)`,
+      [generatePrefixedId('wal'), userId]
+    );
+
+    await client.query(
+      `INSERT INTO payment_methods (id, user_id, method_type, label, subtitle, is_default)
+       VALUES ($1, $2, 'cash', 'Cash', 'Pay directly to captain after ride', TRUE)`,
+      [generatePrefixedId('pm'), userId]
+    );
+
+    return userRes.rows[0];
+  });
+
+  const smsChallenge = await createOtpChallenge(createdUser.phone!, 'sms', 'signup');
+  const emailChallenge = await createOtpChallenge(createdUser.email, 'email', 'signup');
+  const tokens = await issueTokens(createdUser, input.role);
+
+  return {
+    user: toCustomerUserDto(createdUser),
+    signupOtpRequired: true,
+    verificationStatus: {
+      isPhoneVerified: false,
+      isEmailVerified: false,
+      signupCompleted: false,
     },
-    reqMeta: { ipAddress?: string; userAgent?: string }
-  ) {
-    if (!validateMinimumAge18(input.dob)) {
-      throw new BadRequestError('Driver applicant must be at least 18 years old.');
-    }
-
-    const existing = await authRepository.findUserByEmailOrPhone(input.email, input.phone);
-    if (existing) {
-      throw new ConflictError('An account with this email or mobile number already exists.');
-    }
-
-    const passwordHash = input.password ? await hashPassword(input.password) : null;
-    const year = new Date().getFullYear();
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    const captainCode = `UR-CAP-${rand}`;
-    const applicationId = `UR-CAP-${year}-${rand}`;
-    const referralCode = `${input.firstName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)}${rand}`;
-    const fullName = `${input.firstName.trim()} ${input.lastName.trim()}`;
-
-    const created = await getPrisma().$transaction(async (tx) => {
-      const user = await tx.user.create({
-        data: {
-          fullName,
-          firstName: input.firstName.trim(),
-          lastName: input.lastName.trim(),
-          email: input.email.toLowerCase(),
-          countryCode: input.countryCode,
-          phone: input.phone,
-          passwordHash,
-          role: 'captain',
-        },
-      });
-
-      const driver = await tx.driver.create({
-        data: {
-          userId: user.id,
-          captainCode,
-          applicationId,
-          dob: input.dob,
-          city: input.city ?? 'Hyderabad',
-          accountStatus: 'pending_verification',
-          availabilityStatus: 'offline',
-          referralCode,
-          profileCompletionPct: 45,
-        },
-      });
-
-      await tx.wallet.create({
-        data: {
-          driverId: user.id,
-          balanceInr: '0.00',
-          pendingBalanceInr: '0.00',
-          currency: 'INR',
-        },
-      });
-
-      await tx.driverService.createMany({
-        data: [
-          {
-            driverId: user.id,
-            serviceKey: 'svc-bike',
-            name: 'Bike Taxi',
-            description: 'Standard commuter rides in your operating zone',
-            enabled: true,
-            locked: false,
-          },
-          {
-            driverId: user.id,
-            serviceKey: 'svc-pass',
-            name: 'Ultra Pass Commutes',
-            description: 'Scheduled daily/weekly/monthly pass bookings',
-            enabled: true,
-            locked: false,
-          },
-          {
-            driverId: user.id,
-            serviceKey: 'svc-parcel',
-            name: 'Parcel Delivery',
-            description: 'Local package & document drop-offs up to 5 kg',
-            enabled: true,
-            locked: false,
-          },
-          {
-            driverId: user.id,
-            serviceKey: 'svc-auto',
-            name: 'Auto / Cab Upgrades',
-            description: 'Requires 3-wheeler or 4-wheeler RC verification',
-            enabled: false,
-            locked: true,
-          },
-        ],
-      });
-
-      return { user, driver };
-    });
-
-    const smsOtp = await issueOtpChallenge(created.user.phone, 'sms', 'signup', created.user.id);
-    const tokens = await createSessionTokens(created.user, created.driver.captainCode, {
-      deviceId: input.deviceId,
-      deviceName: input.deviceName,
-      platform: input.platform,
-      ipAddress: reqMeta.ipAddress,
-      userAgent: reqMeta.userAgent,
-    });
-
-    return {
-      user: {
-        id: created.user.id,
-        fullName: created.user.fullName,
-        email: created.user.email,
-        phone: created.user.phone,
-        role: created.user.role,
-        passwordConfigured: Boolean(passwordHash),
-      },
-      driver: {
-        captainCode: created.driver.captainCode,
-        applicationId: created.driver.applicationId,
-        accountStatus: created.driver.accountStatus,
-      },
-      otpVerification: smsOtp,
-      ...tokens,
-    };
-  },
-
-  async sendOtp(input: {
-    target: string;
-    channel: 'sms' | 'email';
-    purpose: 'signup' | 'login' | 'reset_password';
-  }) {
-    const user = await authRepository.findUserByIdentifier(input.target);
-    return issueOtpChallenge(input.target, input.channel, input.purpose, user?.id);
-  },
-
-  async verifyOtp(input: {
-    target: string;
-    code: string;
-    channel: 'sms' | 'email';
-    purpose: 'signup' | 'login' | 'reset_password';
-  }) {
-    const normalized = input.target.trim().toLowerCase().replace(/[\s-]/g, '');
-    const record = await authRepository.findLatestOtp(normalized, input.channel, input.purpose);
-
-    if (!record) {
-      throw new NotFoundError('No active OTP challenge found for this target.');
-    }
-    if (record.expiresAt.getTime() < Date.now()) {
-      await getPrisma().otpVerification.update({
-        where: { id: record.id },
-        data: { status: 'expired' },
-      });
-      throw new GoneError('Verification code has expired. Please request a new code.');
-    }
-    if (record.attempts >= record.maxAttempts) {
-      await getPrisma().otpVerification.update({
-        where: { id: record.id },
-        data: { status: 'locked' },
-      });
-      throw new TooManyRequestsError('Maximum OTP verification attempts exceeded.');
-    }
-
-    if (sha256(input.code) !== record.codeHash) {
-      const nextAttempts = record.attempts + 1;
-      const locked = nextAttempts >= record.maxAttempts;
-      await getPrisma().otpVerification.update({
-        where: { id: record.id },
-        data: { attempts: nextAttempts, status: locked ? 'locked' : 'active' },
-      });
-      throw new BadRequestError(
-        locked
-          ? 'OTP locked due to repeated invalid attempts.'
-          : `Incorrect OTP. ${record.maxAttempts - nextAttempts} attempt(s) left.`,
-        { attemptsRemaining: Math.max(0, record.maxAttempts - nextAttempts) }
-      );
-    }
-
-    await getPrisma().$transaction(async (tx) => {
-      await tx.otpVerification.update({
-        where: { id: record.id },
-        data: { status: 'verified', verifiedAt: new Date() },
-      });
-
-      if (input.channel === 'sms') {
-        await tx.user.updateMany({
-          where: { phone: normalized },
-          data: { isPhoneVerified: true },
-        });
-      } else {
-        await tx.user.updateMany({
-          where: { email: normalized },
-          data: { isEmailVerified: true },
-        });
-      }
-    });
-
-    return {
-      verified: true,
-      target: normalized,
-      channel: input.channel,
-      purpose: input.purpose,
-    };
-  },
-
-  async login(
-    input: {
-      identifier: string;
-      password: string;
-      rememberMe: boolean;
-      deviceId?: string;
-      deviceName?: string;
-      platform?: string;
+    ...tokens,
+    verification: {
+      sms: smsChallenge,
+      email: emailChallenge,
     },
-    reqMeta: { ipAddress?: string; userAgent?: string }
-  ) {
-    const user = await authRepository.findUserByIdentifier(input.identifier);
-    if (!user) {
-      throw new UnauthorizedError('Invalid phone/email or password.');
-    }
-    if (!user.passwordHash) {
-      throw new UnauthorizedError(
-        'Password has not been set for this account yet. Use Forgot Password / OTP verification to create a password.',
-        'PASSWORD_NOT_SET'
-      );
-    }
+  };
+}
 
-    const matches = await verifyPassword(input.password, user.passwordHash);
-    if (!matches) {
-      throw new UnauthorizedError('Invalid phone/email or password.');
-    }
+export async function loginUser(input: {
+  identifier: string;
+  password: string;
+  role: AppRole;
+}) {
+  const normalized = input.identifier.trim().toLowerCase().replace(/[\s-]/g, '');
+  const userRes = await query<UserRow>(
+    'SELECT * FROM users WHERE LOWER(email) = $1 OR phone = $1',
+    [normalized]
+  );
 
-    if (user.role !== 'captain' && user.role !== 'admin') {
-      throw new ForbiddenError('This endpoint only accepts Captain or Admin accounts.');
-    }
+  const user = userRes.rows[0];
+  if (!user) {
+    throw new UnauthorizedError('Invalid credentials.');
+  }
 
-    if (user.driver?.accountStatus === 'suspended') {
-      throw new ForbiddenError('Driver account is suspended. Contact Captain support.');
-    }
+  if (!user.password_hash) {
+    throw new UnauthorizedError(
+      'This account uses Google/Apple sign-in and does not have a password yet. Sign in with OAuth or reset your password.',
+      'PASSWORD_NOT_SET'
+    );
+  }
 
-    const tokens = await createSessionTokens(user, user.driver?.captainCode ?? null, {
-      deviceId: input.deviceId,
-      deviceName: input.deviceName,
-      platform: input.platform,
-      ipAddress: reqMeta.ipAddress,
-      userAgent: reqMeta.userAgent,
-      rememberMe: input.rememberMe,
-    });
+  const valid = await verifyPassword(input.password, user.password_hash);
+  if (!valid) {
+    throw new UnauthorizedError('Invalid credentials.');
+  }
 
-    return {
-      user: {
-        id: user.id,
-        fullName: user.fullName,
-        email: user.email,
+  const pendingChannels: Array<'sms' | 'email'> = [];
+  if (!user.is_phone_verified) pendingChannels.push('sms');
+  if (!user.is_email_verified) pendingChannels.push('email');
+  if (pendingChannels.length > 0) {
+    throw new AppError(
+      403,
+      'SIGNUP_OTP_VERIFICATION_REQUIRED',
+      'Please complete mobile and email OTP verification before signing in.',
+      {
+        pendingChannels,
+        isPhoneVerified: user.is_phone_verified,
+        isEmailVerified: user.is_email_verified,
         phone: user.phone,
-        role: user.role,
-        avatarUrl: user.avatarUrl,
-      },
-      driver: user.driver
-        ? {
-            captainCode: user.driver.captainCode,
-            applicationId: user.driver.applicationId,
-            accountStatus: user.driver.accountStatus,
-            availabilityStatus: user.driver.availabilityStatus,
-          }
-        : null,
-      ...tokens,
-    };
-  },
+        email: user.email,
+      }
+    );
+  }
 
-  async refreshToken(refreshToken: string, reqMeta: { ipAddress?: string; userAgent?: string }) {
-    const session = await authRepository.findSessionByRefreshHash(sha256(refreshToken));
-    if (!session || session.revokedAt || session.expiresAt.getTime() < Date.now()) {
-      throw new UnauthorizedError('Refresh token is invalid or expired.');
+  let riderProfile: Record<string, unknown> | null = null;
+  if (input.role === 'captain') {
+    const rpRes = await query(
+      'SELECT * FROM rider_profiles WHERE user_id = $1',
+      [user.id]
+    );
+    if (rpRes.rowCount === 0) {
+      throw new ForbiddenError(
+        'Captain profile not found. Complete Captain onboarding before signing in as Captain.'
+      );
+    }
+    riderProfile = rpRes.rows[0];
+  }
+
+  const tokens = await issueTokens(user, input.role);
+  return {
+    user: { ...toCustomerUserDto(user), role: input.role },
+    ...(riderProfile ? { riderProfile } : {}),
+    ...tokens,
+  };
+}
+
+export async function oauthSignIn(input: {
+  provider: OAuthProvider;
+  idToken: string;
+  authorizationCode?: string;
+  email?: string;
+  fullName?: string;
+  firstName?: string;
+  lastName?: string;
+  avatarUrl?: string;
+  phone?: string;
+  role: AppRole;
+}) {
+  const profile = await verifyOAuthIdToken({
+    provider: input.provider,
+    idToken: input.idToken,
+    emailHint: input.email,
+    fullNameHint: input.fullName,
+    firstNameHint: input.firstName,
+    lastNameHint: input.lastName,
+    avatarUrlHint: input.avatarUrl,
+  });
+
+  const providerCol = input.provider === 'google' ? 'google_id' : 'apple_id';
+  const byProvider = await query<UserRow>(`SELECT * FROM users WHERE ${providerCol} = $1`, [
+    profile.providerUserId,
+  ]);
+
+  let user = byProvider.rows[0];
+  if (!user && profile.email) {
+    const byEmail = await query<UserRow>('SELECT * FROM users WHERE LOWER(email) = $1', [
+      profile.email,
+    ]);
+    user = byEmail.rows[0];
+  }
+
+  let isNewUser = false;
+  if (user) {
+    if (input.phone && user.phone && user.phone !== input.phone) {
+      throw new ConflictError('An account with a different phone number is already linked to this email.');
+    }
+    if (input.phone && !user.phone) {
+      const phoneConflict = await query<{ id: string }>(
+        'SELECT id FROM users WHERE phone = $1 AND id <> $2',
+        [input.phone, user.id]
+      );
+      if (phoneConflict.rowCount && phoneConflict.rowCount > 0) {
+        throw new ConflictError('This phone number is already linked to another account.');
+      }
     }
 
-    await authRepository.revokeSession(session.id, session.userId);
-    return createSessionTokens(
-      session.user,
-      session.user.driver?.captainCode ?? null,
-      reqMeta
+    const updatedRes = await query<UserRow>(
+      `UPDATE users SET
+         google_id = COALESCE(google_id, $1),
+         apple_id = COALESCE(apple_id, $2),
+         is_email_verified = is_email_verified OR $3,
+         avatar_url = COALESCE(avatar_url, $4),
+         phone = COALESCE(phone, $5),
+         updated_at = NOW()
+       WHERE id = $6
+       RETURNING *`,
+      [
+        input.provider === 'google' ? profile.providerUserId : null,
+        input.provider === 'apple' ? profile.providerUserId : null,
+        profile.emailVerified,
+        profile.avatarUrl ?? null,
+        input.phone ?? null,
+        user.id,
+      ]
     );
-  },
-
-  async logout(sessionId: string, userId: string) {
-    await authRepository.revokeSession(sessionId, userId);
-    return { loggedOut: true };
-  },
-
-  async logoutAll(userId: string) {
-    await authRepository.revokeAllSessions(userId);
-    return { loggedOutAll: true };
-  },
-
-  async listSessions(userId: string) {
-    return authRepository.listUserSessions(userId);
-  },
-
-  async revokeSessionById(userId: string, targetSessionId: string) {
-    const res = await authRepository.revokeSession(targetSessionId, userId);
-    if (res.count === 0) throw new NotFoundError('Active session not found.');
-    return { revoked: true, sessionId: targetSessionId };
-  },
-
-  async forgotPassword(target: string) {
-    const user = await authRepository.findUserByIdentifier(target);
-    const channel: 'sms' | 'email' = target.includes('@') ? 'email' : 'sms';
-    if (!user) {
-      return {
-        sent: true,
-        channel,
-        message: 'If an account matches this contact, a reset OTP has been sent.',
-      };
+    user = updatedRes.rows[0];
+  } else {
+    if (!profile.email) {
+      throw new BadRequestError(
+        `Email address is required for ${input.provider} sign-up.`,
+        undefined,
+        'OAUTH_EMAIL_REQUIRED'
+      );
     }
 
-    const challenge = await issueOtpChallenge(
-      channel === 'email' ? user.email : user.phone,
-      channel,
-      'reset_password',
-      user.id
+    if (input.phone) {
+      const phoneConflict = await query<{ id: string }>('SELECT id FROM users WHERE phone = $1', [
+        input.phone,
+      ]);
+      if (phoneConflict.rowCount && phoneConflict.rowCount > 0) {
+        throw new ConflictError('An account with this phone number already exists.');
+      }
+    }
+
+    isNewUser = true;
+    const userId = generatePrefixedId('usr');
+    const derivedName =
+      profile.fullName ??
+      ([profile.firstName, profile.lastName].filter(Boolean).join(' ') || profile.email.split('@')[0]);
+
+    user = await withTransaction(async (client) => {
+      const inserted = await client.query<UserRow>(
+        `INSERT INTO users (
+          id, full_name, email, phone, password_hash, auth_provider, google_id, apple_id,
+          role_default, is_email_verified, is_phone_verified, avatar_url
+        ) VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, FALSE, $10)
+        RETURNING *`,
+        [
+          userId,
+          derivedName,
+          profile.email,
+          input.phone ?? null,
+          input.provider,
+          input.provider === 'google' ? profile.providerUserId : null,
+          input.provider === 'apple' ? profile.providerUserId : null,
+          input.role,
+          profile.emailVerified,
+          profile.avatarUrl ?? null,
+        ]
+      );
+      await client.query('INSERT INTO user_settings (user_id) VALUES ($1)', [userId]);
+      await client.query(
+        `INSERT INTO wallet_accounts (id, user_id, account_scope, balance_inr)
+         VALUES ($1, $2, 'customer', 0)`,
+        [generatePrefixedId('wal'), userId]
+      );
+      await client.query(
+        `INSERT INTO payment_methods (id, user_id, method_type, label, subtitle, is_default)
+         VALUES ($1, $2, 'cash', 'Cash', 'Pay directly to captain after ride', TRUE)`,
+        [generatePrefixedId('pm'), userId]
+      );
+      return inserted.rows[0];
+    });
+  }
+
+  const otpVerification =
+    input.phone && !user.is_phone_verified
+      ? await createOtpChallenge(input.phone, 'sms', 'signup')
+      : undefined;
+
+  const tokens = await issueTokens(user, input.role);
+  return {
+    isNewUser,
+    provider: input.provider,
+    user: toCustomerUserDto(user),
+    requiresPhoneVerification: !user.is_phone_verified,
+    ...(otpVerification ? { otpVerification } : {}),
+    ...tokens,
+  };
+}
+
+export async function sendOtpChallenge(input: {
+  target: string;
+  channel: 'sms' | 'email';
+  purpose: 'signup' | 'login' | 'reset';
+}) {
+  return createOtpChallenge(input.target, input.channel, input.purpose);
+}
+
+export async function verifyOtpChallenge(input: {
+  target: string;
+  code: string;
+  channel: 'sms' | 'email';
+  purpose: 'signup' | 'login' | 'reset';
+}) {
+  const normalizedTarget = input.target.trim().toLowerCase().replace(/[\s-]/g, '');
+  const challengeRes = await query<{
+    id: string;
+    code_hash: string;
+    attempts: number;
+    max_attempts: number;
+    expires_at: string;
+    verified_at: string | null;
+  }>(
+    `SELECT * FROM otp_challenges
+     WHERE LOWER(target) = $1 AND channel = $2 AND purpose = $3
+     ORDER BY created_at DESC LIMIT 1`,
+    [normalizedTarget, input.channel, input.purpose]
+  );
+
+  const challenge = challengeRes.rows[0];
+  if (!challenge) {
+    throw new NotFoundError('No active verification challenge found for this target.');
+  }
+  if (challenge.verified_at) {
+    throw new ConflictError('This verification code has already been used.');
+  }
+  if (new Date(challenge.expires_at).getTime() < Date.now()) {
+    throw new GoneError('Verification code has expired. Please request a new code.');
+  }
+  if (challenge.attempts >= challenge.max_attempts) {
+    throw new TooManyRequestsError('Maximum verification attempts exceeded.');
+  }
+
+  if (sha256(input.code) !== challenge.code_hash) {
+    await query('UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = $1', [challenge.id]);
+    const remaining = Math.max(0, challenge.max_attempts - (challenge.attempts + 1));
+    throw new BadRequestError(`Incorrect verification code. ${remaining} attempt(s) left.`, {
+      attemptsRemaining: remaining,
+    });
+  }
+
+  await query('UPDATE otp_challenges SET verified_at = NOW() WHERE id = $1', [challenge.id]);
+
+  let updatedUser: UserRow | undefined;
+  if (input.channel === 'sms') {
+    const upd = await query<UserRow>(
+      'UPDATE users SET is_phone_verified = TRUE, updated_at = NOW() WHERE phone = $1 RETURNING *',
+      [normalizedTarget]
     );
+    updatedUser = upd.rows[0];
+  } else {
+    const upd = await query<UserRow>(
+      'UPDATE users SET is_email_verified = TRUE, updated_at = NOW() WHERE LOWER(email) = $1 RETURNING *',
+      [normalizedTarget]
+    );
+    updatedUser = upd.rows[0];
+  }
+
+  const isPhoneVerified = updatedUser?.is_phone_verified ?? input.channel === 'sms';
+  const isEmailVerified = updatedUser?.is_email_verified ?? input.channel === 'email';
+
+  return {
+    verified: true,
+    channel: input.channel,
+    target: input.target,
+    verificationStatus: {
+      isPhoneVerified,
+      isEmailVerified,
+      signupCompleted: isPhoneVerified && isEmailVerified,
+    },
+  };
+}
+
+export async function verifySignupOtps(input: {
+  phone?: string;
+  smsCode?: string;
+  email?: string;
+  emailCode?: string;
+}) {
+  let verificationStatus = {
+    isPhoneVerified: false,
+    isEmailVerified: false,
+    signupCompleted: false,
+  };
+
+  if (input.phone && input.smsCode) {
+    const smsRes = await verifyOtpChallenge({
+      target: input.phone,
+      code: input.smsCode,
+      channel: 'sms',
+      purpose: 'signup',
+    });
+    verificationStatus = smsRes.verificationStatus;
+  }
+
+  if (input.email && input.emailCode) {
+    const emailRes = await verifyOtpChallenge({
+      target: input.email,
+      code: input.emailCode,
+      channel: 'email',
+      purpose: 'signup',
+    });
+    verificationStatus = emailRes.verificationStatus;
+  }
+
+  return {
+    verified: true,
+    verificationStatus,
+  };
+}
+
+export async function requestPasswordReset(target: string) {
+  const normalized = target.trim().toLowerCase().replace(/[\s-]/g, '');
+  const userRes = await query<{ id: string; email: string; phone: string | null }>(
+    'SELECT id, email, phone FROM users WHERE LOWER(email) = $1 OR phone = $1',
+    [normalized]
+  );
+
+  const user = userRes.rows[0];
+  const wantsSms = !normalized.includes('@');
+  const channel: 'email' | 'sms' = wantsSms && user?.phone ? 'sms' : 'email';
+  if (!user) {
+    // Avoid user enumeration while preserving deterministic response format
     return {
       sent: true,
-      ...challenge,
-      message: `Password reset OTP dispatched via ${channel}.`,
-    };
-  },
-
-  async resetPassword(input: { target: string; code: string; newPassword: string }) {
-    const channel: 'sms' | 'email' = input.target.includes('@') ? 'email' : 'sms';
-    await this.verifyOtp({
-      target: input.target,
-      code: input.code,
       channel,
-      purpose: 'reset_password',
-    });
+      message: 'If an account matches this contact, a password reset code has been dispatched.',
+    };
+  }
 
-    const user = await authRepository.findUserByIdentifier(input.target);
-    if (!user) throw new NotFoundError('Account not found.');
+  const challenge = await createOtpChallenge(
+    channel === 'email' ? user.email : user.phone!,
+    channel,
+    'reset'
+  );
 
-    const nextHash = await hashPassword(input.newPassword);
-    await getPrisma().$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: user.id },
-        data: { passwordHash: nextHash },
-      });
-      await tx.driverSession.updateMany({
-        where: { userId: user.id, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
-    });
+  return {
+    sent: true,
+    ...challenge,
+    message: `Reset instructions sent via ${channel}.`,
+  };
+}
 
-    return { reset: true, message: 'Password updated and existing sessions invalidated.' };
-  },
+export async function confirmPasswordReset(input: {
+  target: string;
+  code: string;
+  newPassword: string;
+}) {
+  const channel: 'email' | 'sms' = input.target.includes('@') ? 'email' : 'sms';
+  await verifyOtpChallenge({
+    target: input.target,
+    code: input.code,
+    channel,
+    purpose: 'reset',
+  });
 
-  async changePassword(userId: string, input: { currentPassword?: string; newPassword: string }) {
-    const user = await getPrisma().user.findUnique({ where: { id: userId } });
-    if (!user) throw new NotFoundError('User not found.');
+  const normalized = input.target.trim().toLowerCase().replace(/[\s-]/g, '');
+  const passwordHash = await hashPassword(input.newPassword);
+  const updated = await query(
+    'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE LOWER(email) = $2 OR phone = $2',
+    [passwordHash, normalized]
+  );
+  if (updated.rowCount === 0) {
+    throw new NotFoundError('Account not found.');
+  }
 
-    if (user.passwordHash) {
-      if (!input.currentPassword) {
-        throw new BadRequestError('Current password is required.');
-      }
-      const valid = await verifyPassword(input.currentPassword, user.passwordHash);
-      if (!valid) throw new UnauthorizedError('Current password is incorrect.');
-    }
+  return { reset: true, message: 'Password updated successfully.' };
+}
 
-    const nextHash = await hashPassword(input.newPassword);
-    await getPrisma().user.update({
-      where: { id: userId },
-      data: { passwordHash: nextHash },
-    });
+export async function refreshAccessToken(refreshToken: string) {
+  const tokenHash = sha256(refreshToken);
+  const res = await query<{
+    id: string;
+    user_id: string;
+    expires_at: string;
+    revoked_at: string | null;
+  }>('SELECT * FROM refresh_tokens WHERE token_hash = $1', [tokenHash]);
 
-    return { changed: true, message: 'Password updated successfully.' };
-  },
-};
+  const record = res.rows[0];
+  if (!record || record.revoked_at) {
+    throw new UnauthorizedError('Invalid or revoked refresh token.');
+  }
+  if (new Date(record.expires_at).getTime() < Date.now()) {
+    throw new UnauthorizedError('Refresh token has expired.');
+  }
+
+  const userRes = await query<UserRow>('SELECT * FROM users WHERE id = $1', [record.user_id]);
+  const user = userRes.rows[0];
+  if (!user) {
+    throw new UnauthorizedError('User no longer exists.');
+  }
+
+  await query('UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1', [record.id]);
+  return issueTokens(user, user.role_default);
+}
+
+export async function revokeRefreshToken(refreshToken: string) {
+  await query('UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1', [
+    sha256(refreshToken),
+  ]);
+  return { loggedOut: true };
+}
