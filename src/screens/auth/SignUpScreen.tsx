@@ -56,6 +56,29 @@ interface FormErrors {
   notice?: string | null;
 }
 
+function getPasswordStrength(pw: string): {
+  level: 1 | 2 | 3;
+  label: string;
+  color: string;
+} | null {
+  if (!pw) return null;
+  let score = 0;
+  if (pw.length >= 6) score += 1;
+  if (pw.length >= 8 && /[A-Za-z]/.test(pw) && /\d/.test(pw)) score += 1;
+  if (pw.length >= 10 && /[^A-Za-z0-9]/.test(pw)) score += 1;
+  if (score <= 1) {
+    return {
+      level: 1,
+      label: pw.length < 6 ? 'Too short (min. 6 chars)' : 'Fair password',
+      color: pw.length < 6 ? COLORS.dangerRed : '#D97706',
+    };
+  }
+  if (score === 2) {
+    return { level: 2, label: 'Good password', color: '#D97706' };
+  }
+  return { level: 3, label: 'Strong password', color: COLORS.successGreen };
+}
+
 /**
  * Customer sign-up screen matching Figma `signup customer` (`96:268`).
  */
@@ -79,12 +102,22 @@ export function SignUpScreen({ navigation }: Props) {
   const [termsModalOpen, setTermsModalOpen] = useState(false);
   const [errors, setErrors] = useState<FormErrors>({});
 
+  const cleanPhoneTrimmed = phone.trim();
+  const phoneErrorLive =
+    cleanPhoneTrimmed.length > 0 ? validatePhone(phone, countryCode.code) : null;
+  const isPhoneReady = cleanPhoneTrimmed.length > 0 && !phoneErrorLive;
+  const passwordStrength = getPasswordStrength(password);
+  const passwordsMatch =
+    confirmPassword.length > 0 && confirmPassword === password;
+  const passwordsMismatch =
+    confirmPassword.length > 0 && confirmPassword !== password;
+
   const handleSignUp = async () => {
     if (submitting) return;
     const nextErrors: FormErrors = {
       fullName: validateFullName(fullName),
       email: validateEmail(email),
-      phone: validatePhone(phone),
+      phone: validatePhone(phone, countryCode.code),
       password: validatePassword(password),
       confirmPassword:
         confirmPassword !== password
@@ -197,7 +230,7 @@ export function SignUpScreen({ navigation }: Props) {
 
           <View style={styles.modeBadge}>
             <Ionicons name="shield-checkmark" size={12} color={COLORS.brandGoldText} />
-            <Text style={styles.modeBadgeText}>RIDER REGISTRATION</Text>
+            <Text style={styles.modeBadgeText}>CUSTOMER ACCOUNT</Text>
           </View>
 
           <View style={styles.topSpacer} />
@@ -205,9 +238,24 @@ export function SignUpScreen({ navigation }: Props) {
 
         <AuthBrandLockup
           variant={isVeryCompact ? 'compact' : 'hero'}
-          subtitle="Create your account to start booking fast, safe rides."
+          subtitle="Create your account to book instant & pass rides safely."
           style={isShortScreen ? styles.heroCompact : styles.heroBlock}
         />
+
+        {/* 3-Step Registration Clarity Strip */}
+        <View style={styles.stepsStrip}>
+          <View style={[styles.stepPill, styles.stepPillActive]}>
+            <Text style={styles.stepPillTextActive}>1. Details</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={12} color={COLORS.textMuted} />
+          <View style={styles.stepPill}>
+            <Text style={styles.stepPillText}>2. Mobile OTP</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={12} color={COLORS.textMuted} />
+          <View style={styles.stepPill}>
+            <Text style={styles.stepPillText}>3. Email OTP</Text>
+          </View>
+        </View>
 
         <View style={styles.formStack}>
           <TextField
@@ -271,49 +319,118 @@ export function SignUpScreen({ navigation }: Props) {
               <TextInput
                 value={phone}
                 onChangeText={(text) => {
-                  setPhone(text);
+                  const maxLen = countryCode.code === '+91' ? 10 : 13;
+                  const digitsOnly = text.replace(/\D/g, '').slice(0, maxLen);
+                  setPhone(digitsOnly);
                   if (errors.phone) setErrors((p) => ({ ...p, phone: null }));
                 }}
-                placeholder="10-digit mobile number"
+                placeholder={
+                  countryCode.code === '+91'
+                    ? '10-digit mobile (6–9...)'
+                    : 'Enter mobile number'
+                }
                 placeholderTextColor={COLORS.textPlaceholder}
                 keyboardType="phone-pad"
+                maxLength={countryCode.code === '+91' ? 10 : 13}
                 onFocus={() => setPhoneFocused(true)}
-                onBlur={() => setPhoneFocused(false)}
+                onBlur={() => {
+                  setPhoneFocused(false);
+                  if (phone.trim().length > 0) {
+                    const blurErr = validatePhone(phone, countryCode.code);
+                    if (blurErr) {
+                      setErrors((p) => ({ ...p, phone: blurErr }));
+                    }
+                  }
+                }}
                 style={styles.phoneInput}
               />
+
+              {isPhoneReady ? (
+                <View style={styles.validChip}>
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={14}
+                    color={COLORS.successGreen}
+                  />
+                  <Text style={styles.validChipText}>Valid</Text>
+                </View>
+              ) : phone.length > 0 && countryCode.code === '+91' ? (
+                <Text style={styles.digitCounter}>{`${phone.length}/10`}</Text>
+              ) : null}
             </View>
             {errors.phone ? (
               <Text style={styles.errorText}>{errors.phone}</Text>
             ) : null}
           </View>
 
-          <TextField
-            label="Password"
-            leftIconName="lock-closed-outline"
-            value={password}
-            onChangeText={(text) => {
-              setPassword(text);
-              if (errors.password) setErrors((p) => ({ ...p, password: null }));
-            }}
-            placeholder="Create password (min. 6 chars)"
-            isPassword
-            error={errors.password}
-          />
+          <View>
+            <TextField
+              label="Password"
+              leftIconName="lock-closed-outline"
+              value={password}
+              onChangeText={(text) => {
+                setPassword(text);
+                if (errors.password) setErrors((p) => ({ ...p, password: null }));
+              }}
+              placeholder="Create password (min. 6 chars)"
+              isPassword
+              error={errors.password}
+            />
+            {passwordStrength ? (
+              <View style={styles.strengthRow}>
+                <View style={styles.strengthBars}>
+                  {[1, 2, 3].map((seg) => (
+                    <View
+                      key={seg}
+                      style={[
+                        styles.strengthBar,
+                        {
+                          backgroundColor:
+                            passwordStrength.level >= seg
+                              ? passwordStrength.color
+                              : '#E5E7EB',
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+                <Text
+                  style={[styles.strengthLabel, { color: passwordStrength.color }]}
+                >
+                  {passwordStrength.label}
+                </Text>
+              </View>
+            ) : null}
+          </View>
 
-          <TextField
-            label="Confirm Password"
-            leftIconName="shield-checkmark-outline"
-            value={confirmPassword}
-            onChangeText={(text) => {
-              setConfirmPassword(text);
-              if (errors.confirmPassword) {
-                setErrors((p) => ({ ...p, confirmPassword: null }));
-              }
-            }}
-            placeholder="Re-enter your password"
-            isPassword
-            error={errors.confirmPassword}
-          />
+          <View>
+            <TextField
+              label="Confirm Password"
+              leftIconName="shield-checkmark-outline"
+              value={confirmPassword}
+              onChangeText={(text) => {
+                setConfirmPassword(text);
+                if (errors.confirmPassword) {
+                  setErrors((p) => ({ ...p, confirmPassword: null }));
+                }
+              }}
+              placeholder="Re-enter your password"
+              isPassword
+              error={errors.confirmPassword}
+            />
+            {!errors.confirmPassword && passwordsMatch ? (
+              <View style={styles.matchRow}>
+                <Ionicons
+                  name="checkmark-circle"
+                  size={13}
+                  color={COLORS.successGreen}
+                />
+                <Text style={styles.matchText}>Passwords match</Text>
+              </View>
+            ) : !errors.confirmPassword && passwordsMismatch ? (
+              <Text style={styles.errorText}>Passwords do not match yet.</Text>
+            ) : null}
+          </View>
 
           {/* Highlighted Terms & Conditions Card */}
           <View>
@@ -355,7 +472,7 @@ export function SignUpScreen({ navigation }: Props) {
         </View>
 
         <PrimaryButton
-          label={submitting ? 'Creating Account...' : 'Sign Up'}
+          label={submitting ? 'Creating Account...' : 'Sign Up & Verify'}
           onPress={() => {
             void handleSignUp();
           }}
@@ -524,14 +641,14 @@ export function SignUpScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    paddingTop: SPACING.md,
-    paddingBottom: SPACING.xxl,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.xl,
   },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: SPACING.md,
+    marginBottom: SPACING.sm,
   },
   backBtn: {
     width: 38,
@@ -564,13 +681,93 @@ const styles = StyleSheet.create({
     width: 38,
   },
   heroBlock: {
-    marginBottom: SPACING.lg,
+    marginBottom: SPACING.sm,
   },
   heroCompact: {
+    marginBottom: SPACING.xs,
+  },
+  stepsStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     marginBottom: SPACING.md,
   },
+  stepPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+    backgroundColor: '#F3F4F6',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  stepPillActive: {
+    backgroundColor: '#FFFBEB',
+    borderColor: COLORS.brandYellow,
+  },
+  stepPillText: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 10.5,
+    color: COLORS.textMuted,
+  },
+  stepPillTextActive: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 10.5,
+    color: COLORS.textInk,
+  },
   formStack: {
-    gap: SPACING.md,
+    gap: 10,
+  },
+  validChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#DCFCE7',
+    borderRadius: RADII.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  validChipText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 10.5,
+    color: '#166534',
+  },
+  digitCounter: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 11,
+    color: COLORS.textMuted,
+  },
+  strengthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 5,
+  },
+  strengthBars: {
+    flexDirection: 'row',
+    gap: 4,
+    width: 72,
+  },
+  strengthBar: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
+  },
+  strengthLabel: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 11,
+  },
+  matchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+  },
+  matchText: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 11.5,
+    color: COLORS.successGreen,
   },
   fieldGroup: {
     width: '100%',
@@ -634,6 +831,7 @@ const styles = StyleSheet.create({
   },
   phoneInput: {
     flex: 1,
+    minWidth: 0,
     fontFamily: FONT_FAMILIES.poppinsRegular,
     fontSize: 15,
     color: COLORS.textPrimary,
@@ -692,8 +890,8 @@ const styles = StyleSheet.create({
     color: COLORS.dangerRed,
   },
   signUpButton: {
-    marginTop: SPACING.xl,
-    minHeight: 54,
+    marginTop: SPACING.lg,
+    minHeight: 52,
     borderRadius: 14,
   },
   signUpButtonText: {

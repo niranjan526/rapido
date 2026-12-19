@@ -422,4 +422,24 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(bookRes.body.trip.dropLng).toBeCloseTo(83.3075, 4);
     expect(bookRes.body.trip.routeDistanceKm).toBeCloseTo(14.2, 1);
   });
+
+  it('rejects dummy, repeated, or invalid Indian mobile numbers during registration and signup OTP requests', async () => {
+    for (const invalidPhone of ['1234567890', '0000000000', '9999999999', '5123456789']) {
+      const regRes = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Dummy Phone Test',
+        email: `dummy_${invalidPhone}@example.com`,
+        phone: invalidPhone,
+        password: 'password123',
+        role: 'customer',
+      });
+      expect(regRes.status).toBe(400);
+
+      const otpRes = await request(app).post('/api/v1/auth/otp/send').send({
+        target: invalidPhone,
+        channel: 'sms',
+        purpose: 'signup',
+      });
+      expect(otpRes.status).toBe(400);
+    }
+  });
 });

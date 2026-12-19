@@ -1,6 +1,9 @@
 import { z } from 'zod';
+import { isPlausibleMobileNumber } from '../../utils/phoneVerification.js';
 
 const phoneRegex = /^\+?\d{10,13}$/;
+const INVALID_MOBILE_MSG =
+  'Enter a valid active mobile number (dummy, repeated, or invalid numbers are not allowed).';
 
 export const registerSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name must be at least 2 characters.'),
@@ -9,7 +12,8 @@ export const registerSchema = z.object({
     .string()
     .trim()
     .transform((v) => v.replace(/[\s-]/g, ''))
-    .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.'),
+    .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
+    .refine((v) => isPlausibleMobileNumber(v), INVALID_MOBILE_MSG),
   password: z.string().min(6, 'Password must be at least 6 characters.'),
   role: z.enum(['customer', 'captain']).default('customer'),
 });
@@ -33,6 +37,7 @@ const oauthPayloadFields = {
     .trim()
     .transform((v) => v.replace(/[\s-]/g, ''))
     .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
+    .refine((v) => isPlausibleMobileNumber(v), INVALID_MOBILE_MSG)
     .optional(),
   role: z.enum(['customer', 'captain']).default('customer'),
 };
