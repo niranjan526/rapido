@@ -47,17 +47,29 @@ export function toDistancePassDto(row: DistancePassRow) {
     expiresAtIso: row.expires_at_iso,
   });
 
+  const tierLabel = row.tier.charAt(0).toUpperCase() + row.tier.slice(1);
+  const validUntilIso = row.expires_at_iso.slice(0, 10);
+
   return {
     id: row.id,
     planId: row.plan_id,
+    passType: 'distance' as const,
+    passName: `${tierLabel} Distance Pass`,
     tier: row.tier,
     vehicleId: row.vehicle_id,
+    sourceLabel: 'All City Zones',
+    destinationLabel: `Up to ${totalKm} KM`,
+    ridesRemaining: Math.max(0, Math.round(remainingKm)),
+    totalRides: Math.max(1, Math.round(totalKm)),
     totalKm,
     usedKm,
     remainingKm,
     status,
     purchasedAtIso: row.purchased_at_iso,
+    activatedAtIso: row.purchased_at_iso,
+    validUntilIso,
     expiresAtIso: row.expires_at_iso,
+    savingsInr: Math.max(0, Math.round(usedKm * 10)),
     pricePaidInr: Number(row.price_paid_inr),
   };
 }

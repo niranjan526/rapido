@@ -12,7 +12,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { PrimaryButton } from '@/components';
+import { GoogleMapView, PrimaryButton } from '@/components';
+import { hasGoogleMapsApiKey } from '@/config/api';
 import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
@@ -31,8 +32,22 @@ const VEHICLE_MAP = require('../../../assets/images/vehicle-map.png');
  */
 export function VehicleSelectionScreen({ navigation, route }: Props) {
   const { isShortScreen, isTightHeight } = useResponsiveLayout();
-  const { pickupAddress, dropAddress, preselectedVehicleId } = route.params;
-  const { promoApplied, setPromoApplied } = useBookingState();
+  const {
+    pickupAddress,
+    dropAddress,
+    preselectedVehicleId,
+    routeDistanceKm: paramDistanceKm,
+    routeDurationMinutes: paramDurationMinutes,
+  } = route.params;
+  const {
+    promoApplied,
+    setPromoApplied,
+    pickupLocation,
+    dropLocation,
+    routeMetrics,
+  } = useBookingState();
+  const routeDistanceKm = routeMetrics?.distanceKm ?? paramDistanceKm;
+  const routeDurationMinutes = routeMetrics?.durationMinutes ?? paramDurationMinutes;
   const { activeDistancePass, getEligibleDistancePassForVehicle } = useAppState();
   const [selectedId, setSelectedId] = useState<VehicleId>(
     preselectedVehicleId ?? 'auto'
@@ -49,6 +64,7 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
   const passCoverage = evaluateRidePassCoverage(eligibleDistancePass, {
     vehicleId: selectedId,
     baseFareInr: finalFare,
+    rideDistanceKm: routeDistanceKm,
   });
   const isPassExhausted = activeDistancePass?.status === 'EXHAUSTED';
   const effectivePayableFare =
@@ -63,29 +79,68 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <View style={styles.root}>
         {/* Top Map Section */}
-        <ImageBackground
-          source={VEHICLE_MAP}
-          style={[styles.mapSection, { height: mapHeight }]}
-          imageStyle={styles.fullSizeImage}
-          resizeMode="cover"
-        >
-          <View style={styles.headerOverlay}>
-            <Pressable
-              onPress={() => navigation.goBack()}
-              hitSlop={8}
-              accessibilityLabel="Go back"
-              style={styles.backBtn}
-            >
-              <Ionicons name="arrow-back" size={22} color={COLORS.textInk} />
-            </Pressable>
-            <View style={styles.headerTextWrap}>
-              <Text style={styles.headerTitle}>Book a Ride</Text>
-              <Text style={styles.headerRoute} numberOfLines={1}>
-                {`${pickupAddress} → ${dropAddress}`}
-              </Text>
+        {pickupLocation && dropLocation && hasGoogleMapsApiKey() ? (
+          <View style={[styles.mapSection, { height: mapHeight }]}>
+            <GoogleMapView
+              center={{
+                latitude: (pickupLocation.latitude + dropLocation.latitude) / 2,
+                longitude: (pickupLocation.longitude + dropLocation.longitude) / 2,
+              }}
+              zoom={13}
+              pickupMarker={{
+                latitude: pickupLocation.latitude,
+                longitude: pickupLocation.longitude,
+              }}
+              dropMarker={{
+                latitude: dropLocation.latitude,
+                longitude: dropLocation.longitude,
+              }}
+              routeCoordinates={routeMetrics?.polyline}
+              interactive={false}
+              showControls={false}
+            />
+            <View style={[styles.headerOverlay, styles.mapHeaderOverlay]}>
+              <Pressable
+                onPress={() => navigation.goBack()}
+                hitSlop={8}
+                accessibilityLabel="Go back"
+                style={styles.backBtn}
+              >
+                <Ionicons name="arrow-back" size={22} color={COLORS.textInk} />
+              </Pressable>
+              <View style={styles.headerTextWrap}>
+                <Text style={styles.headerTitle}>Book a Ride</Text>
+                <Text style={styles.headerRoute} numberOfLines={1}>
+                  {`${pickupAddress} → ${dropAddress}`}
+                </Text>
+              </View>
             </View>
           </View>
-        </ImageBackground>
+        ) : (
+          <ImageBackground
+            source={VEHICLE_MAP}
+            style={[styles.mapSection, { height: mapHeight }]}
+            imageStyle={styles.fullSizeImage}
+            resizeMode="cover"
+          >
+            <View style={styles.headerOverlay}>
+              <Pressable
+                onPress={() => navigation.goBack()}
+                hitSlop={8}
+                accessibilityLabel="Go back"
+                style={styles.backBtn}
+              >
+                <Ionicons name="arrow-back" size={22} color={COLORS.textInk} />
+              </Pressable>
+              <View style={styles.headerTextWrap}>
+                <Text style={styles.headerTitle}>Book a Ride</Text>
+                <Text style={styles.headerRoute} numberOfLines={1}>
+                  {`${pickupAddress} → ${dropAddress}`}
+                </Text>
+              </View>
+            </View>
+          </ImageBackground>
+        )}
 
         {/* Bottom Sheet Ride Options */}
         <View style={styles.sheet}>
@@ -200,13 +255,19 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
 
           <View style={styles.footer}>
             <View style={styles.footerTopRow}>
-              <Text style={styles.footerModeText}>{selectedVehicle.name}</Text>
+              <Text style={styles.footerModeText}>
+                {routeDistanceKm
+                  ? `${selectedVehicle.name} · ${routeDistanceKm} km${routeDurationMinutes ? ` (${routeDurationMinutes}m)` : ''}`
+                  : selectedVehicle.name}
+              </Text>
               <Pressable
                 onPress={() =>
                   navigation.navigate('RideBookingDetail', {
                     vehicleId: selectedVehicle.id,
                     pickupAddress,
                     dropAddress,
+                    routeDistanceKm,
+                    routeDurationMinutes,
                   })
                 }
                 hitSlop={8}
@@ -227,6 +288,8 @@ export function VehicleSelectionScreen({ navigation, route }: Props) {
                   fareInr: effectivePayableFare,
                   pickupAddress,
                   dropAddress,
+                  routeDistanceKm,
+                  routeDurationMinutes,
                   passCoverage: passCoverage ?? undefined,
                 })
               }
@@ -252,6 +315,13 @@ const styles = StyleSheet.create({
   mapSection: {
     height: 220,
     backgroundColor: '#E5E7EB',
+    position: 'relative',
+  },
+  mapHeaderOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
   },
   fullSizeImage: {
     width: '100%',
