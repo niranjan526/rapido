@@ -6,6 +6,7 @@ import {
   googleOAuthSchema,
   loginSchema,
   oauthSchema,
+  otpStatusQuerySchema,
   passwordResetConfirmSchema,
   passwordResetRequestSchema,
   refreshTokenSchema,
@@ -77,6 +78,15 @@ authRouter.post(
   validateBody(sendOtpSchema),
   asyncHandler(async (req, res) => {
     const result = await authService.sendOtpChallenge(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.get(
+  '/otp/status',
+  asyncHandler(async (req, res) => {
+    const parsed = otpStatusQuerySchema.parse(req.query);
+    const result = await authService.getOtpVerificationStatus(parsed);
     res.json(result);
   })
 );

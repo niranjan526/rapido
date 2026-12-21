@@ -1,5 +1,5 @@
 import { env } from '../config/env.js';
-import { BadRequestError } from './errors.js';
+import { AppError, BadRequestError, GoneError, TooManyRequestsError } from './errors.js';
 
 const OBVIOUS_DUMMY_NUMBERS = new Set([
   '1234567890',
@@ -142,6 +142,198 @@ export async function verifyMobileNumberExists(rawPhone: string): Promise<void> 
       'Landline numbers cannot receive SMS OTPs. Please enter an active mobile number.'
     );
   }
+}
+
+export function isTwilioVerifyConfigured(): boolean {
+  return Boolean(
+    env.TWILIO_ACCOUNT_SID &&
+      env.TWILIO_AUTH_TOKEN &&
+      env.TWILIO_VERIFY_SERVICE_SID
+  );
+}
+
+export function isTwilioProgrammableSmsConfigured(): boolean {
+  return Boolean(
+    env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM_NUMBER
+  );
+}
+
+/**
+ * Starts an SMS OTP verification via Twilio Verify API (v2).
+ * Never logs or returns OTP codes or Twilio credentials.
+ */
+export async function startTwilioVerifySms(rawPhone: string): Promise<{
+  delivered: true;
+  provider: 'twilio-verify';
+  sid?: string;
+  status: string;
+  codeLength: number;
+}> {
+  if (!isPlausibleMobileNumber(rawPhone)) {
+    throw new BadRequestError(
+      'Enter a valid, active mobile number. Dummy, repeated, or invalid mobile numbers are rejected.'
+    );
+  }
+  if (!isTwilioVerifyConfigured()) {
+    throw new AppError(
+      503,
+      'SMS_PROVIDER_NOT_CONFIGURED',
+      'SMS OTP delivery is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID.'
+    );
+  }
+
+  const e164 = normalizeToE164(rawPhone);
+  const auth = Buffer.from(
+    `${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`
+  ).toString('base64');
+  const body = new URLSearchParams({
+    To: e164,
+    Channel: 'sms',
+  });
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `https://verify.twilio.com/v2/Services/${encodeURIComponent(
+        env.TWILIO_VERIFY_SERVICE_SID
+      )}/Verifications`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${auth}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: body.toString(),
+      }
+    );
+  } catch {
+    throw new AppError(
+      502,
+      'SMS_DELIVERY_FAILED',
+      'Unable to reach SMS verification provider. Please try again shortly.'
+    );
+  }
+
+  const data = (await response.json().catch(() => ({}))) as {
+    sid?: string;
+    status?: string;
+    code?: number;
+    message?: string;
+  };
+
+  if (!response.ok) {
+    if (response.status === 429 || data.code === 60203 || data.code === 20429) {
+      throw new TooManyRequestsError(
+        'OTP resend limit reached. Please wait before requesting another code.',
+        { retryAfterSeconds: env.OTP_RESEND_COOLDOWN_SECONDS }
+      );
+    }
+    if (
+      response.status === 400 &&
+      (data.code === 60200 || data.code === 60205 || data.code === 21211 || data.code === 60212)
+    ) {
+      throw new BadRequestError(
+        'Enter a valid mobile number capable of receiving SMS OTPs.'
+      );
+    }
+    throw new AppError(
+      502,
+      'SMS_DELIVERY_FAILED',
+      data.message || 'Unable to deliver SMS OTP right now. Please try again.'
+    );
+  }
+
+  return {
+    delivered: true,
+    provider: 'twilio-verify',
+    sid: data.sid,
+    status: data.status || 'pending',
+    codeLength: 6,
+  };
+}
+
+/**
+ * Checks a user-entered SMS OTP code against Twilio Verify API (v2).
+ * Only status === 'approved' (and valid !== false) is accepted as verified.
+ */
+export async function checkTwilioVerifySms(
+  rawPhone: string,
+  code: string
+): Promise<{ approved: boolean; status: string }> {
+  const cleanedCode = code.trim();
+  if (!/^\d{4,8}$/.test(cleanedCode)) {
+    throw new BadRequestError('Enter a valid verification code.');
+  }
+  if (!isTwilioVerifyConfigured()) {
+    throw new AppError(
+      503,
+      'SMS_PROVIDER_NOT_CONFIGURED',
+      'SMS OTP verification is not configured on the server.'
+    );
+  }
+
+  const e164 = normalizeToE164(rawPhone);
+  const auth = Buffer.from(
+    `${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`
+  ).toString('base64');
+  const body = new URLSearchParams({
+    To: e164,
+    Code: cleanedCode,
+  });
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `https://verify.twilio.com/v2/Services/${encodeURIComponent(
+        env.TWILIO_VERIFY_SERVICE_SID
+      )}/VerificationCheck`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${auth}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: body.toString(),
+      }
+    );
+  } catch {
+    throw new AppError(
+      502,
+      'SMS_VERIFY_FAILED',
+      'Unable to reach SMS verification provider. Please try again shortly.'
+    );
+  }
+
+  const data = (await response.json().catch(() => ({}))) as {
+    status?: string;
+    valid?: boolean;
+    code?: number;
+    message?: string;
+  };
+
+  if (response.status === 404 || data.code === 20404) {
+    throw new GoneError(
+      'Verification code has expired or was already used. Please request a new OTP.'
+    );
+  }
+  if (response.status === 429 || data.code === 60202 || data.code === 20429) {
+    throw new TooManyRequestsError(
+      'Maximum verification attempts exceeded. Please request a new OTP.'
+    );
+  }
+  if (!response.ok) {
+    throw new AppError(
+      502,
+      'SMS_VERIFY_FAILED',
+      data.message || 'Unable to verify SMS OTP right now. Please try again.'
+    );
+  }
+
+  const status = data.status || 'pending';
+  return {
+    approved: status === 'approved' && data.valid !== false,
+    status,
+  };
 }
 
 export async function dispatchSmsOtp(

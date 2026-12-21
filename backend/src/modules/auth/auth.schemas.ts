@@ -58,7 +58,11 @@ export const signupVerifyOtpSchema = z
       .transform((v) => v.replace(/[\s-]/g, ''))
       .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
       .optional(),
-    smsCode: z.string().trim().regex(/^\d{4}$/, 'Enter a valid 4-digit mobile OTP.').optional(),
+    smsCode: z
+      .string()
+      .trim()
+      .regex(/^\d{4,8}$/, 'Enter a valid mobile OTP code.')
+      .optional(),
     email: z.string().trim().email('Enter a valid email address.').toLowerCase().optional(),
     emailCode: z.string().trim().regex(/^\d{4}$/, 'Enter a valid 4-digit email OTP.').optional(),
   })
@@ -73,9 +77,25 @@ export const sendOtpSchema = z.object({
   purpose: z.enum(['signup', 'login', 'reset']).default('signup'),
 });
 
-export const verifyOtpSchema = z.object({
+export const verifyOtpSchema = z
+  .object({
+    target: z.string().trim().min(3),
+    code: z.string().trim().regex(/^\d{4,8}$/, 'Enter a valid verification code.'),
+    channel: z.enum(['sms', 'email']),
+    purpose: z.enum(['signup', 'login', 'reset']).default('signup'),
+  })
+  .superRefine((data, ctx) => {
+    if (data.channel === 'email' && !/^\d{4}$/.test(data.code)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['code'],
+        message: 'Enter a valid 4-digit email OTP code.',
+      });
+    }
+  });
+
+export const otpStatusQuerySchema = z.object({
   target: z.string().trim().min(3),
-  code: z.string().trim().regex(/^\d{4}$/, 'Enter a valid 4-digit OTP code.'),
   channel: z.enum(['sms', 'email']),
   purpose: z.enum(['signup', 'login', 'reset']).default('signup'),
 });
@@ -86,7 +106,7 @@ export const passwordResetRequestSchema = z.object({
 
 export const passwordResetConfirmSchema = z.object({
   target: z.string().trim().min(3),
-  code: z.string().trim().regex(/^\d{4}$/, 'Enter the 4-digit reset code.'),
+  code: z.string().trim().regex(/^\d{4,8}$/, 'Enter the verification code.'),
   newPassword: z.string().min(6, 'New password must be at least 6 characters.'),
 });
 
