@@ -23,7 +23,6 @@ function maskPhone(phone: string): string {
 export function MobileVerificationScreen({ navigation, route }: Props) {
   const {
     phone,
-    email,
     fullName,
     nextRoute,
     scope = 'customer',
@@ -32,6 +31,7 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
     otpLength: initialOtpLength,
     notice: initialNotice,
     resendCooldownSeconds = 30,
+    rememberMe,
   } = route.params;
   const { completeCustomerSignUp, pendingCustomerSignUp, resendAuthOtp, verifyAuthOtp } =
     useAppState();
@@ -81,26 +81,15 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
         };
       }}
       onVerified={async (code) => {
-        const result = await verifyAuthOtp({
+        await verifyAuthOtp({
           scope,
           target: phone,
           code,
           channel: 'sms',
           purpose,
+          rememberMe,
         });
 
-        if (nextRoute === 'EmailVerification' && !result.signupCompleted) {
-          navigation.navigate('EmailVerification', {
-            email: email ?? 'your email address',
-            fullName,
-            phone,
-            scope,
-            purpose,
-            devOtpHint: pendingCustomerSignUp?.devEmailOtp,
-            nextRoute: scope === 'captain' ? 'RiderDocumentUpload' : 'MainTabs',
-          });
-          return;
-        }
         if (nextRoute === 'RiderDocumentUpload') {
           navigation.navigate('RiderDocumentUpload');
           return;
@@ -109,7 +98,12 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
           navigation.navigate('Login', { role: scope });
           return;
         }
-        await completeCustomerSignUp({ fullName, email, phone });
+        if (scope === 'customer') {
+          // verifyAuthOtp already sets authenticated session when backend returns tokens;
+          // completeCustomerSignUp is a safe no-op fallback only if no tokens were returned.
+          return;
+        }
+        await completeCustomerSignUp({ fullName, phone });
       }}
     />
   );

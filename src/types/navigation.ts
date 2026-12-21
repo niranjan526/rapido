@@ -25,15 +25,7 @@ export type AuthStackParamList = {
     otpLength?: number;
     notice?: string;
     resendCooldownSeconds?: number;
-    nextRoute?: 'EmailVerification' | 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
-  };
-  EmailVerification: {
-    email: string;
-    fullName?: string;
-    phone?: string;
-    scope?: 'customer' | 'captain';
-    purpose?: 'signup' | 'login' | 'reset';
-    devOtpHint?: string;
+    rememberMe?: boolean;
     nextRoute?: 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
   };
   VerificationComplete: { mode: 'signup' | 'login' };

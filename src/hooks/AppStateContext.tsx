@@ -23,6 +23,7 @@ import {
   authApi,
   type AuthSessionResponse,
   type AuthUserDto,
+  type CustomerSignupResponse,
   normalizeDigitsPhone,
 } from '@/services/authApi';
 import {
@@ -105,12 +106,11 @@ export interface SubmittedIssueTicket {
 
 export interface PendingCustomerSignUp {
   fullName: string;
-  email: string;
   phone: string;
   devSmsOtp?: string;
-  devEmailOtp?: string;
   smsOtpLength?: number;
   smsNotice?: string;
+  rememberMe?: boolean;
 }
 
 const CUSTOMER_SESSION_STORAGE_KEY = 'ultra_rapido_customer_session_v1';
@@ -134,17 +134,27 @@ interface AppStateValue {
   setPendingCustomerSignUp: (draft: PendingCustomerSignUp | null) => void;
   registerCustomerWithBackend: (payload: {
     fullName: string;
-    email: string;
     countryCode: string;
     phone: string;
-    password: string;
-  }) => Promise<AuthSessionResponse>;
+  }) => Promise<CustomerSignupResponse>;
+  requestCustomerLoginOtp: (payload: {
+    countryCode: string;
+    phone: string;
+    rememberMe?: boolean;
+  }) => Promise<{
+    phone: string;
+    purpose: 'signup' | 'login';
+    devOtpCode?: string;
+    codeLength?: number;
+    resendCooldownSeconds?: number;
+  }>;
   verifyAuthOtp: (payload: {
     scope: 'customer' | 'captain';
     target: string;
     code: string;
     channel: 'sms' | 'email';
     purpose?: 'signup' | 'login' | 'reset';
+    rememberMe?: boolean;
   }) => Promise<{
     verified: boolean;
     signupCompleted?: boolean;
@@ -575,7 +585,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const mapBackendUser = (dto: AuthUserDto): CustomerUser => ({
     id: dto.id,
     fullName: dto.fullName || INITIAL_CUSTOMER_USER.fullName,
-    email: dto.email || INITIAL_CUSTOMER_USER.email,
+    email: dto.email || '',
     phone: dto.phone || '',
     avatarUri: dto.avatarUrl ?? undefined,
   });
@@ -604,13 +614,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   };
 
   const registerCustomerWithBackend: AppStateValue['registerCustomerWithBackend'] =
-    async ({ fullName, email, countryCode, phone, password }) => {
+    async ({ fullName, countryCode, phone }) => {
       const cleanPhone = normalizeDigitsPhone(countryCode, phone);
+      const formattedPhone =
+        countryCode === '+91' ? cleanPhone : `${countryCode}${cleanPhone}`;
       const res = await authApi.registerCustomer({
         fullName: fullName.trim(),
-        email: email.trim().toLowerCase(),
-        phone: cleanPhone,
-        password,
+        phone: formattedPhone,
       });
 
       let smsOtpLength: number = res.verification?.sms?.codeLength ?? 4;
@@ -630,24 +640,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
 
       const nextUser = mapBackendUser(res.user);
-      if (res.accessToken) {
-        latestAuthTokensRef.current = {
-          accessToken: res.accessToken,
-          refreshToken: res.refreshToken ?? null,
-        };
-        setBackendAuthToken(res.accessToken);
-        setAccessToken(res.accessToken);
-        setRefreshToken(res.refreshToken ?? null);
-      }
       setUser(nextUser);
       setPendingCustomerSignUp({
         fullName: nextUser.fullName,
-        email: nextUser.email,
         phone: `${countryCode} ${cleanPhone}`,
         devSmsOtp,
-        devEmailOtp: res.verification?.email?.devOtpCode,
         smsOtpLength,
         smsNotice,
+        rememberMe: true,
       });
 
       return {
@@ -667,12 +667,111 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       };
     };
 
+  const applyVerifiedCustomerOtpSession = async (
+    scope: 'customer' | 'captain',
+    res: {
+      verified: boolean;
+      user?: AuthUserDto;
+      accessToken?: string;
+      refreshToken?: string;
+    },
+    rememberMe?: boolean
+  ) => {
+    if (res.accessToken) {
+      latestAuthTokensRef.current = {
+        accessToken: res.accessToken,
+        refreshToken: res.refreshToken ?? null,
+      };
+    }
+    if (
+      scope !== 'customer' ||
+      !res.verified ||
+      !res.accessToken ||
+      !res.refreshToken ||
+      !res.user
+    ) {
+      if (res.accessToken) {
+        setBackendAuthToken(res.accessToken);
+        setAccessToken(res.accessToken);
+        setRefreshToken(res.refreshToken ?? null);
+      }
+      if (res.user) {
+        setUser(mapBackendUser(res.user));
+      }
+      return;
+    }
+
+    const nextUser = mapBackendUser(res.user);
+    const shouldPersist =
+      rememberMe ?? pendingCustomerSignUp?.rememberMe ?? true;
+    setBackendAuthToken(res.accessToken);
+    setUser(nextUser);
+    setAppRole('customer');
+    setAccessToken(res.accessToken);
+    setRefreshToken(res.refreshToken);
+    setPendingCustomerSignUp(null);
+    setIsAuthenticated(true);
+    if (shouldPersist) {
+      await persistSession(nextUser, 'customer', res.accessToken, res.refreshToken);
+    } else {
+      try {
+        await AsyncStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
+      } catch {
+        // Ignore storage cleanup errors after clearing in-memory auth state.
+      }
+    }
+    void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
+  };
+
+  const requestCustomerLoginOtp: AppStateValue['requestCustomerLoginOtp'] =
+    async ({ countryCode, phone, rememberMe = true }) => {
+      const cleanPhone = normalizeDigitsPhone(countryCode, phone);
+      const requestPhone =
+        countryCode === '+91' ? cleanPhone : `${countryCode}${cleanPhone}`;
+      const res = await authApi.requestCustomerLoginOtp({
+        phone: requestPhone,
+      });
+
+      let codeLength = res.verification?.codeLength;
+      let devOtpCode = res.verification?.devOtpCode;
+      let smsNotice: string | undefined;
+
+      if (isFirebasePhoneAuthWebAvailable()) {
+        const fbRes = await sendFirebasePhoneOtp(cleanPhone, countryCode);
+        if (fbRes.sent) {
+          codeLength = 6;
+          devOtpCode = undefined;
+          smsNotice = `6-digit SMS OTP sent via Firebase to ${fbRes.e164Phone}.`;
+        } else {
+          smsNotice =
+            'Firebase Phone Auth did not send SMS for this number (add it under Authentication > Phone > Phone numbers for testing on Spark, or upgrade to Blaze). Using backend OTP fallback.';
+        }
+      }
+
+      setPendingCustomerSignUp({
+        fullName: user.fullName,
+        phone: `${countryCode} ${cleanPhone}`,
+        devSmsOtp: devOtpCode,
+        smsOtpLength: codeLength,
+        smsNotice,
+        rememberMe,
+      });
+      return {
+        phone: res.phone,
+        purpose: res.purpose,
+        devOtpCode,
+        codeLength,
+        resendCooldownSeconds: res.verification?.resendCooldownSeconds,
+      };
+    };
+
   const verifyAuthOtp: AppStateValue['verifyAuthOtp'] = async ({
     scope,
     target,
     code,
     channel,
     purpose = 'signup',
+    rememberMe,
   }) => {
     if (channel === 'sms' && hasPendingFirebasePhoneConfirmation(target)) {
       const confirmed = await confirmFirebasePhoneOtp(target, code);
@@ -682,26 +781,20 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         phone: normalizeDigitsPhone('+91', target),
         purpose,
       });
-      if (res.accessToken) {
-        latestAuthTokensRef.current = {
-          accessToken: res.accessToken,
-          refreshToken: res.refreshToken ?? null,
-        };
-        setBackendAuthToken(res.accessToken);
-        setAccessToken(res.accessToken);
-        setRefreshToken(res.refreshToken ?? null);
-      }
-      if (res.user) {
-        setUser(mapBackendUser(res.user));
-      }
+      await applyVerifiedCustomerOtpSession(scope, res, rememberMe);
       return {
         verified: res.verified,
         signupCompleted: res.verificationStatus?.signupCompleted,
       };
     }
 
+    const compact = target.trim().replace(/[\s-]/g, '');
     const normalizedTarget =
-      channel === 'sms' ? normalizeDigitsPhone('+91', target) : target.trim().toLowerCase();
+      channel === 'sms'
+        ? compact.startsWith('+') && !compact.startsWith('+91')
+          ? compact
+          : normalizeDigitsPhone('+91', target)
+        : target.trim().toLowerCase();
     const res = await authApi.verifyOtp({
       scope,
       target: normalizedTarget,
@@ -709,18 +802,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       channel,
       purpose,
     });
-    if (res.accessToken) {
-      latestAuthTokensRef.current = {
-        accessToken: res.accessToken,
-        refreshToken: res.refreshToken ?? null,
-      };
-      setBackendAuthToken(res.accessToken);
-      setAccessToken(res.accessToken);
-      setRefreshToken(res.refreshToken ?? null);
-    }
-    if (res.user) {
-      setUser(mapBackendUser(res.user));
-    }
+    await applyVerifiedCustomerOtpSession(scope, res, rememberMe);
     return {
       verified: res.verified,
       signupCompleted: res.verificationStatus?.signupCompleted,
@@ -885,10 +967,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       overrides?.fullName?.trim() ||
       pendingCustomerSignUp?.fullName?.trim() ||
       user.fullName;
-    const mergedEmail =
-      overrides?.email?.trim() ||
-      pendingCustomerSignUp?.email?.trim() ||
-      user.email;
     const mergedPhone =
       overrides?.phone?.trim() ||
       pendingCustomerSignUp?.phone?.trim() ||
@@ -898,7 +976,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       ...user,
       id: user.id || `usr-${Date.now()}`,
       fullName: mergedName || INITIAL_CUSTOMER_USER.fullName,
-      email: mergedEmail || INITIAL_CUSTOMER_USER.email,
+      email: user.email || '',
       phone: mergedPhone || INITIAL_CUSTOMER_USER.phone,
     };
 
@@ -1552,6 +1630,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         pendingCustomerSignUp,
         setPendingCustomerSignUp,
         registerCustomerWithBackend,
+        requestCustomerLoginOtp,
         verifyAuthOtp,
         resendAuthOtp,
         signInCustomer,
