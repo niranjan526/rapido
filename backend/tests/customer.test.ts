@@ -104,49 +104,138 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(settingsPatch.body.notificationPrefs.promoOffers).toBe(false);
   });
 
-  it('rejects email-based customer login, email OTP, email password reset, and OAuth endpoints', async () => {
-    const emailLogin = await request(app).post('/api/v1/auth/login').send({
-      identifier: 'raju@ultrarapido.in',
-      password: 'rapido123',
+  it('supports email + password signup, enforces SMS & Email OTP verification, email password reset, and Google/iOS Apple OAuth', async () => {
+    const emailReg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Vikram Email User',
+      email: 'vikram.email@ultrarapido.in',
+      phone: '9876543299',
+      password: 'Password@123',
       role: 'customer',
     });
-    expect(emailLogin.status).toBe(400);
+    expect(emailReg.status).toBe(201);
+    expect(emailReg.body.signupOtpRequired).toBe(true);
+    expect(emailReg.body.verification.sms.devOtpCode).toMatch(/^\d{4}$/);
+    expect(emailReg.body.verification.email.devOtpCode).toMatch(/^\d{4}$/);
 
-    const emailOtpSend = await request(app).post('/api/v1/auth/otp/send').send({
-      target: 'raju@ultrarapido.in',
+    // Email + password login blocked until both SMS & Email OTPs verified
+    const unverifiedEmailLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'vikram.email@ultrarapido.in',
+      password: 'Password@123',
+      role: 'customer',
+    });
+    expect(unverifiedEmailLogin.status).toBe(403);
+    expect(unverifiedEmailLogin.body.error.code).toBe('SIGNUP_OTP_VERIFICATION_REQUIRED');
+
+    // Verify SMS first -> signupCompleted still false because Email OTP pending
+    const smsOnly = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: '9876543299',
+      code: emailReg.body.verification.sms.devOtpCode,
+      channel: 'sms',
+      purpose: 'signup',
+    });
+    expect(smsOnly.status).toBe(200);
+    expect(smsOnly.body.verificationStatus.isPhoneVerified).toBe(true);
+    expect(smsOnly.body.verificationStatus.signupCompleted).toBe(false);
+    expect(smsOnly.body.accessToken).toBeUndefined();
+
+    // Verify Email OTP -> signupCompleted becomes true & issues tokens
+    const emailVerify = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: 'vikram.email@ultrarapido.in',
+      code: emailReg.body.verification.email.devOtpCode,
       channel: 'email',
       purpose: 'signup',
     });
-    expect(emailOtpSend.status).toBe(400);
+    expect(emailVerify.status).toBe(200);
+    expect(emailVerify.body.verificationStatus.isEmailVerified).toBe(true);
+    expect(emailVerify.body.verificationStatus.signupCompleted).toBe(true);
+    expect(emailVerify.body.accessToken).toBeTruthy();
 
-    const emailOtpVerify = await request(app).post('/api/v1/auth/otp/verify').send({
-      target: 'raju@ultrarapido.in',
-      code: '1234',
-      channel: 'email',
-      purpose: 'signup',
+    // Email + password login now succeeds
+    const emailLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'vikram.email@ultrarapido.in',
+      password: 'Password@123',
+      role: 'customer',
     });
-    expect(emailOtpVerify.status).toBe(400);
+    expect(emailLogin.status).toBe(200);
+    expect(emailLogin.body.accessToken).toBeTruthy();
 
-    const emailReset = await request(app).post('/api/v1/auth/password-reset/request').send({
-      target: 'raju@ultrarapido.in',
+    // Email password reset flow works
+    const resetReq = await request(app).post('/api/v1/auth/password-reset/request').send({
+      target: 'vikram.email@ultrarapido.in',
     });
-    expect(emailReset.status).toBe(400);
+    expect(resetReq.status).toBe(200);
+    expect(resetReq.body.channel).toBe('email');
 
-    const googleRes = await request(app).post('/api/v1/auth/google').send({
+    const resetConfirm = await request(app).post('/api/v1/auth/password-reset/confirm').send({
+      target: 'vikram.email@ultrarapido.in',
+      code: resetReq.body.devOtpCode,
+      newPassword: 'NewPassword@456',
+    });
+    expect(resetConfirm.status).toBe(200);
+    expect(resetConfirm.body.reset).toBe(true);
+
+    const newPwLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'vikram.email@ultrarapido.in',
+      password: 'NewPassword@456',
+      role: 'customer',
+    });
+    expect(newPwLogin.status).toBe(200);
+
+    // Google OAuth sign-up & repeat sign-in
+    const googleSignup = await request(app).post('/api/v1/auth/google').send({
       idToken: 'dev-google:cust-google-101',
+      email: 'priya.google@example.com',
+      fullName: 'Priya Nair',
+      role: 'customer',
     });
-    expect(googleRes.status).toBe(404);
+    expect(googleSignup.status).toBe(201);
+    expect(googleSignup.body.isNewUser).toBe(true);
+    expect(googleSignup.body.provider).toBe('google');
 
-    const appleRes = await request(app).post('/api/v1/auth/apple').send({
-      idToken: 'dev-apple:cust-apple-101',
-    });
-    expect(appleRes.status).toBe(404);
-
-    const oauthRes = await request(app).post('/api/v1/auth/oauth').send({
-      provider: 'google',
+    const googleRepeat = await request(app).post('/api/v1/auth/google').send({
       idToken: 'dev-google:cust-google-101',
+      role: 'customer',
     });
-    expect(oauthRes.status).toBe(404);
+    expect(googleRepeat.status).toBe(200);
+    expect(googleRepeat.body.isNewUser).toBe(false);
+    expect(googleRepeat.body.user.id).toBe(googleSignup.body.user.id);
+
+    // iOS Sign in with Apple (aud: com.ultrarapido.app + repeat sign-in without email)
+    const appleHeader = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const applePayload = Buffer.from(
+      JSON.stringify({
+        sub: 'cust-apple-ios-202',
+        iss: 'https://appleid.apple.com',
+        aud: 'com.ultrarapido.app',
+        email: 'kavya.ios@example.com',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })
+    ).toString('base64url');
+    const appleSignup = await request(app).post('/api/v1/auth/apple').send({
+      idToken: `${appleHeader}.${applePayload}.devsig`,
+      fullName: 'Kavya iOS',
+      role: 'customer',
+    });
+    expect(appleSignup.status).toBe(201);
+    expect(appleSignup.body.isNewUser).toBe(true);
+    expect(appleSignup.body.provider).toBe('apple');
+
+    const appleRepeatPayload = Buffer.from(
+      JSON.stringify({
+        sub: 'cust-apple-ios-202',
+        iss: 'https://appleid.apple.com',
+        aud: 'com.ultrarapido.app',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })
+    ).toString('base64url');
+    const appleRepeat = await request(app).post('/api/v1/auth/apple').send({
+      idToken: `${appleHeader}.${appleRepeatPayload}.devsig`,
+      role: 'customer',
+    });
+    expect(appleRepeat.status).toBe(200);
+    expect(appleRepeat.body.isNewUser).toBe(false);
+    expect(appleRepeat.body.user.id).toBe(appleSignup.body.user.id);
   });
 
   it('supports Firebase Phone OTP verification and Firebase OAuth login for customer signup', async () => {

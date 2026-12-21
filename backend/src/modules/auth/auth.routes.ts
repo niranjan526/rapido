@@ -2,8 +2,10 @@ import { Router } from 'express';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import {
+  appleOAuthSchema,
   firebaseOAuthSchema,
   firebasePhoneVerifySchema,
+  googleOAuthSchema,
   loginSchema,
   otpStatusQuerySchema,
   passwordResetConfirmSchema,
@@ -12,6 +14,7 @@ import {
   registerSchema,
   sendOtpSchema,
   signupVerifyOtpSchema,
+  unifiedOAuthSchema,
   verifyOtpSchema,
 } from './auth.schemas.js';
 import * as authService from './auth.service.js';
@@ -95,6 +98,34 @@ authRouter.post(
   validateBody(firebaseOAuthSchema),
   asyncHandler(async (req, res) => {
     const result = await authService.firebaseOAuthSignIn(req.body);
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
+  '/google',
+  validateBody(googleOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.oauthSignInOrSignUp('google', req.body);
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
+  '/apple',
+  validateBody(appleOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.oauthSignInOrSignUp('apple', req.body);
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
+  '/oauth',
+  validateBody(unifiedOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const { provider, ...rest } = req.body;
+    const result = await authService.oauthSignInOrSignUp(provider, rest);
     res.status(result.isNewUser ? 201 : 200).json(result);
   })
 );
