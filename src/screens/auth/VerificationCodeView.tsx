@@ -14,19 +14,23 @@ import { validateOtp } from '@/utils/validation';
 interface VerificationCodeViewProps {
   title: string;
   subtitle: string;
+  otpLength?: 4 | 6;
   devOtpHint?: string;
+  notice?: string;
   onBackPress: () => void;
   onVerified: (code: string) => void | Promise<void>;
   onResend?: () => void | Promise<void>;
 }
 
 /**
- * Shared 4-digit verification code screen matching Figma `c-mobile verification` and `c-mail verification`.
+ * Shared 4-digit/6-digit verification code screen matching Figma `c-mobile verification` and `c-mail verification`.
  */
 export function VerificationCodeView({
   title,
   subtitle,
+  otpLength = 4,
   devOtpHint,
+  notice,
   onBackPress,
   onVerified,
   onResend,
@@ -48,7 +52,7 @@ export function VerificationCodeView({
 
   const handleVerify = async () => {
     if (submitting) return;
-    const validationError = validateOtp(code, 4);
+    const validationError = validateOtp(code, otpLength);
     if (validationError) {
       setError(validationError);
       return;
@@ -74,7 +78,7 @@ export function VerificationCodeView({
         await onResend();
       }
       setSecondsLeft(30);
-      setResentMessage('A new 4-digit verification code has been requested.');
+      setResentMessage(`A new ${otpLength}-digit verification code has been requested.`);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to resend verification code.'
@@ -107,6 +111,7 @@ export function VerificationCodeView({
             {title}
           </Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
+          {notice ? <Text style={styles.resentInfo}>{notice}</Text> : null}
           {__DEV__ && devOtpHint ? (
             <Text style={styles.resentInfo}>{`Dev OTP Code: ${devOtpHint}`}</Text>
           ) : null}
@@ -118,7 +123,7 @@ export function VerificationCodeView({
                 setCode(next);
                 if (error) setError(null);
               }}
-              length={4}
+              length={otpLength}
               error={error}
             />
           </View>

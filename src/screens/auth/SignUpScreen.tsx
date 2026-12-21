@@ -106,7 +106,7 @@ export function SignUpScreen({ navigation }: Props) {
     const trimmedEmail = email.trim();
 
     try {
-      const res = await registerCustomerWithBackend({
+      await registerCustomerWithBackend({
         fullName: trimmedName,
         email: trimmedEmail,
         countryCode: countryCode.code,
@@ -120,7 +120,6 @@ export function SignUpScreen({ navigation }: Props) {
         fullName: trimmedName,
         scope: 'customer',
         purpose: 'signup',
-        devOtpHint: res.verification?.sms?.devOtpCode,
         nextRoute: 'EmailVerification',
       });
     } catch (err) {
@@ -152,6 +151,7 @@ export function SignUpScreen({ navigation }: Props) {
         provider: cred.provider,
         role: 'customer',
         idToken: cred.idToken,
+        firebaseIdToken: cred.firebaseIdToken,
         authorizationCode: cred.authorizationCode,
         email: cred.email,
         fullName: cred.fullName,

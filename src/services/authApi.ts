@@ -326,6 +326,50 @@ export const authApi = {
     });
   },
 
+  async verifyFirebasePhoneOtp(payload: {
+    scope: AuthScope;
+    firebaseIdToken: string;
+    phone?: string;
+    email?: string;
+    purpose?: 'signup' | 'login' | 'reset';
+  }): Promise<{
+    verified: boolean;
+    provider: 'firebase';
+    firebaseUid: string;
+    phoneNumber: string;
+    verificationStatus: AuthVerificationStatusDto;
+  }> {
+    return requestJson(`${getBaseUrl(payload.scope)}/auth/firebase/phone/verify`, {
+      method: 'POST',
+      body: JSON.stringify({
+        firebaseIdToken: payload.firebaseIdToken,
+        ...(payload.phone ? { phone: payload.phone } : {}),
+        ...(payload.email ? { email: payload.email } : {}),
+        purpose: payload.purpose ?? 'signup',
+      }),
+    });
+  },
+
+  async firebaseOAuthSignIn(payload: {
+    scope: AuthScope;
+    firebaseIdToken: string;
+    phone?: string;
+    fullName?: string;
+  }): Promise<AuthSessionResponse> {
+    return requestJson<AuthSessionResponse>(
+      `${getBaseUrl(payload.scope)}/auth/firebase/oauth`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          firebaseIdToken: payload.firebaseIdToken,
+          ...(payload.phone ? { phone: payload.phone } : {}),
+          ...(payload.fullName ? { fullName: payload.fullName } : {}),
+          ...(payload.scope === 'customer' ? { role: 'customer' } : {}),
+        }),
+      }
+    );
+  },
+
   async requestPasswordReset(payload: {
     scope: AuthScope;
     target: string;

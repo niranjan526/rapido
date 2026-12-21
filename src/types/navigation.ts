@@ -22,6 +22,8 @@ export type AuthStackParamList = {
     scope?: 'customer' | 'captain';
     purpose?: 'signup' | 'login' | 'reset';
     devOtpHint?: string;
+    otpLength?: 4 | 6;
+    notice?: string;
     nextRoute?: 'EmailVerification' | 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
   };
   EmailVerification: {
