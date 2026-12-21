@@ -96,7 +96,7 @@ export function VerificationCompleteScreen({ route }: Props) {
 
   const handleContinue = () => {
     if (isLogin) {
-      void signInCustomer({ identifier: user.phone || user.email, rememberMe: true });
+      void signInCustomer({ identifier: user.phone, rememberMe: true });
       return;
     }
     void completeCustomerSignUp();

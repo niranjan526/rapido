@@ -2,7 +2,6 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React from 'react';
 
 import {
-  EmailVerificationScreen,
   LoginScreen,
   MobileVerificationScreen,
   ResetLinkSentScreen,
@@ -34,10 +33,6 @@ export function AuthNavigator() {
         <AuthStack.Screen
           name="MobileVerification"
           component={MobileVerificationScreen}
-        />
-        <AuthStack.Screen
-          name="EmailVerification"
-          component={EmailVerificationScreen}
         />
         <AuthStack.Screen
           name="VerificationComplete"
