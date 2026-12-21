@@ -21,7 +21,11 @@ import {
   UnauthorizedError,
 } from '../../utils/errors.js';
 import { verifyOAuthIdToken, type OAuthProvider } from '../../utils/oauth.js';
-import { authRepository } from './auth.repository.js';
+import {
+  authRepository,
+  getPhoneLookupCandidates,
+  normalizeAuthIdentifier,
+} from './auth.repository.js';
 
 function validateMinimumAge18(dob: string): boolean {
   const m = dob.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
@@ -88,7 +92,7 @@ async function issueOtpChallenge(
   purpose: 'signup' | 'login' | 'reset_password',
   userId?: string
 ) {
-  const normalizedTarget = target.trim().toLowerCase().replace(/[\s-]/g, '');
+  const normalizedTarget = normalizeAuthIdentifier(target);
   const windowStart = new Date(Date.now() - 15 * 60 * 1000);
   const recentCount = await authRepository.countRecentResends(
     normalizedTarget,
@@ -107,7 +111,15 @@ async function issueOtpChallenge(
 
   await getPrisma().$transaction(async (tx) => {
     await tx.otpVerification.updateMany({
-      where: { target: normalizedTarget, channel, purpose, status: 'active' },
+      where: {
+        target:
+          channel === 'sms'
+            ? { in: getPhoneLookupCandidates(normalizedTarget) }
+            : normalizedTarget,
+        channel,
+        purpose,
+        status: 'active',
+      },
       data: { status: 'invalidated' },
     });
 
@@ -304,7 +316,7 @@ export const authService = {
     channel: 'sms' | 'email';
     purpose: 'signup' | 'login' | 'reset_password';
   }) {
-    const normalized = input.target.trim().toLowerCase().replace(/[\s-]/g, '');
+    const normalized = normalizeAuthIdentifier(input.target);
     const record = await authRepository.findLatestOtp(normalized, input.channel, input.purpose);
 
     if (!record) {
@@ -347,11 +359,12 @@ export const authService = {
       });
 
       if (input.channel === 'sms') {
+        const phoneCandidates = getPhoneLookupCandidates(normalized);
         await tx.user.updateMany({
-          where: { phone: normalized },
+          where: { phone: { in: phoneCandidates } },
           data: { isPhoneVerified: true },
         });
-        return tx.user.findUnique({ where: { phone: normalized } });
+        return tx.user.findFirst({ where: { phone: { in: phoneCandidates } } });
       }
       await tx.user.updateMany({
         where: { email: normalized },

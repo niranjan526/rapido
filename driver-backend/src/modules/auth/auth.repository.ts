@@ -1,15 +1,40 @@
 import { getPrisma } from '../../db/prisma.js';
 
+export function normalizeAuthIdentifier(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.includes('@')) {
+    return trimmed.toLowerCase();
+  }
+  return trimmed.replace(/[\s-]/g, '');
+}
+
+export function getPhoneLookupCandidates(rawPhone: string): string[] {
+  const cleaned = rawPhone.trim().replace(/[\s-]/g, '');
+  const digits = cleaned.replace(/\D/g, '');
+  const candidates = new Set<string>();
+  if (cleaned) candidates.add(cleaned);
+  if (digits) candidates.add(digits);
+  if (digits.length === 10) {
+    candidates.add(`+91${digits}`);
+    candidates.add(`91${digits}`);
+  } else if (digits.length === 12 && digits.startsWith('91')) {
+    candidates.add(digits.slice(2));
+    candidates.add(`+${digits}`);
+  }
+  return Array.from(candidates);
+}
+
 export const authRepository = {
   findUserByIdentifier(identifier: string) {
-    const clean = identifier.trim().toLowerCase().replace(/[\s-]/g, '');
+    const clean = normalizeAuthIdentifier(identifier);
+    if (clean.includes('@')) {
+      return getPrisma().user.findFirst({
+        where: { email: { equals: clean, mode: 'insensitive' } },
+        include: { driver: true },
+      });
+    }
     return getPrisma().user.findFirst({
-      where: {
-        OR: [
-          { email: { equals: clean, mode: 'insensitive' } },
-          { phone: clean },
-        ],
-      },
+      where: { phone: { in: getPhoneLookupCandidates(clean) } },
       include: { driver: true },
     });
   },
@@ -17,7 +42,10 @@ export const authRepository = {
   findUserByEmailOrPhone(email: string, phone: string) {
     return getPrisma().user.findFirst({
       where: {
-        OR: [{ email: email.toLowerCase() }, { phone }],
+        OR: [
+          { email: email.toLowerCase() },
+          { phone: { in: getPhoneLookupCandidates(phone) } },
+        ],
       },
     });
   },
@@ -30,8 +58,8 @@ export const authRepository = {
   },
 
   findUserByPhone(phone: string) {
-    return getPrisma().user.findUnique({
-      where: { phone },
+    return getPrisma().user.findFirst({
+      where: { phone: { in: getPhoneLookupCandidates(phone) } },
       include: { driver: true },
     });
   },
@@ -51,9 +79,13 @@ export const authRepository = {
   },
 
   findLatestOtp(target: string, channel: string, purpose: string) {
+    const normalized = normalizeAuthIdentifier(target);
     return getPrisma().otpVerification.findFirst({
       where: {
-        target: target.trim().toLowerCase(),
+        target:
+          channel === 'sms'
+            ? { in: getPhoneLookupCandidates(normalized) }
+            : normalized,
         channel,
         purpose,
         status: 'active',
@@ -63,9 +95,13 @@ export const authRepository = {
   },
 
   countRecentResends(target: string, channel: string, purpose: string, since: Date) {
+    const normalized = normalizeAuthIdentifier(target);
     return getPrisma().otpVerification.count({
       where: {
-        target: target.trim().toLowerCase(),
+        target:
+          channel === 'sms'
+            ? { in: getPhoneLookupCandidates(normalized) }
+            : normalized,
         channel,
         purpose,
         createdAt: { gte: since },
