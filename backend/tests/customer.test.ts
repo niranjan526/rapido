@@ -138,6 +138,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       JSON.stringify({
         sub: 'cust-apple-202',
         iss: 'https://appleid.apple.com',
+        aud: 'com.ultrarapido.app',
         email: 'kavya.apple@example.com',
         email_verified: true,
         exp: Math.floor(Date.now() / 1000) + 3600,
@@ -160,6 +161,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       JSON.stringify({
         sub: 'cust-apple-202',
         iss: 'https://appleid.apple.com',
+        aud: 'com.ultrarapido.app',
         exp: Math.floor(Date.now() / 1000) + 3600,
       })
     ).toString('base64url');
