@@ -19,12 +19,19 @@ import {
 } from '@/constants/appCatalog';
 import { RIDE_PAYMENT_METHODS, VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import {
+  authApi,
+  type AuthSessionResponse,
+  type AuthUserDto,
+  normalizeDigitsPhone,
+} from '@/services/authApi';
+import {
   BackendNotConfiguredError,
   type RideOtpDetails,
-  backendConfig,
+  customerBackendConfig,
   distancePassService,
   rideOtpService,
   routePassService,
+  setBackendAuthToken,
 } from '@/services/backendContract';
 import type {
   ActivePass,
@@ -38,6 +45,7 @@ import type {
   PaymentMethodItem,
   RidePassCoverage,
   RoutePassDailyRide,
+  SelectedLocationData,
   SupportIssueTopic,
   TripRecord,
   TrustedContact,
@@ -92,6 +100,8 @@ export interface PendingCustomerSignUp {
   fullName: string;
   email: string;
   phone: string;
+  devSmsOtp?: string;
+  devEmailOtp?: string;
 }
 
 const CUSTOMER_SESSION_STORAGE_KEY = 'ultra_rapido_customer_session_v1';
@@ -101,23 +111,64 @@ interface PersistedCustomerSession {
   isAuthenticated: boolean;
   user: CustomerUser;
   role: 'customer' | 'captain';
+  accessToken?: string | null;
+  refreshToken?: string | null;
 }
 
 interface AppStateValue {
   isAuthReady: boolean;
   isAuthenticated: boolean;
   appRole: 'customer' | 'captain';
+  accessToken: string | null;
+  refreshToken: string | null;
   pendingCustomerSignUp: PendingCustomerSignUp | null;
   setPendingCustomerSignUp: (draft: PendingCustomerSignUp | null) => void;
+  registerCustomerWithBackend: (payload: {
+    fullName: string;
+    email: string;
+    countryCode: string;
+    phone: string;
+    password: string;
+  }) => Promise<AuthSessionResponse>;
+  verifyAuthOtp: (payload: {
+    scope: 'customer' | 'captain';
+    target: string;
+    code: string;
+    channel: 'sms' | 'email';
+    purpose?: 'signup' | 'login' | 'reset';
+  }) => Promise<{
+    verified: boolean;
+    signupCompleted?: boolean;
+  }>;
+  resendAuthOtp: (payload: {
+    scope: 'customer' | 'captain';
+    target: string;
+    channel: 'sms' | 'email';
+    purpose?: 'signup' | 'login' | 'reset';
+  }) => Promise<{ devOtpCode?: string }>;
   signInCustomer: (payload: {
     identifier: string;
+    password?: string;
     rememberMe?: boolean;
     role?: 'customer' | 'captain';
   }) => Promise<void>;
   signInRider: (payload: {
     identifier: string;
+    password?: string;
     rememberMe?: boolean;
   }) => Promise<void>;
+  signInWithOAuth: (payload: {
+    provider: 'google' | 'apple';
+    role: 'customer' | 'captain';
+    idToken: string;
+    authorizationCode?: string;
+    email?: string;
+    fullName?: string;
+    firstName?: string;
+    lastName?: string;
+    avatarUrl?: string;
+    phone?: string;
+  }) => Promise<AuthSessionResponse>;
   completeCustomerSignUp: (
     overrides?: Partial<PendingCustomerSignUp>
   ) => Promise<void>;
@@ -158,6 +209,8 @@ interface AppStateValue {
     fareInr: number;
     pickupAddress: string;
     dropAddress: string;
+    pickupLocation?: SelectedLocationData;
+    dropLocation?: SelectedLocationData;
     vehicleName?: string;
     driverName?: string;
     assignedRiderId?: string;
@@ -250,6 +303,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [appRole, setAppRole] = useState<'customer' | 'captain'>('customer');
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [refreshToken, setRefreshToken] = useState<string | null>(null);
   const [pendingCustomerSignUp, setPendingCustomerSignUp] =
     useState<PendingCustomerSignUp | null>(null);
   const [user, setUser] = useState<CustomerUser>(INITIAL_CUSTOMER_USER);
@@ -358,7 +413,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshRoutePasses = useCallback(async () => {
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       return;
     }
     try {
@@ -377,9 +432,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, [persistRoutePassDailyRides, persistRoutePasses]);
 
   const refreshDistancePasses = useCallback(async () => {
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       setDistancePassSyncError(
-        'Distance Pass backend API is not configured (EXPO_PUBLIC_API_BASE_URL unset).'
+        'Distance Pass backend API is not configured.'
       );
       return;
     }
@@ -472,8 +527,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (sessionRaw) {
           const parsed = JSON.parse(sessionRaw) as Partial<PersistedCustomerSession>;
           if (parsed.isAuthenticated && parsed.user) {
+            setBackendAuthToken(parsed.accessToken ?? null);
             setUser(parsed.user);
             setAppRole(parsed.role === 'captain' ? 'captain' : 'customer');
+            setAccessToken(parsed.accessToken ?? null);
+            setRefreshToken(parsed.refreshToken ?? null);
             setIsAuthenticated(true);
           }
         }
@@ -494,15 +552,27 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshDistancePasses, refreshRoutePasses]);
 
+  const mapBackendUser = (dto: AuthUserDto): CustomerUser => ({
+    id: dto.id,
+    fullName: dto.fullName || INITIAL_CUSTOMER_USER.fullName,
+    email: dto.email || INITIAL_CUSTOMER_USER.email,
+    phone: dto.phone || '',
+    avatarUri: dto.avatarUrl ?? undefined,
+  });
+
   const persistSession = async (
     nextUser: CustomerUser,
-    role: 'customer' | 'captain' = appRole
+    role: 'customer' | 'captain' = appRole,
+    nextAccessToken: string | null = accessToken,
+    nextRefreshToken: string | null = refreshToken
   ) => {
     try {
       const payload: PersistedCustomerSession = {
         isAuthenticated: true,
         user: nextUser,
         role,
+        accessToken: nextAccessToken,
+        refreshToken: nextRefreshToken,
       };
       await AsyncStorage.setItem(
         CUSTOMER_SESSION_STORAGE_KEY,
@@ -513,12 +583,146 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const registerCustomerWithBackend: AppStateValue['registerCustomerWithBackend'] =
+    async ({ fullName, email, countryCode, phone, password }) => {
+      const cleanPhone = normalizeDigitsPhone(countryCode, phone);
+      const res = await authApi.registerCustomer({
+        fullName: fullName.trim(),
+        email: email.trim().toLowerCase(),
+        phone: cleanPhone,
+        password,
+      });
+
+      const nextUser = mapBackendUser(res.user);
+      setBackendAuthToken(res.accessToken);
+      setUser(nextUser);
+      setAccessToken(res.accessToken);
+      setRefreshToken(res.refreshToken);
+      setPendingCustomerSignUp({
+        fullName: nextUser.fullName,
+        email: nextUser.email,
+        phone: `${countryCode} ${cleanPhone}`,
+        devSmsOtp: res.verification?.sms?.devOtpCode,
+        devEmailOtp: res.verification?.email?.devOtpCode,
+      });
+
+      return res;
+    };
+
+  const verifyAuthOtp: AppStateValue['verifyAuthOtp'] = async ({
+    scope,
+    target,
+    code,
+    channel,
+    purpose = 'signup',
+  }) => {
+    const normalizedTarget =
+      channel === 'sms' ? normalizeDigitsPhone('+91', target) : target.trim().toLowerCase();
+    const res = await authApi.verifyOtp({
+      scope,
+      target: normalizedTarget,
+      code: code.trim(),
+      channel,
+      purpose,
+    });
+    return {
+      verified: res.verified,
+      signupCompleted: res.verificationStatus?.signupCompleted,
+    };
+  };
+
+  const resendAuthOtp: AppStateValue['resendAuthOtp'] = async ({
+    scope,
+    target,
+    channel,
+    purpose = 'signup',
+  }) => {
+    const normalizedTarget =
+      channel === 'sms' ? normalizeDigitsPhone('+91', target) : target.trim().toLowerCase();
+    const res = await authApi.sendOtp({
+      scope,
+      target: normalizedTarget,
+      channel,
+      purpose,
+    });
+    return { devOtpCode: res.devOtpCode };
+  };
+
+  const signInWithOAuth: AppStateValue['signInWithOAuth'] = async (payload) => {
+    const res = await authApi.oauthSignIn({
+      scope: payload.role,
+      provider: payload.provider,
+      idToken: payload.idToken,
+      authorizationCode: payload.authorizationCode,
+      email: payload.email,
+      fullName: payload.fullName,
+      firstName: payload.firstName,
+      lastName: payload.lastName,
+      avatarUrl: payload.avatarUrl,
+      phone: payload.phone,
+    });
+
+    const nextUser = mapBackendUser(res.user);
+    setBackendAuthToken(res.accessToken);
+    setUser(nextUser);
+    setAppRole(payload.role);
+    setAccessToken(res.accessToken);
+    setRefreshToken(res.refreshToken);
+    setPendingCustomerSignUp(null);
+    setIsAuthenticated(true);
+    await persistSession(nextUser, payload.role, res.accessToken, res.refreshToken);
+    if (payload.role === 'customer') {
+      void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
+    }
+    return res;
+  };
+
   const signInCustomer: AppStateValue['signInCustomer'] = async ({
     identifier,
+    password,
     rememberMe = true,
     role = 'customer',
   }) => {
     const cleanIdentifier = identifier.trim();
+
+    if (password !== undefined) {
+      const compactIdentifier = cleanIdentifier.replace(/[\s-]/g, '');
+      const normalizedIdentifier = cleanIdentifier.includes('@')
+        ? cleanIdentifier.toLowerCase()
+        : compactIdentifier.startsWith('+') && !compactIdentifier.startsWith('+91')
+          ? compactIdentifier
+          : normalizeDigitsPhone('+91', cleanIdentifier);
+      const res = await authApi.login({
+        scope: role,
+        identifier: normalizedIdentifier,
+        password,
+        rememberMe,
+      });
+
+      const nextUser = mapBackendUser(res.user);
+      setBackendAuthToken(res.accessToken);
+      setUser(nextUser);
+      setAppRole(role);
+      setAccessToken(res.accessToken);
+      setRefreshToken(res.refreshToken);
+      setPendingCustomerSignUp(null);
+      setIsAuthenticated(true);
+
+      if (rememberMe) {
+        await persistSession(nextUser, role, res.accessToken, res.refreshToken);
+      } else {
+        try {
+          await AsyncStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
+        } catch {
+          // Ignore storage cleanup errors after clearing in-memory auth state.
+        }
+      }
+      if (role === 'customer') {
+        void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
+      }
+      return;
+    }
+
     const isEmail = cleanIdentifier.includes('@');
     const derivedName = isEmail
       ? cleanIdentifier
@@ -566,17 +770,20 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       user.phone;
 
     const nextUser: CustomerUser = {
-      id: `usr-${Date.now()}`,
+      ...user,
+      id: user.id || `usr-${Date.now()}`,
       fullName: mergedName || INITIAL_CUSTOMER_USER.fullName,
       email: mergedEmail || INITIAL_CUSTOMER_USER.email,
       phone: mergedPhone || INITIAL_CUSTOMER_USER.phone,
     };
 
+    setBackendAuthToken(accessToken);
     setUser(nextUser);
     setAppRole('customer');
     setPendingCustomerSignUp(null);
     setIsAuthenticated(true);
-    await persistSession(nextUser, 'customer');
+    await persistSession(nextUser, 'customer', accessToken, refreshToken);
+    void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
   };
 
   const signInRider: AppStateValue['signInRider'] = async (payload) => {
@@ -584,12 +791,32 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOutCustomer: AppStateValue['signOutCustomer'] = async () => {
+    try {
+      await authApi.logout({
+        scope: appRole,
+        accessToken,
+        refreshToken,
+      });
+    } catch {
+      // Clear local session cleanly even if backend is unreachable.
+    }
+    setBackendAuthToken(null);
     setIsAuthenticated(false);
     setAppRole('customer');
+    setAccessToken(null);
+    setRefreshToken(null);
     setPendingCustomerSignUp(null);
     setUser(INITIAL_CUSTOMER_USER);
+    setRoutePasses([]);
+    setDistancePasses([]);
+    setRoutePassDailyRides([]);
     try {
-      await AsyncStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
+      await AsyncStorage.multiRemove([
+        CUSTOMER_SESSION_STORAGE_KEY,
+        ROUTE_PASSES_STORAGE_KEY,
+        DISTANCE_PASSES_STORAGE_KEY,
+        ROUTE_PASS_DAILY_RIDES_STORAGE_KEY,
+      ]);
     } catch {
       // Ignore storage cleanup errors after clearing in-memory auth state.
     }
@@ -701,11 +928,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           ? payload.passCoverage
           : undefined;
 
-      if (backendConfig.isConfigured) {
+      if (customerBackendConfig.isConfigured) {
         try {
           const response = await distancePassService.bookRideWithDistancePass({
             pickupAddress: payload.pickupAddress,
             dropAddress: payload.dropAddress,
+            pickupLat: payload.pickupLocation?.latitude,
+            pickupLng: payload.pickupLocation?.longitude,
+            dropLat: payload.dropLocation?.latitude,
+            dropLng: payload.dropLocation?.longitude,
+            pickupLocation: payload.pickupLocation,
+            dropLocation: payload.dropLocation,
             vehicleId: payload.vehicleId,
             paymentMethodId: effectiveCoverage ? 'pass' : 'cash',
             quotedFareInr: payload.fareInr,
@@ -754,6 +987,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         dateLabel: `Today, ${formatNowTime()}`,
         pickupAddress: payload.pickupAddress,
         dropAddress: payload.dropAddress,
+        pickupLocation: payload.pickupLocation,
+        dropLocation: payload.dropLocation,
         vehicleName: resolvedVehicleName,
         vehicleId: payload.vehicleId,
         fareInr:
@@ -803,11 +1038,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (processedDeductionTripIds.includes(tripId)) {
         return {
           deductedDistanceKm: 0,
-          syncedWithBackend: backendConfig.isConfigured,
+          syncedWithBackend: customerBackendConfig.isConfigured,
         };
       }
 
-      if (!backendConfig.isConfigured) {
+      if (!customerBackendConfig.isConfigured) {
         setTrips((prev) => {
           const next = prev.map((item) =>
             item.id === tripId
@@ -886,7 +1121,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const cancelBookedRide: AppStateValue['cancelBookedRide'] = useCallback(
     async (tripId, reason = 'Cancelled by customer') => {
-      if (backendConfig.isConfigured) {
+      if (customerBackendConfig.isConfigured) {
         try {
           await distancePassService.cancelRideWithoutDeduction({
             rideId: tripId,
@@ -1183,10 +1418,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         isAuthReady,
         isAuthenticated,
         appRole,
+        accessToken,
+        refreshToken,
         pendingCustomerSignUp,
         setPendingCustomerSignUp,
+        registerCustomerWithBackend,
+        verifyAuthOtp,
+        resendAuthOtp,
         signInCustomer,
         signInRider,
+        signInWithOAuth,
         completeCustomerSignUp,
         signOutCustomer,
         user,

@@ -45,6 +45,7 @@ interface Step1Errors {
   emailVerification?: string | null;
   phone?: string | null;
   phoneVerification?: string | null;
+  notice?: string | null;
 }
 
 /**
@@ -52,12 +53,14 @@ interface Step1Errors {
  */
 export function RiderProfileSetupScreen({ navigation }: Props) {
   const { authMaxWidth, horizontalPadding } = useResponsiveLayout();
-  const { draft, updateProfile, updateChannelOtp } = useRiderSignup();
+  const { draft, updateProfile, updateChannelOtp, registerRiderWithBackend } =
+    useRiderSignup();
   const { profile, verification } = draft;
 
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [countryOpen, setCountryOpen] = useState(false);
   const [phoneFocused, setPhoneFocused] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Step1Errors>({});
 
   const pickProfilePhoto = async () => {
@@ -97,7 +100,7 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
   };
 
   const validatePhoneField = () => {
-    const phoneErr = validatePhone(profile.phone);
+    const phoneErr = validatePhone(profile.phone, profile.countryCode);
     setErrors((p) => ({ ...p, phone: phoneErr, phoneVerification: null }));
     return !phoneErr;
   };
@@ -105,9 +108,10 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
   const normalizedPhoneDestination = `${profile.countryCode}${profile.phone.replace(/\D/g, '')}`;
   const normalizedEmailDestination = profile.email.trim().toLowerCase();
 
-  const handleNext = () => {
+  const handleNext = async () => {
+    if (submitting) return;
     const emailErr = validateEmail(profile.email);
-    const phoneErr = validatePhone(profile.phone);
+    const phoneErr = validatePhone(profile.phone, profile.countryCode);
     const nextErrors: Step1Errors = {
       photo: profile.profilePhoto ? null : 'Please upload a clear profile photo.',
       firstName:
@@ -135,7 +139,20 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
     }
 
     setErrors({});
-    navigation.navigate('RiderDocumentUpload');
+    setSubmitting(true);
+    try {
+      await registerRiderWithBackend();
+      navigation.navigate('RiderDocumentUpload');
+    } catch (err) {
+      setErrors({
+        notice:
+          err instanceof Error
+            ? err.message
+            : 'Unable to register Captain profile with backend.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const currentIso =
@@ -446,7 +463,7 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
               channel="phone"
               destination={normalizedPhoneDestination}
               displayDestination={`${profile.countryCode} ${profile.phone.trim()}`}
-              isDestinationValid={!validatePhone(profile.phone)}
+              isDestinationValid={!validatePhone(profile.phone, profile.countryCode)}
               onValidateDestination={validatePhoneField}
               state={verification.phone}
               onChangeState={(patch) => {
@@ -457,6 +474,7 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
               }}
               stepError={errors.phoneVerification}
             />
+            {errors.notice ? <Text style={styles.errorText}>{errors.notice}</Text> : null}
           </View>
         </View>
       </View>
@@ -470,8 +488,11 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
           style={styles.backActionBtn}
         />
         <PrimaryButton
-          label="Next"
-          onPress={handleNext}
+          label={submitting ? 'Submitting...' : 'Next'}
+          onPress={() => {
+            void handleNext();
+          }}
+          disabled={submitting}
           rightIcon={
             <Ionicons name="arrow-forward" size={17} color={COLORS.textPrimary} />
           }

@@ -17,6 +17,7 @@ interface TextFieldProps extends Omit<TextInputProps, 'style'> {
   error?: string | null;
   leftIconName?: keyof typeof Ionicons.glyphMap;
   isPassword?: boolean;
+  compact?: boolean;
   containerStyle?: ViewStyle;
 }
 
@@ -28,6 +29,7 @@ export function TextField({
   error,
   leftIconName,
   isPassword = false,
+  compact = false,
   containerStyle,
   ...inputProps
 }: TextFieldProps) {
@@ -36,10 +38,13 @@ export function TextField({
 
   return (
     <View style={[styles.wrapper, containerStyle]}>
-      {label ? <Text style={styles.label}>{label}</Text> : null}
+      {label ? (
+        <Text style={[styles.label, compact && styles.labelCompact]}>{label}</Text>
+      ) : null}
       <View
         style={[
           styles.inputBox,
+          compact && styles.inputBoxCompact,
           focused && styles.inputFocused,
           Boolean(error) && styles.inputError,
         ]}
@@ -47,9 +52,9 @@ export function TextField({
         {leftIconName ? (
           <Ionicons
             name={leftIconName}
-            size={18}
+            size={compact ? 16 : 18}
             color={focused ? COLORS.brandGoldText : COLORS.textPlaceholder}
-            style={styles.leftIcon}
+            style={[styles.leftIcon, compact && styles.leftIconCompact]}
           />
         ) : null}
         <TextInput
@@ -64,7 +69,7 @@ export function TextField({
             setFocused(false);
             inputProps.onBlur?.(e);
           }}
-          style={styles.input}
+          style={[styles.input, compact && styles.inputCompact]}
         />
         {isPassword ? (
           <Pressable
@@ -76,13 +81,17 @@ export function TextField({
           >
             <Ionicons
               name={hidden ? 'eye-off-outline' : 'eye-outline'}
-              size={20}
+              size={compact ? 18 : 20}
               color={COLORS.textMuted}
             />
           </Pressable>
         ) : null}
       </View>
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+      {error ? (
+        <Text style={[styles.errorText, compact && styles.errorTextCompact]}>
+          {error}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -98,6 +107,11 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginBottom: 6,
   },
+  labelCompact: {
+    fontSize: 11.5,
+    lineHeight: 15,
+    marginBottom: 3,
+  },
   inputBox: {
     minHeight: 54,
     backgroundColor: COLORS.canvasLight,
@@ -107,6 +121,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: SPACING.lg,
+  },
+  inputBoxCompact: {
+    minHeight: 42,
+    borderRadius: 11,
+    paddingHorizontal: SPACING.md,
   },
   inputFocused: {
     borderColor: COLORS.brandYellow,
@@ -118,12 +137,19 @@ const styles = StyleSheet.create({
   leftIcon: {
     marginRight: SPACING.md,
   },
+  leftIconCompact: {
+    marginRight: SPACING.sm,
+  },
   input: {
     flex: 1,
     fontFamily: FONT_FAMILIES.poppinsRegular,
     fontSize: 15,
     color: COLORS.textPrimary,
     paddingVertical: SPACING.md,
+  },
+  inputCompact: {
+    fontSize: 13.5,
+    paddingVertical: 7,
   },
   eyeButton: {
     marginLeft: SPACING.sm,
@@ -135,5 +161,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     color: COLORS.dangerRed,
+  },
+  errorTextCompact: {
+    marginTop: 2,
+    fontSize: 10.5,
+    lineHeight: 13,
   },
 });

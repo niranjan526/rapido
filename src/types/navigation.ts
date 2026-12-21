@@ -19,16 +19,23 @@ export type AuthStackParamList = {
     phone: string;
     email?: string;
     fullName?: string;
-    nextRoute?: 'EmailVerification' | 'MainTabs';
+    scope?: 'customer' | 'captain';
+    purpose?: 'signup' | 'login' | 'reset';
+    devOtpHint?: string;
+    nextRoute?: 'EmailVerification' | 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
   };
   EmailVerification: {
     email: string;
     fullName?: string;
     phone?: string;
+    scope?: 'customer' | 'captain';
+    purpose?: 'signup' | 'login' | 'reset';
+    devOtpHint?: string;
+    nextRoute?: 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
   };
   VerificationComplete: { mode: 'signup' | 'login' };
-  ResetPassword: undefined;
-  ResetLinkSent: { target: string };
+  ResetPassword: { role?: 'customer' | 'captain' } | undefined;
+  ResetLinkSent: { target: string; scope?: 'customer' | 'captain'; devOtpHint?: string };
 };
 
 export type MainTabParamList = {
@@ -50,10 +57,16 @@ export type RootStackParamList = {
     focusField?: 'pickup' | 'drop';
     pickupAddress?: string;
     dropAddress?: string;
+    returnTo?: 'LocationSearch' | 'PassConfig' | 'VehicleSelection';
   };
   SelectOnMap: {
     field: 'pickup' | 'drop';
     initialAddress?: string;
+    initialLatitude?: number;
+    initialLongitude?: number;
+    initialPlaceId?: string;
+    initialTitle?: string;
+    returnTo?: 'LocationSearch' | 'PassConfig' | 'VehicleSelection';
   };
   SavedPlaces: {
     onSelectMode?: boolean;
@@ -66,12 +79,15 @@ export type RootStackParamList = {
     dropAddress: string;
     stops?: string[];
     preselectedVehicleId?: VehicleId;
+    routeDistanceKm?: number;
+    routeDurationMinutes?: number;
   };
   RideBookingDetail: {
     vehicleId: VehicleId;
     pickupAddress: string;
     dropAddress: string;
     routeDistanceKm?: number;
+    routeDurationMinutes?: number;
   };
   RidePaymentSelection: {
     vehicleId: VehicleId;
@@ -79,6 +95,7 @@ export type RootStackParamList = {
     pickupAddress: string;
     dropAddress: string;
     routeDistanceKm?: number;
+    routeDurationMinutes?: number;
     passCoverage?: RidePassCoverage;
   };
   RideSearching: {
@@ -88,6 +105,7 @@ export type RootStackParamList = {
     dropAddress: string;
     paymentLabel: string;
     routeDistanceKm?: number;
+    routeDurationMinutes?: number;
     passCoverage?: RidePassCoverage;
   };
   RideAccepted: {
@@ -170,6 +188,11 @@ export type RootStackParamList = {
 
   // Trips & Issue Reporting
   TripDetail: { tripId: string };
+  RiderRideDetail: { rideId: string };
+  RiderRequestSubstitute: { rideId: string };
+  RiderNotifications: undefined;
+  RiderPasses: undefined;
+  RiderEarnings: { initialTab?: 'earnings' | 'wallet' } | undefined;
   ReportIssue: { tripId?: string; vehicleId?: VehicleId };
   ReportSubmitted: undefined;
 
@@ -197,7 +220,6 @@ export type RootStackParamList = {
   EmergencyAlert: { mode?: 'standard' | 'direct' };
 
   // Rider Earnings & Profile
-  RiderEarnings: { initialTab?: 'earnings' | 'wallet' } | undefined;
   RiderAllOrders: { initialVehicle?: 'All' | 'Bike' | 'Auto' | 'Cab' } | undefined;
   RiderRateCard: undefined;
   RiderEarningsGuide: undefined;

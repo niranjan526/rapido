@@ -4,6 +4,7 @@ import React from 'react';
 
 import { AppStateProvider, useAppState } from '@/hooks/AppStateContext';
 import { BookingProvider } from '@/hooks/BookingContext';
+import { RiderProvider } from '@/hooks/RiderContext';
 import { RiderProfileProvider } from '@/hooks/RiderProfileContext';
 import {
   RiderAllOrdersScreen,
@@ -14,8 +15,12 @@ import {
   RiderIdCardScreen,
   RiderIncentivesScreen,
   RiderLanguageSettingsScreen,
+  RiderNotificationsScreen,
+  RiderPassesScreen,
   RiderRaiseIssueScreen,
   RiderRateCardScreen,
+  RiderRequestSubstituteScreen,
+  RiderRideDetailScreen,
   RiderSettingsScreen,
   RiderSupportHubScreen,
   RiderVehicleInfoScreen,
@@ -131,6 +136,17 @@ function RootRoutes() {
 
             {/* Batch 4: Trips, Profile, Settings & Support */}
             <RootStack.Screen name="TripDetail" component={TripDetailScreen} />
+            <RootStack.Screen name="RiderRideDetail" component={RiderRideDetailScreen} />
+            <RootStack.Screen
+              name="RiderRequestSubstitute"
+              component={RiderRequestSubstituteScreen}
+            />
+            <RootStack.Screen
+              name="RiderNotifications"
+              component={RiderNotificationsScreen}
+            />
+            <RootStack.Screen name="RiderPasses" component={RiderPassesScreen} />
+            <RootStack.Screen name="RiderEarnings" component={RiderEarningsScreen} />
             <RootStack.Screen name="ReportIssue" component={ReportIssueScreen} />
             <RootStack.Screen name="ReportSubmitted" component={ReportSubmittedScreen} />
             <RootStack.Screen name="EditProfile" component={EditProfileScreen} />
@@ -209,9 +225,11 @@ export function RootNavigator() {
   return (
     <AppStateProvider>
       <BookingProvider>
-        <RiderProfileProvider>
-          <RootRoutes />
-        </RiderProfileProvider>
+        <RiderProvider>
+          <RiderProfileProvider>
+            <RootRoutes />
+          </RiderProfileProvider>
+        </RiderProvider>
       </BookingProvider>
     </AppStateProvider>
   );

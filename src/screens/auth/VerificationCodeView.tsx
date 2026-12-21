@@ -14,8 +14,10 @@ import { validateOtp } from '@/utils/validation';
 interface VerificationCodeViewProps {
   title: string;
   subtitle: string;
+  devOtpHint?: string;
   onBackPress: () => void;
-  onVerified: (code: string) => void;
+  onVerified: (code: string) => void | Promise<void>;
+  onResend?: () => void | Promise<void>;
 }
 
 /**
@@ -24,12 +26,15 @@ interface VerificationCodeViewProps {
 export function VerificationCodeView({
   title,
   subtitle,
+  devOtpHint,
   onBackPress,
   onVerified,
+  onResend,
 }: VerificationCodeViewProps) {
   const { horizontalPadding, authMaxWidth, isVeryCompact } = useResponsiveLayout();
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(30);
   const [resentMessage, setResentMessage] = useState<string | null>(null);
 
@@ -41,20 +46,40 @@ export function VerificationCodeView({
     return () => clearInterval(timer);
   }, [secondsLeft]);
 
-  const handleVerify = () => {
+  const handleVerify = async () => {
+    if (submitting) return;
     const validationError = validateOtp(code, 4);
     if (validationError) {
       setError(validationError);
       return;
     }
     setError(null);
-    onVerified(code);
+    setSubmitting(true);
+    try {
+      await onVerified(code);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Verification failed. Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleResend = () => {
-    if (secondsLeft > 0) return;
-    setSecondsLeft(30);
-    setResentMessage('A new 4-digit verification code has been requested.');
+  const handleResend = async () => {
+    if (secondsLeft > 0 || submitting) return;
+    setError(null);
+    try {
+      if (onResend) {
+        await onResend();
+      }
+      setSecondsLeft(30);
+      setResentMessage('A new 4-digit verification code has been requested.');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to resend verification code.'
+      );
+    }
   };
 
   return (
@@ -82,6 +107,9 @@ export function VerificationCodeView({
             {title}
           </Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
+          {__DEV__ && devOtpHint ? (
+            <Text style={styles.resentInfo}>{`Dev OTP Code: ${devOtpHint}`}</Text>
+          ) : null}
 
           <View style={styles.otpWrap}>
             <OtpInput
@@ -119,8 +147,11 @@ export function VerificationCodeView({
           </View>
 
           <PrimaryButton
-            label="Verify"
-            onPress={handleVerify}
+            label={submitting ? 'Verifying...' : 'Verify'}
+            onPress={() => {
+              void handleVerify();
+            }}
+            disabled={submitting}
             style={styles.verifyButton}
             textStyle={styles.verifyButtonText}
           />
