@@ -17,6 +17,7 @@ interface VerificationCodeViewProps {
   otpLength?: number;
   initialCooldownSeconds?: number;
   devOtpHint?: string;
+  notice?: string;
   onBackPress: () => void;
   onVerified: (code: string) => void | Promise<void>;
   onResend?: () =>
@@ -26,7 +27,7 @@ interface VerificationCodeViewProps {
 }
 
 /**
- * Shared verification code screen supporting 4-digit Email/dev OTPs and 6-digit Twilio Verify SMS OTPs.
+ * Shared verification code screen supporting 4-digit dev/Email OTPs and 6-digit Firebase/Twilio SMS OTPs.
  */
 export function VerificationCodeView({
   title,
@@ -34,6 +35,7 @@ export function VerificationCodeView({
   otpLength = 4,
   initialCooldownSeconds = 30,
   devOtpHint,
+  notice,
   onBackPress,
   onVerified,
   onResend,
@@ -128,6 +130,7 @@ export function VerificationCodeView({
             {title}
           </Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
+          {notice ? <Text style={styles.resentInfo}>{notice}</Text> : null}
           {__DEV__ && devOtpHint ? (
             <Text style={styles.resentInfo}>{`Dev OTP Code: ${devOtpHint}`}</Text>
           ) : null}

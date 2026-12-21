@@ -185,6 +185,7 @@ export function LoginScreen({ navigation, route }: Props) {
         provider: cred.provider,
         role,
         idToken: cred.idToken,
+        firebaseIdToken: cred.firebaseIdToken,
         authorizationCode: cred.authorizationCode,
         email: cred.email,
         fullName: cred.fullName,

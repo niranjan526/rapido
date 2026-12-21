@@ -29,6 +29,7 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
     purpose = 'signup',
     devOtpHint: initialHint,
     otpLength: initialOtpLength,
+    notice: initialNotice,
     resendCooldownSeconds = 30,
     rememberMe,
   } = route.params;
@@ -37,7 +38,12 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
   const [devOtpHint, setDevOtpHint] = useState<string | undefined>(
     initialHint ?? pendingCustomerSignUp?.devSmsOtp
   );
-  const [otpLength, setOtpLength] = useState<number>(initialOtpLength ?? 4);
+  const [otpLength, setOtpLength] = useState<number>(
+    initialOtpLength ?? pendingCustomerSignUp?.smsOtpLength ?? 4
+  );
+  const [notice, setNotice] = useState<string | undefined>(
+    initialNotice ?? pendingCustomerSignUp?.smsNotice
+  );
 
   return (
     <VerificationCodeView
@@ -46,6 +52,7 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
       otpLength={otpLength}
       initialCooldownSeconds={resendCooldownSeconds}
       devOtpHint={devOtpHint}
+      notice={notice}
       onBackPress={() => navigation.goBack()}
       onResend={async () => {
         const res = await resendAuthOtp({
@@ -54,14 +61,22 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
           channel: 'sms',
           purpose,
         });
-        if (res.devOtpCode) {
-          setDevOtpHint(res.devOtpCode);
+        if (res.otpLength) {
+          setOtpLength(res.otpLength);
         }
-        if (res.codeLength) {
-          setOtpLength(res.codeLength);
+        if (res.notice !== undefined) {
+          setNotice(res.notice);
+        }
+        if (res.devOtpCode !== undefined) {
+          setDevOtpHint(res.devOtpCode);
+        } else if (res.otpLength === 6) {
+          setDevOtpHint(undefined);
+        }
+        if (res.codeLength ?? res.otpLength) {
+          setOtpLength(res.codeLength ?? res.otpLength ?? 4);
         }
         return {
-          otpLength: res.codeLength,
+          otpLength: res.codeLength ?? res.otpLength,
           resendCooldownSeconds: res.resendCooldownSeconds,
         };
       }}

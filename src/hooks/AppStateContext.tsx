@@ -5,6 +5,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
@@ -25,6 +26,12 @@ import {
   type CustomerSignupResponse,
   normalizeDigitsPhone,
 } from '@/services/authApi';
+import {
+  confirmFirebasePhoneOtp,
+  hasPendingFirebasePhoneConfirmation,
+  isFirebasePhoneAuthWebAvailable,
+  sendFirebasePhoneOtp,
+} from '@/services/firebasePhoneAuth';
 import {
   BackendNotConfiguredError,
   type RideOtpDetails,
@@ -101,6 +108,8 @@ export interface PendingCustomerSignUp {
   fullName: string;
   phone: string;
   devSmsOtp?: string;
+  smsOtpLength?: number;
+  smsNotice?: string;
   rememberMe?: boolean;
 }
 
@@ -157,8 +166,10 @@ interface AppStateValue {
     purpose?: 'signup' | 'login' | 'reset';
   }) => Promise<{
     devOtpCode?: string;
+    otpLength?: number;
     codeLength?: number;
     resendCooldownSeconds?: number;
+    notice?: string;
   }>;
   signInCustomer: (payload: {
     identifier: string;
@@ -175,6 +186,7 @@ interface AppStateValue {
     provider: 'google' | 'apple';
     role: 'customer' | 'captain';
     idToken: string;
+    firebaseIdToken?: string;
     authorizationCode?: string;
     email?: string;
     fullName?: string;
@@ -319,6 +331,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [appRole, setAppRole] = useState<'customer' | 'captain'>('customer');
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState<string | null>(null);
+  const latestAuthTokensRef = useRef<{
+    accessToken: string | null;
+    refreshToken: string | null;
+  }>({ accessToken: null, refreshToken: null });
   const [pendingCustomerSignUp, setPendingCustomerSignUp] =
     useState<PendingCustomerSignUp | null>(null);
   const [user, setUser] = useState<CustomerUser>(INITIAL_CUSTOMER_USER);
@@ -607,17 +623,105 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         phone: formattedPhone,
       });
 
+      let smsOtpLength: number = res.verification?.sms?.codeLength ?? 4;
+      let devSmsOtp = res.verification?.sms?.devOtpCode;
+      let smsNotice: string | undefined;
+
+      if (isFirebasePhoneAuthWebAvailable()) {
+        const fbRes = await sendFirebasePhoneOtp(cleanPhone, countryCode);
+        if (fbRes.sent) {
+          smsOtpLength = 6;
+          devSmsOtp = undefined;
+          smsNotice = `6-digit SMS OTP sent via Firebase to ${fbRes.e164Phone}.`;
+        } else {
+          smsNotice =
+            'Firebase Phone Auth did not send SMS for this number (add it under Authentication > Phone > Phone numbers for testing on Spark, or upgrade to Blaze). Using backend OTP fallback.';
+        }
+      }
+
       const nextUser = mapBackendUser(res.user);
       setUser(nextUser);
       setPendingCustomerSignUp({
         fullName: nextUser.fullName,
         phone: `${countryCode} ${cleanPhone}`,
-        devSmsOtp: res.verification?.sms?.devOtpCode,
+        devSmsOtp,
+        smsOtpLength,
+        smsNotice,
         rememberMe: true,
       });
 
-      return res;
+      return {
+        ...res,
+        verification: res.verification
+          ? {
+              ...res.verification,
+              sms: res.verification.sms
+                ? {
+                    ...res.verification.sms,
+                    devOtpCode: devSmsOtp,
+                    codeLength: smsOtpLength,
+                  }
+                : res.verification.sms,
+            }
+          : res.verification,
+      };
     };
+
+  const applyVerifiedCustomerOtpSession = async (
+    scope: 'customer' | 'captain',
+    res: {
+      verified: boolean;
+      user?: AuthUserDto;
+      accessToken?: string;
+      refreshToken?: string;
+    },
+    rememberMe?: boolean
+  ) => {
+    if (res.accessToken) {
+      latestAuthTokensRef.current = {
+        accessToken: res.accessToken,
+        refreshToken: res.refreshToken ?? null,
+      };
+    }
+    if (
+      scope !== 'customer' ||
+      !res.verified ||
+      !res.accessToken ||
+      !res.refreshToken ||
+      !res.user
+    ) {
+      if (res.accessToken) {
+        setBackendAuthToken(res.accessToken);
+        setAccessToken(res.accessToken);
+        setRefreshToken(res.refreshToken ?? null);
+      }
+      if (res.user) {
+        setUser(mapBackendUser(res.user));
+      }
+      return;
+    }
+
+    const nextUser = mapBackendUser(res.user);
+    const shouldPersist =
+      rememberMe ?? pendingCustomerSignUp?.rememberMe ?? true;
+    setBackendAuthToken(res.accessToken);
+    setUser(nextUser);
+    setAppRole('customer');
+    setAccessToken(res.accessToken);
+    setRefreshToken(res.refreshToken);
+    setPendingCustomerSignUp(null);
+    setIsAuthenticated(true);
+    if (shouldPersist) {
+      await persistSession(nextUser, 'customer', res.accessToken, res.refreshToken);
+    } else {
+      try {
+        await AsyncStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
+      } catch {
+        // Ignore storage cleanup errors after clearing in-memory auth state.
+      }
+    }
+    void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
+  };
 
   const requestCustomerLoginOtp: AppStateValue['requestCustomerLoginOtp'] =
     async ({ countryCode, phone, rememberMe = true }) => {
@@ -627,17 +731,36 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       const res = await authApi.requestCustomerLoginOtp({
         phone: requestPhone,
       });
+
+      let codeLength = res.verification?.codeLength;
+      let devOtpCode = res.verification?.devOtpCode;
+      let smsNotice: string | undefined;
+
+      if (isFirebasePhoneAuthWebAvailable()) {
+        const fbRes = await sendFirebasePhoneOtp(cleanPhone, countryCode);
+        if (fbRes.sent) {
+          codeLength = 6;
+          devOtpCode = undefined;
+          smsNotice = `6-digit SMS OTP sent via Firebase to ${fbRes.e164Phone}.`;
+        } else {
+          smsNotice =
+            'Firebase Phone Auth did not send SMS for this number (add it under Authentication > Phone > Phone numbers for testing on Spark, or upgrade to Blaze). Using backend OTP fallback.';
+        }
+      }
+
       setPendingCustomerSignUp({
         fullName: user.fullName,
         phone: `${countryCode} ${cleanPhone}`,
-        devSmsOtp: res.verification?.devOtpCode,
+        devSmsOtp: devOtpCode,
+        smsOtpLength: codeLength,
+        smsNotice,
         rememberMe,
       });
       return {
         phone: res.phone,
         purpose: res.purpose,
-        devOtpCode: res.verification?.devOtpCode,
-        codeLength: res.verification?.codeLength,
+        devOtpCode,
+        codeLength,
         resendCooldownSeconds: res.verification?.resendCooldownSeconds,
       };
     };
@@ -650,6 +773,21 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     purpose = 'signup',
     rememberMe,
   }) => {
+    if (channel === 'sms' && hasPendingFirebasePhoneConfirmation(target)) {
+      const confirmed = await confirmFirebasePhoneOtp(target, code);
+      const res = await authApi.verifyFirebasePhoneOtp({
+        scope,
+        firebaseIdToken: confirmed.firebaseIdToken,
+        phone: normalizeDigitsPhone('+91', target),
+        purpose,
+      });
+      await applyVerifiedCustomerOtpSession(scope, res, rememberMe);
+      return {
+        verified: res.verified,
+        signupCompleted: res.verificationStatus?.signupCompleted,
+      };
+    }
+
     const compact = target.trim().replace(/[\s-]/g, '');
     const normalizedTarget =
       channel === 'sms'
@@ -664,41 +802,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       channel,
       purpose,
     });
-
-    if (
-      scope === 'customer' &&
-      res.verified &&
-      res.accessToken &&
-      res.refreshToken &&
-      res.user
-    ) {
-      const nextUser = mapBackendUser(res.user);
-      const shouldPersist =
-        rememberMe ?? pendingCustomerSignUp?.rememberMe ?? true;
-      setBackendAuthToken(res.accessToken);
-      setUser(nextUser);
-      setAppRole('customer');
-      setAccessToken(res.accessToken);
-      setRefreshToken(res.refreshToken);
-      setPendingCustomerSignUp(null);
-      setIsAuthenticated(true);
-      if (shouldPersist) {
-        await persistSession(
-          nextUser,
-          'customer',
-          res.accessToken,
-          res.refreshToken
-        );
-      } else {
-        try {
-          await AsyncStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
-        } catch {
-          // Ignore storage cleanup errors after clearing in-memory auth state.
-        }
-      }
-      void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
-    }
-
+    await applyVerifiedCustomerOtpSession(scope, res, rememberMe);
     return {
       verified: res.verified,
       signupCompleted: res.verificationStatus?.signupCompleted,
@@ -711,6 +815,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     channel,
     purpose = 'signup',
   }) => {
+    if (channel === 'sms' && isFirebasePhoneAuthWebAvailable()) {
+      const fbRes = await sendFirebasePhoneOtp(target);
+      if (fbRes.sent) {
+        return {
+          devOtpCode: undefined,
+          otpLength: 6,
+          codeLength: 6,
+          notice: `6-digit SMS OTP re-sent via Firebase to ${fbRes.e164Phone}.`,
+        };
+      }
+    }
+
     const normalizedTarget =
       channel === 'sms' ? normalizeDigitsPhone('+91', target) : target.trim().toLowerCase();
     const res = await authApi.sendOtp({
@@ -721,26 +837,39 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     });
     return {
       devOtpCode: res.devOtpCode,
+      otpLength: res.codeLength ?? 4,
       codeLength: res.codeLength,
       resendCooldownSeconds: res.resendCooldownSeconds,
+      notice: undefined,
     };
   };
 
   const signInWithOAuth: AppStateValue['signInWithOAuth'] = async (payload) => {
-    const res = await authApi.oauthSignIn({
-      scope: payload.role,
-      provider: payload.provider,
-      idToken: payload.idToken,
-      authorizationCode: payload.authorizationCode,
-      email: payload.email,
-      fullName: payload.fullName,
-      firstName: payload.firstName,
-      lastName: payload.lastName,
-      avatarUrl: payload.avatarUrl,
-      phone: payload.phone,
-    });
+    const res = payload.firebaseIdToken
+      ? await authApi.firebaseOAuthSignIn({
+          scope: payload.role,
+          firebaseIdToken: payload.firebaseIdToken,
+          phone: payload.phone,
+          fullName: payload.fullName,
+        })
+      : await authApi.oauthSignIn({
+          scope: payload.role,
+          provider: payload.provider,
+          idToken: payload.idToken,
+          authorizationCode: payload.authorizationCode,
+          email: payload.email,
+          fullName: payload.fullName,
+          firstName: payload.firstName,
+          lastName: payload.lastName,
+          avatarUrl: payload.avatarUrl,
+          phone: payload.phone,
+        });
 
     const nextUser = mapBackendUser(res.user);
+    latestAuthTokensRef.current = {
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken ?? null,
+    };
     setBackendAuthToken(res.accessToken);
     setUser(nextUser);
     setAppRole(payload.role);
@@ -851,12 +980,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       phone: mergedPhone || INITIAL_CUSTOMER_USER.phone,
     };
 
-    setBackendAuthToken(accessToken);
+    const effectiveAccessToken = latestAuthTokensRef.current.accessToken ?? accessToken;
+    const effectiveRefreshToken = latestAuthTokensRef.current.refreshToken ?? refreshToken;
+
+    setBackendAuthToken(effectiveAccessToken);
     setUser(nextUser);
     setAppRole('customer');
     setPendingCustomerSignUp(null);
     setIsAuthenticated(true);
-    await persistSession(nextUser, 'customer', accessToken, refreshToken);
+    await persistSession(nextUser, 'customer', effectiveAccessToken, effectiveRefreshToken);
     void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
   };
 
@@ -874,6 +1006,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Clear local session cleanly even if backend is unreachable.
     }
+    latestAuthTokensRef.current = { accessToken: null, refreshToken: null };
     setBackendAuthToken(null);
     setIsAuthenticated(false);
     setAppRole('customer');

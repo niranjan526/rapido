@@ -47,6 +47,7 @@ export interface ChannelOtpDraft {
   otpCode: string;
   verificationToken?: string;
   cooldownUntilMs: number | null;
+  otpLength?: 4 | 6;
 }
 
 export interface RiderVerificationState {
