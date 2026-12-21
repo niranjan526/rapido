@@ -3,6 +3,8 @@ import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import {
   appleOAuthSchema,
+  firebaseOAuthSchema,
+  firebasePhoneVerifySchema,
   googleOAuthSchema,
   loginSchema,
   oauthSchema,
@@ -96,6 +98,24 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const result = await authService.verifySignupOtps(req.body);
     res.json(result);
+  })
+);
+
+authRouter.post(
+  '/firebase/phone/verify',
+  validateBody(firebasePhoneVerifySchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.verifyFirebasePhoneOtp(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/firebase/oauth',
+  validateBody(firebaseOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.firebaseOAuthSignIn(req.body);
+    res.status(result.isNewUser ? 201 : 200).json(result);
   })
 );
 

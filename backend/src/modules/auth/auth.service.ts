@@ -20,6 +20,7 @@ import {
   TooManyRequestsError,
   UnauthorizedError,
 } from '../../utils/errors.js';
+import { verifyFirebaseIdToken } from '../../utils/firebaseAuth.js';
 import { verifyOAuthIdToken, type OAuthProvider } from '../../utils/oauth.js';
 
 interface UserRow {
@@ -31,6 +32,7 @@ interface UserRow {
   auth_provider: string;
   google_id: string | null;
   apple_id: string | null;
+  firebase_uid: string | null;
   role_default: AppRole;
   is_phone_verified: boolean;
   is_email_verified: boolean;
@@ -38,6 +40,24 @@ interface UserRow {
   emergency_contact_phone: string | null;
   customer_rating: string;
   total_rides: number;
+}
+
+function normalizePhoneVariants(raw?: string | null): string[] {
+  if (!raw) return [];
+  const cleaned = raw.trim().replace(/[\s-]/g, '');
+  const digits = cleaned.replace(/\D/g, '');
+  const variants = new Set<string>([cleaned]);
+  if (digits) {
+    variants.add(digits);
+    if (digits.startsWith('91') && digits.length === 12) {
+      variants.add(digits.slice(2));
+      variants.add(`+${digits}`);
+    } else if (digits.length === 10) {
+      variants.add(`+91${digits}`);
+      variants.add(`91${digits}`);
+    }
+  }
+  return Array.from(variants);
 }
 
 function toCustomerUserDto(row: UserRow) {
@@ -521,6 +541,191 @@ export async function verifySignupOtps(input: {
   return {
     verified: true,
     verificationStatus,
+  };
+}
+
+export async function verifyFirebasePhoneOtp(input: {
+  firebaseIdToken: string;
+  phone?: string;
+  email?: string;
+  purpose?: 'signup' | 'login' | 'reset';
+}) {
+  const fb = await verifyFirebaseIdToken(input.firebaseIdToken, {
+    phoneHint: input.phone,
+    emailHint: input.email,
+  });
+
+  if (!fb.phoneNumber) {
+    throw new BadRequestError(
+      'Firebase token does not contain a verified phone number.',
+      undefined,
+      'FIREBASE_PHONE_MISSING'
+    );
+  }
+
+  const fbPhoneVariants = normalizePhoneVariants(fb.phoneNumber);
+  if (input.phone) {
+    const reqVariants = normalizePhoneVariants(input.phone);
+    const matches = reqVariants.some((v) => fbPhoneVariants.includes(v));
+    if (!matches) {
+      throw new BadRequestError(
+        'Verified Firebase phone number does not match the signup phone number.',
+        undefined,
+        'FIREBASE_PHONE_MISMATCH'
+      );
+    }
+  }
+
+  const targetEmail = (fb.email ?? input.email)?.trim().toLowerCase();
+  const placeholders = fbPhoneVariants.map((_, i) => `$${i + 2}`).join(', ');
+  let updatedUserRes = await query<UserRow>(
+    `UPDATE users
+     SET is_phone_verified = TRUE,
+         firebase_uid = COALESCE(firebase_uid, $1),
+         updated_at = NOW()
+     WHERE phone IN (${placeholders})
+     RETURNING *`,
+    [fb.uid, ...fbPhoneVariants]
+  );
+
+  if (updatedUserRes.rowCount === 0 && targetEmail) {
+    const storedPhone = fbPhoneVariants.find((v) => /^\d{10}$/.test(v)) ?? fb.phoneNumber;
+    updatedUserRes = await query<UserRow>(
+      `UPDATE users
+       SET is_phone_verified = TRUE,
+           phone = COALESCE(phone, $2),
+           firebase_uid = COALESCE(firebase_uid, $1),
+           updated_at = NOW()
+       WHERE LOWER(email) = $3
+       RETURNING *`,
+      [fb.uid, storedPhone, targetEmail]
+    );
+  }
+
+  const user = updatedUserRes.rows[0];
+  const isPhoneVerified = user?.is_phone_verified ?? true;
+  const isEmailVerified = user?.is_email_verified ?? false;
+
+  return {
+    verified: true,
+    provider: 'firebase',
+    firebaseUid: fb.uid,
+    phoneNumber: fb.phoneNumber,
+    verificationStatus: {
+      isPhoneVerified,
+      isEmailVerified,
+      signupCompleted: isPhoneVerified && isEmailVerified,
+    },
+  };
+}
+
+export async function firebaseOAuthSignIn(input: {
+  firebaseIdToken: string;
+  phone?: string;
+  fullName?: string;
+  role: AppRole;
+}) {
+  const fb = await verifyFirebaseIdToken(input.firebaseIdToken, {
+    phoneHint: input.phone,
+    fullNameHint: input.fullName,
+  });
+
+  let user: UserRow | undefined;
+  const byUid = await query<UserRow>('SELECT * FROM users WHERE firebase_uid = $1', [fb.uid]);
+  user = byUid.rows[0];
+
+  if (!user && fb.email) {
+    const byEmail = await query<UserRow>('SELECT * FROM users WHERE LOWER(email) = $1', [fb.email]);
+    user = byEmail.rows[0];
+  }
+
+  if (!user && fb.phoneNumber) {
+    const variants = normalizePhoneVariants(fb.phoneNumber);
+    const placeholders = variants.map((_, i) => `$${i + 1}`).join(', ');
+    const byPhone = await query<UserRow>(
+      `SELECT * FROM users WHERE phone IN (${placeholders})`,
+      variants
+    );
+    user = byPhone.rows[0];
+  }
+
+  let isNewUser = false;
+  if (user) {
+    const phoneDigits = normalizePhoneVariants(fb.phoneNumber ?? input.phone).find((v) =>
+      /^\d{10}$/.test(v)
+    );
+    const upd = await query<UserRow>(
+      `UPDATE users SET
+         firebase_uid = COALESCE(firebase_uid, $1),
+         is_email_verified = is_email_verified OR $2,
+         is_phone_verified = is_phone_verified OR $3,
+         phone = COALESCE(phone, $4),
+         avatar_url = COALESCE(avatar_url, $5),
+         updated_at = NOW()
+       WHERE id = $6
+       RETURNING *`,
+      [
+        fb.uid,
+        fb.emailVerified,
+        Boolean(fb.phoneNumber),
+        phoneDigits ?? null,
+        fb.avatarUrl ?? null,
+        user.id,
+      ]
+    );
+    user = upd.rows[0];
+  } else {
+    isNewUser = true;
+    const userId = generatePrefixedId('usr');
+    const resolvedEmail =
+      fb.email ?? `${fb.uid.replace(/[^a-zA-Z0-9_-]/g, '')}@phone.firebase.ultrarapido.in`;
+    const phoneDigits =
+      normalizePhoneVariants(fb.phoneNumber ?? input.phone).find((v) => /^\d{10}$/.test(v)) ??
+      fb.phoneNumber ??
+      null;
+    const resolvedName = fb.fullName ?? input.fullName ?? 'Ultra Rapido User';
+
+    user = await withTransaction(async (client) => {
+      const inserted = await client.query<UserRow>(
+        `INSERT INTO users (
+          id, full_name, email, phone, password_hash, auth_provider, firebase_uid,
+          role_default, is_email_verified, is_phone_verified, avatar_url
+        ) VALUES ($1, $2, $3, $4, NULL, 'firebase', $5, $6, $7, $8, $9)
+        RETURNING *`,
+        [
+          userId,
+          resolvedName,
+          resolvedEmail,
+          phoneDigits,
+          fb.uid,
+          input.role,
+          fb.emailVerified,
+          Boolean(fb.phoneNumber),
+          fb.avatarUrl ?? null,
+        ]
+      );
+      await client.query('INSERT INTO user_settings (user_id) VALUES ($1)', [userId]);
+      await client.query(
+        `INSERT INTO wallet_accounts (id, user_id, account_scope, balance_inr)
+         VALUES ($1, $2, 'customer', 0)`,
+        [generatePrefixedId('wal'), userId]
+      );
+      await client.query(
+        `INSERT INTO payment_methods (id, user_id, method_type, label, subtitle, is_default)
+         VALUES ($1, $2, 'cash', 'Cash', 'Pay directly to captain after ride', TRUE)`,
+        [generatePrefixedId('pm'), userId]
+      );
+      return inserted.rows[0];
+    });
+  }
+
+  const tokens = await issueTokens(user, input.role);
+  return {
+    isNewUser,
+    provider: 'firebase' as const,
+    user: toCustomerUserDto(user),
+    requiresPhoneVerification: !user.is_phone_verified,
+    ...tokens,
   };
 }
 

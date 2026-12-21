@@ -178,6 +178,72 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(appleProfile.status).toBe(200);
   });
 
+  it('supports Firebase Phone OTP verification and Firebase OAuth login for customer signup', async () => {
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Firebase Customer',
+      email: 'fb.customer@example.com',
+      phone: '9888123456',
+      password: 'password123',
+      role: 'customer',
+    });
+    expect(reg.status).toBe(201);
+
+    // Mismatched phone in Firebase token fails with 400 FIREBASE_PHONE_MISMATCH
+    const mismatchRes = await request(app).post('/api/v1/auth/firebase/phone/verify').send({
+      firebaseIdToken: 'dev-firebase:fb-uid-100|phone=+919999000011',
+      phone: '9888123456',
+      purpose: 'signup',
+    });
+    expect(mismatchRes.status).toBe(400);
+    expect(mismatchRes.body.error.code).toBe('FIREBASE_PHONE_MISMATCH');
+
+    // Matching E.164 phone in Firebase token marks phone verified
+    const fbPhoneRes = await request(app).post('/api/v1/auth/firebase/phone/verify').send({
+      firebaseIdToken: 'dev-firebase:fb-uid-101|phone=+919888123456',
+      phone: '9888123456',
+      purpose: 'signup',
+    });
+    expect(fbPhoneRes.status).toBe(200);
+    expect(fbPhoneRes.body.verified).toBe(true);
+    expect(fbPhoneRes.body.verificationStatus.isPhoneVerified).toBe(true);
+
+    // Verify email OTP to unlock login
+    const emailOtpRes = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: 'fb.customer@example.com',
+      code: reg.body.verification.email.devOtpCode,
+      channel: 'email',
+      purpose: 'signup',
+    });
+    expect(emailOtpRes.status).toBe(200);
+    expect(emailOtpRes.body.verificationStatus.signupCompleted).toBe(true);
+
+    const loginRes = await request(app).post('/api/v1/auth/login').send({
+      identifier: '9888123456',
+      password: 'password123',
+      role: 'customer',
+    });
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.user.isPhoneVerified).toBe(true);
+
+    // Firebase OAuth sign-up & repeat sign-in
+    const fbOAuth1 = await request(app).post('/api/v1/auth/firebase/oauth').send({
+      firebaseIdToken: 'dev-firebase:fb-oauth-200|email=fb.google@example.com',
+      fullName: 'Firebase Google User',
+      role: 'customer',
+    });
+    expect(fbOAuth1.status).toBe(201);
+    expect(fbOAuth1.body.isNewUser).toBe(true);
+    expect(fbOAuth1.body.provider).toBe('firebase');
+
+    const fbOAuth2 = await request(app).post('/api/v1/auth/firebase/oauth').send({
+      firebaseIdToken: 'dev-firebase:fb-oauth-200|email=fb.google@example.com',
+      role: 'customer',
+    });
+    expect(fbOAuth2.status).toBe(200);
+    expect(fbOAuth2.body.isNewUser).toBe(false);
+    expect(fbOAuth2.body.user.id).toBe(fbOAuth1.body.user.id);
+  });
+
   it('manages saved places & safe places lookup, calculates quotes, books ride, changes drop, and rates trip', async () => {
     const placeCreate = await request(app)
       .post('/api/v1/places/saved')

@@ -88,3 +88,27 @@ export const passwordResetConfirmSchema = z.object({
 export const refreshTokenSchema = z.object({
   refreshToken: z.string().min(16, 'Refresh token is required.'),
 });
+
+export const firebasePhoneVerifySchema = z.object({
+  firebaseIdToken: z.string().min(6, 'Firebase ID token is required.'),
+  phone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[\s-]/g, ''))
+    .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
+    .optional(),
+  email: z.string().trim().email().toLowerCase().optional(),
+  purpose: z.enum(['signup', 'login', 'reset']).default('signup'),
+});
+
+export const firebaseOAuthSchema = z.object({
+  firebaseIdToken: z.string().min(6, 'Firebase ID token is required.'),
+  phone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[\s-]/g, ''))
+    .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
+    .optional(),
+  fullName: z.string().trim().min(1).optional(),
+  role: z.enum(['customer', 'captain']).default('customer'),
+});
