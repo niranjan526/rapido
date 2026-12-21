@@ -29,17 +29,22 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
     scope = 'customer',
     purpose = 'signup',
     devOtpHint: initialHint,
+    otpLength: initialOtpLength,
+    resendCooldownSeconds = 30,
   } = route.params;
   const { completeCustomerSignUp, pendingCustomerSignUp, resendAuthOtp, verifyAuthOtp } =
     useAppState();
   const [devOtpHint, setDevOtpHint] = useState<string | undefined>(
     initialHint ?? pendingCustomerSignUp?.devSmsOtp
   );
+  const [otpLength, setOtpLength] = useState<number>(initialOtpLength ?? 4);
 
   return (
     <VerificationCodeView
       title="Verify Phone"
-      subtitle={`Enter the 4-digit code sent to ${maskPhone(phone)}`}
+      subtitle={`Enter the ${otpLength}-digit SMS code sent to ${maskPhone(phone)}`}
+      otpLength={otpLength}
+      initialCooldownSeconds={resendCooldownSeconds}
       devOtpHint={devOtpHint}
       onBackPress={() => navigation.goBack()}
       onResend={async () => {
@@ -52,6 +57,13 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
         if (res.devOtpCode) {
           setDevOtpHint(res.devOtpCode);
         }
+        if (res.codeLength) {
+          setOtpLength(res.codeLength);
+        }
+        return {
+          otpLength: res.codeLength,
+          resendCooldownSeconds: res.resendCooldownSeconds,
+        };
       }}
       onVerified={async (code) => {
         await verifyAuthOtp({

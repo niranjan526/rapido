@@ -88,13 +88,19 @@ export function LoginScreen({ navigation, route }: Props) {
             target: pendingPhone,
             channel: 'sms',
             purpose: 'signup',
-          }).catch(() => ({ devOtpCode: undefined }));
+          }).catch(() => ({
+            devOtpCode: undefined,
+            codeLength: undefined,
+            resendCooldownSeconds: undefined,
+          }));
           navigation.navigate('MobileVerification', {
             phone: pendingPhone,
             email: pendingEmail || undefined,
             scope: role,
             purpose: 'signup',
             devOtpHint: otp.devOtpCode,
+            otpLength: otp.codeLength,
+            resendCooldownSeconds: otp.resendCooldownSeconds,
             nextRoute: pendingChannels.includes('email') ? 'EmailVerification' : 'Login',
           });
           return;

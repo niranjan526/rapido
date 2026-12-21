@@ -26,7 +26,21 @@ export interface OtpChallengeDto {
   channel: 'sms' | 'email';
   target: string;
   expiresAtIso: string;
+  delivered?: boolean;
+  provider?: string;
+  codeLength?: number;
+  resendCooldownSeconds?: number;
   devOtpCode?: string;
+}
+
+export interface OtpStatusDto {
+  channel: 'sms' | 'email';
+  hasActiveChallenge: boolean;
+  verified: boolean;
+  expired: boolean;
+  expiresAtIso?: string;
+  resendAvailableInSeconds: number;
+  codeLength: number;
 }
 
 export interface AuthVerificationStatusDto {
@@ -350,10 +364,34 @@ export const authApi = {
     });
   },
 
+  async getOtpStatus(payload: {
+    scope: AuthScope;
+    target: string;
+    channel: 'sms' | 'email';
+    purpose: 'signup' | 'login' | 'reset';
+  }): Promise<OtpStatusDto> {
+    if (payload.scope === 'captain') assertDriverApiConfigured();
+    const qs = new URLSearchParams({
+      target: payload.target,
+      channel: payload.channel,
+      purpose: payload.purpose,
+    }).toString();
+    return requestJson<OtpStatusDto>(`${CUSTOMER_API_BASE_URL}/auth/otp/status?${qs}`, {
+      method: 'GET',
+    });
+  },
+
   async requestPasswordReset(payload: {
     scope: AuthScope;
     target: string;
-  }): Promise<{ sent: boolean; channel: 'sms' | 'email'; message: string; devOtpCode?: string }> {
+  }): Promise<{
+    sent: boolean;
+    channel: 'sms' | 'email';
+    message: string;
+    codeLength?: number;
+    resendCooldownSeconds?: number;
+    devOtpCode?: string;
+  }> {
     if (payload.scope === 'captain') assertDriverApiConfigured();
     const endpoint =
       payload.scope === 'captain'

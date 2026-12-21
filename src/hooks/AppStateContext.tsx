@@ -145,7 +145,11 @@ interface AppStateValue {
     target: string;
     channel: 'sms' | 'email';
     purpose?: 'signup' | 'login' | 'reset';
-  }) => Promise<{ devOtpCode?: string }>;
+  }) => Promise<{
+    devOtpCode?: string;
+    codeLength?: number;
+    resendCooldownSeconds?: number;
+  }>;
   signInCustomer: (payload: {
     identifier: string;
     password?: string;
@@ -645,7 +649,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       channel,
       purpose,
     });
-    return { devOtpCode: res.devOtpCode };
+    return {
+      devOtpCode: res.devOtpCode,
+      codeLength: res.codeLength,
+      resendCooldownSeconds: res.resendCooldownSeconds,
+    };
   };
 
   const signInWithOAuth: AppStateValue['signInWithOAuth'] = async (payload) => {
