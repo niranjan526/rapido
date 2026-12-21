@@ -26,6 +26,12 @@ import { AuthBrandLockup, GoogleIcon } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
 type RoleMode = 'customer' | 'captain';
+type CustomerLoginMethod = 'password' | 'otp';
+
+const CUSTOMER_METHOD_OPTIONS = [
+  { key: 'password', label: 'Email / Password' },
+  { key: 'otp', label: 'Phone OTP' },
+] as const;
 
 const COUNTRY_CODES = [
   { code: '+91', iso: 'IN', label: 'India' },
@@ -46,11 +52,13 @@ const ROLE_OPTIONS = [
 export function LoginScreen({ navigation, route }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
     useResponsiveLayout();
-  const { resendAuthOtp, requestCustomerLoginOtp, signInRider, signInWithOAuth } = useAppState();
+  const { resendAuthOtp, requestCustomerLoginOtp, signInCustomer, signInRider, signInWithOAuth } = useAppState();
   const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
   const [role, setRole] = useState<RoleMode>(
     route.params?.role === 'captain' ? 'captain' : 'customer'
   );
+  const [customerLoginMethod, setCustomerLoginMethod] =
+    useState<CustomerLoginMethod>('password');
   const [countryCode, setCountryCode] = useState<(typeof COUNTRY_CODES)[number]>(
     COUNTRY_CODES[0]
   );
@@ -74,8 +82,8 @@ export function LoginScreen({ navigation, route }: Props) {
   const handleLogin = async () => {
     if (submitting) return;
 
-    // Customer login is strictly Phone Number + SMS OTP
-    if (role === 'customer') {
+    // Customer supports Phone OTP mode OR Email/Phone + Password mode
+    if (role === 'customer' && customerLoginMethod === 'otp') {
       const phoneError = validatePhone(customerPhone, countryCode.code);
       if (phoneError) {
         setErrors({ phone: phoneError, notice: null });
@@ -113,7 +121,7 @@ export function LoginScreen({ navigation, route }: Props) {
       return;
     }
 
-    // Rider Captain login flow preserved unchanged
+    // Customer Email/Phone + Password or Rider Captain login
     const identifierError = validatePhoneOrEmail(identifier);
     const passwordError = validatePassword(password);
 
@@ -131,7 +139,11 @@ export function LoginScreen({ navigation, route }: Props) {
     };
 
     try {
-      await signInRider(payload);
+      if (role === 'captain') {
+        await signInRider(payload);
+      } else {
+        await signInCustomer({ ...payload, role: 'customer' });
+      }
     } catch (err) {
       if (err instanceof ApiRequestError && err.code === 'SIGNUP_OTP_VERIFICATION_REQUIRED') {
         const pendingChannels = Array.isArray(err.details?.pendingChannels)
@@ -139,10 +151,12 @@ export function LoginScreen({ navigation, route }: Props) {
           : [];
         const pendingPhone =
           typeof err.details?.phone === 'string' ? err.details.phone : '';
+        const pendingEmail =
+          typeof err.details?.email === 'string' ? err.details.email : '';
 
         if (pendingChannels.includes('sms') && pendingPhone) {
           const otp = await resendAuthOtp({
-            scope: 'captain',
+            scope: role,
             target: pendingPhone,
             channel: 'sms',
             purpose: 'signup',
@@ -153,11 +167,29 @@ export function LoginScreen({ navigation, route }: Props) {
           }));
           navigation.navigate('MobileVerification', {
             phone: pendingPhone,
-            scope: 'captain',
+            email: pendingEmail || undefined,
+            scope: role,
             purpose: 'signup',
             devOtpHint: otp.devOtpCode,
             otpLength: otp.codeLength,
             resendCooldownSeconds: otp.resendCooldownSeconds,
+            nextRoute: pendingChannels.includes('email') ? 'EmailVerification' : 'Login',
+          });
+          return;
+        }
+        if (pendingChannels.includes('email') && pendingEmail) {
+          const otp = await resendAuthOtp({
+            scope: role,
+            target: pendingEmail,
+            channel: 'email',
+            purpose: 'signup',
+          }).catch(() => ({ devOtpCode: undefined }));
+          navigation.navigate('EmailVerification', {
+            email: pendingEmail,
+            phone: pendingPhone || undefined,
+            scope: role,
+            purpose: 'signup',
+            devOtpHint: otp.devOtpCode,
             nextRoute: 'Login',
           });
           return;
@@ -280,8 +312,20 @@ export function LoginScreen({ navigation, route }: Props) {
             </View>
           ) : null}
 
+          {role === 'customer' ? (
+            <SegmentedToggle
+              options={CUSTOMER_METHOD_OPTIONS}
+              selectedKey={customerLoginMethod}
+              onSelect={(nextMethod) => {
+                setCustomerLoginMethod(nextMethod);
+                setErrors({});
+              }}
+              style={styles.methodToggle}
+            />
+          ) : null}
+
           <View style={styles.inputsStack}>
-            {role === 'customer' ? (
+            {role === 'customer' && customerLoginMethod === 'otp' ? (
               <View>
                 <Text style={styles.fieldLabel}>Phone Number</Text>
                 <View
@@ -402,7 +446,7 @@ export function LoginScreen({ navigation, route }: Props) {
               <Text style={styles.rememberText}>Remember me</Text>
             </Pressable>
 
-            {role === 'captain' ? (
+            {role === 'captain' || customerLoginMethod === 'password' ? (
               <Pressable
                 onPress={() => navigation.navigate('ResetPassword', { role })}
                 hitSlop={8}
@@ -414,7 +458,7 @@ export function LoginScreen({ navigation, route }: Props) {
 
           <PrimaryButton
             label={
-              role === 'customer'
+              role === 'customer' && customerLoginMethod === 'otp'
                 ? submitting
                   ? 'Sending OTP...'
                   : 'Send OTP'
@@ -435,44 +479,40 @@ export function LoginScreen({ navigation, route }: Props) {
         </View>
 
         <View style={styles.bottomArea}>
-          {role === 'captain' ? (
-            <>
-              <View style={styles.dividerRow}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>OR LOGIN WITH</Text>
-                <View style={styles.dividerLine} />
-              </View>
+          <View style={styles.dividerRow}>
+            <View style={styles.dividerLine} />
+            <Text style={styles.dividerText}>OR LOGIN WITH</Text>
+            <View style={styles.dividerLine} />
+          </View>
 
-              <View style={styles.socialRow}>
-                <Pressable
-                  onPress={() => {
-                    void handleSocialLogin('google');
-                  }}
-                  disabled={submitting}
-                  style={({ pressed }) => [
-                    styles.socialGoogle,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <GoogleIcon size={20} />
-                  <Text style={styles.socialGoogleText}>Google</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    void handleSocialLogin('apple');
-                  }}
-                  disabled={submitting}
-                  style={({ pressed }) => [
-                    styles.socialApple,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Ionicons name="logo-apple" size={20} color={COLORS.white} />
-                  <Text style={styles.socialAppleText}>Apple</Text>
-                </Pressable>
-              </View>
-            </>
-          ) : null}
+          <View style={styles.socialRow}>
+            <Pressable
+              onPress={() => {
+                void handleSocialLogin('google');
+              }}
+              disabled={submitting}
+              style={({ pressed }) => [
+                styles.socialGoogle,
+                pressed && styles.pressed,
+              ]}
+            >
+              <GoogleIcon size={20} />
+              <Text style={styles.socialGoogleText}>Google</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                void handleSocialLogin('apple');
+              }}
+              disabled={submitting}
+              style={({ pressed }) => [
+                styles.socialApple,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="logo-apple" size={20} color={COLORS.white} />
+              <Text style={styles.socialAppleText}>Apple</Text>
+            </Pressable>
+          </View>
 
           <View style={styles.footerRow}>
             <Text style={styles.footerText}>
@@ -567,7 +607,10 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   roleToggle: {
-    marginBottom: SPACING.xl,
+    marginBottom: SPACING.md,
+  },
+  methodToggle: {
+    marginBottom: SPACING.md,
   },
   noticeBanner: {
     flexDirection: 'row',

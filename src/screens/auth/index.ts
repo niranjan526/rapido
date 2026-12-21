@@ -1,3 +1,4 @@
+export * from './EmailVerificationScreen';
 export * from './LoginScreen';
 export * from './MobileVerificationScreen';
 export * from './ResetLinkSentScreen';
