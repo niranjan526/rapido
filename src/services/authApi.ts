@@ -83,10 +83,12 @@ export interface CustomerSignupResponse {
   signupOtpRequired: boolean;
   verificationStatus: {
     isPhoneVerified: boolean;
+    isEmailVerified?: boolean;
     signupCompleted: boolean;
   };
   verification: {
-    sms: OtpChallengeDto;
+    sms?: OtpChallengeDto;
+    email?: OtpChallengeDto;
   };
 }
 
@@ -227,6 +229,8 @@ export const authApi = {
   async registerCustomer(payload: {
     fullName: string;
     phone: string;
+    email?: string;
+    password?: string;
   }): Promise<CustomerSignupResponse> {
     return requestJson<CustomerSignupResponse>(`${CUSTOMER_API_BASE_URL}/auth/register`, {
       method: 'POST',
@@ -293,13 +297,6 @@ export const authApi = {
     channel: 'sms' | 'email';
     purpose: 'signup' | 'login' | 'reset';
   }): Promise<OtpChallengeDto> {
-    if (payload.scope === 'customer' && payload.channel !== 'sms') {
-      throw new ApiRequestError({
-        status: 400,
-        code: 'EMAIL_AUTH_DISABLED',
-        message: 'Email OTP is disabled for customer authentication. Use your phone number.',
-      });
-    }
     if (payload.scope === 'captain') assertDriverApiConfigured();
     const endpoint =
       payload.scope === 'captain'
@@ -335,13 +332,6 @@ export const authApi = {
     tokenType?: string;
     expiresIn?: string;
   }> {
-    if (payload.scope === 'customer' && payload.channel !== 'sms') {
-      throw new ApiRequestError({
-        status: 400,
-        code: 'EMAIL_AUTH_DISABLED',
-        message: 'Email OTP verification is disabled for customer authentication.',
-      });
-    }
     if (payload.scope === 'captain') assertDriverApiConfigured();
     const endpoint =
       payload.scope === 'captain'

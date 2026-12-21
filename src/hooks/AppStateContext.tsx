@@ -106,8 +106,10 @@ export interface SubmittedIssueTicket {
 
 export interface PendingCustomerSignUp {
   fullName: string;
+  email?: string;
   phone: string;
   devSmsOtp?: string;
+  devEmailOtp?: string;
   smsOtpLength?: number;
   smsNotice?: string;
   rememberMe?: boolean;
@@ -134,8 +136,10 @@ interface AppStateValue {
   setPendingCustomerSignUp: (draft: PendingCustomerSignUp | null) => void;
   registerCustomerWithBackend: (payload: {
     fullName: string;
+    email?: string;
     countryCode: string;
     phone: string;
+    password?: string;
   }) => Promise<CustomerSignupResponse>;
   requestCustomerLoginOtp: (payload: {
     countryCode: string;
@@ -614,13 +618,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   };
 
   const registerCustomerWithBackend: AppStateValue['registerCustomerWithBackend'] =
-    async ({ fullName, countryCode, phone }) => {
+    async ({ fullName, email, countryCode, phone, password }) => {
       const cleanPhone = normalizeDigitsPhone(countryCode, phone);
       const formattedPhone =
         countryCode === '+91' ? cleanPhone : `${countryCode}${cleanPhone}`;
       const res = await authApi.registerCustomer({
         fullName: fullName.trim(),
         phone: formattedPhone,
+        ...(email?.trim() ? { email: email.trim().toLowerCase() } : {}),
+        ...(password ? { password } : {}),
       });
 
       let smsOtpLength: number = res.verification?.sms?.codeLength ?? 4;
@@ -643,8 +649,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setUser(nextUser);
       setPendingCustomerSignUp({
         fullName: nextUser.fullName,
+        email: nextUser.email || email?.trim().toLowerCase() || undefined,
         phone: `${countryCode} ${cleanPhone}`,
         devSmsOtp,
+        devEmailOtp: res.verification?.email?.devOtpCode,
         smsOtpLength,
         smsNotice,
         rememberMe: true,

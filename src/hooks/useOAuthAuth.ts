@@ -1,4 +1,5 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
+import * as AuthSession from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import { GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
@@ -112,8 +113,27 @@ export function useOAuthAuth() {
           throw new Error('Google Sign-In did not complete. Please try again.');
         }
 
-        const idToken =
+        let idToken =
           result.params?.id_token || result.authentication?.idToken;
+        if (!idToken && result.params?.code && request.codeVerifier) {
+          const nativeClientId = Platform.select({
+            ios: GOOGLE_OAUTH_CONFIG.iosClientId || GOOGLE_OAUTH_CONFIG.webClientId,
+            android: GOOGLE_OAUTH_CONFIG.androidClientId || GOOGLE_OAUTH_CONFIG.webClientId,
+            default: GOOGLE_OAUTH_CONFIG.webClientId,
+          });
+          if (nativeClientId) {
+            const exchanged = await AuthSession.exchangeCodeAsync(
+              {
+                clientId: nativeClientId,
+                code: result.params.code,
+                redirectUri: request.redirectUri,
+                extraParams: { code_verifier: request.codeVerifier },
+              },
+              Google.discovery
+            );
+            idToken = exchanged.idToken ?? undefined;
+          }
+        }
         if (!idToken) {
           throw new Error('Google Sign-In succeeded but no ID token was returned.');
         }
