@@ -22,7 +22,12 @@ function isConnectionUnavailable(error: unknown): boolean {
 }
 
 async function initDevInMemoryDatabase() {
-  const { newDb } = await import('pg-mem');
+  const pgMemModule = 'pg-mem';
+  const { newDb } = (await import(pgMemModule)) as {
+    newDb: (opts?: { autoCreateForeignKeyIndices?: boolean }) => {
+      adapters: { createPg: () => { Pool: new () => unknown } };
+    };
+  };
   const mem = newDb({ autoCreateForeignKeyIndices: true });
   const { Pool: MemPool } = mem.adapters.createPg();
   const pool = new MemPool() as unknown as Pool;
