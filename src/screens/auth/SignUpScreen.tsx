@@ -83,8 +83,7 @@ function getPasswordStrength(pw: string): {
  * Customer sign-up screen matching Figma `signup customer` (`96:268`).
  */
 export function SignUpScreen({ navigation }: Props) {
-  const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
-    useResponsiveLayout();
+  const { horizontalPadding, authMaxWidth } = useResponsiveLayout();
   const { registerCustomerWithBackend, signInWithOAuth } = useAppState();
   const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
   const [submitting, setSubmitting] = useState(false);
@@ -205,7 +204,7 @@ export function SignUpScreen({ navigation }: Props) {
 
   return (
     <ScreenContainer
-      scrollable
+      scrollable={false}
       keyboardAvoiding
       maxWidth={authMaxWidth}
       backgroundColor={COLORS.white}
@@ -216,6 +215,7 @@ export function SignUpScreen({ navigation }: Props) {
           { paddingHorizontal: horizontalPadding },
         ]}
       >
+        <View style={styles.topSection}>
         {/* Top Bar with Back Circle & Mobility Registration Pill */}
         <View style={styles.topBar}>
           <Pressable
@@ -225,11 +225,11 @@ export function SignUpScreen({ navigation }: Props) {
             accessibilityLabel="Go back"
             style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
           >
-            <Ionicons name="arrow-back" size={19} color={COLORS.textPrimary} />
+            <Ionicons name="arrow-back" size={17} color={COLORS.textPrimary} />
           </Pressable>
 
           <View style={styles.modeBadge}>
-            <Ionicons name="shield-checkmark" size={12} color={COLORS.brandGoldText} />
+            <Ionicons name="shield-checkmark" size={11} color={COLORS.brandGoldText} />
             <Text style={styles.modeBadgeText}>CUSTOMER ACCOUNT</Text>
           </View>
 
@@ -237,9 +237,9 @@ export function SignUpScreen({ navigation }: Props) {
         </View>
 
         <AuthBrandLockup
-          variant={isVeryCompact ? 'compact' : 'hero'}
-          subtitle="Create your account to book instant & pass rides safely."
-          style={isShortScreen ? styles.heroCompact : styles.heroBlock}
+          variant="compact"
+          subtitle="Create your account to ride fast & safe."
+          style={styles.heroCompact}
         />
 
         {/* 3-Step Registration Clarity Strip */}
@@ -247,11 +247,11 @@ export function SignUpScreen({ navigation }: Props) {
           <View style={[styles.stepPill, styles.stepPillActive]}>
             <Text style={styles.stepPillTextActive}>1. Details</Text>
           </View>
-          <Ionicons name="chevron-forward" size={12} color={COLORS.textMuted} />
+          <Ionicons name="chevron-forward" size={11} color={COLORS.textMuted} />
           <View style={styles.stepPill}>
             <Text style={styles.stepPillText}>2. Mobile OTP</Text>
           </View>
-          <Ionicons name="chevron-forward" size={12} color={COLORS.textMuted} />
+          <Ionicons name="chevron-forward" size={11} color={COLORS.textMuted} />
           <View style={styles.stepPill}>
             <Text style={styles.stepPillText}>3. Email OTP</Text>
           </View>
@@ -259,6 +259,7 @@ export function SignUpScreen({ navigation }: Props) {
 
         <View style={styles.formStack}>
           <TextField
+            compact
             label="Full Name"
             leftIconName="person-outline"
             value={fullName}
@@ -271,6 +272,7 @@ export function SignUpScreen({ navigation }: Props) {
           />
 
           <TextField
+            compact
             label="Email Address"
             leftIconName="mail-outline"
             value={email}
@@ -365,6 +367,7 @@ export function SignUpScreen({ navigation }: Props) {
 
           <View>
             <TextField
+              compact
               label="Password"
               leftIconName="lock-closed-outline"
               value={password}
@@ -405,6 +408,7 @@ export function SignUpScreen({ navigation }: Props) {
 
           <View>
             <TextField
+              compact
               label="Confirm Password"
               leftIconName="shield-checkmark-outline"
               value={confirmPassword}
@@ -470,7 +474,9 @@ export function SignUpScreen({ navigation }: Props) {
             ) : null}
           </View>
         </View>
+        </View>
 
+        <View style={styles.bottomSection}>
         <PrimaryButton
           label={submitting ? 'Creating Account...' : 'Sign Up & Verify'}
           onPress={() => {
@@ -478,7 +484,7 @@ export function SignUpScreen({ navigation }: Props) {
           }}
           disabled={submitting}
           rightIcon={
-            <Ionicons name="arrow-forward" size={17} color={COLORS.textPrimary} />
+            <Ionicons name="arrow-forward" size={16} color={COLORS.textPrimary} />
           }
           style={styles.signUpButton}
           textStyle={styles.signUpButtonText}
@@ -542,6 +548,7 @@ export function SignUpScreen({ navigation }: Props) {
         <Text style={styles.safetyNote}>
           Protected with OTP verification & live ride PIN security
         </Text>
+        </View>
       </View>
 
       {/* Country Code Picker Modal */}
@@ -641,19 +648,27 @@ export function SignUpScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    paddingTop: SPACING.sm,
-    paddingBottom: SPACING.xl,
+    justifyContent: 'space-between',
+    paddingTop: 8,
+    paddingBottom: 10,
+    overflow: 'hidden',
+  },
+  topSection: {
+    flexShrink: 1,
+  },
+  bottomSection: {
+    flexShrink: 0,
   },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: SPACING.sm,
+    marginBottom: 6,
   },
   backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: '#F9F9FA',
     borderWidth: 1,
     borderColor: '#E5E7EB',
@@ -668,35 +683,35 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#FDE68A',
     borderRadius: RADII.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
   },
   modeBadgeText: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 10.5,
+    fontSize: 10,
     letterSpacing: 0.4,
     color: COLORS.brandGoldText,
   },
   topSpacer: {
-    width: 38,
+    width: 34,
   },
   heroBlock: {
-    marginBottom: SPACING.sm,
+    marginBottom: 6,
   },
   heroCompact: {
-    marginBottom: SPACING.xs,
+    marginBottom: 6,
   },
   stepsStrip: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    marginBottom: SPACING.md,
+    gap: 5,
+    marginBottom: 8,
   },
   stepPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
     borderRadius: RADII.pill,
     backgroundColor: '#F3F4F6',
     borderWidth: 1,
@@ -708,16 +723,16 @@ const styles = StyleSheet.create({
   },
   stepPillText: {
     fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 10.5,
+    fontSize: 9.5,
     color: COLORS.textMuted,
   },
   stepPillTextActive: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 10.5,
+    fontSize: 9.5,
     color: COLORS.textInk,
   },
   formStack: {
-    gap: 10,
+    gap: 7,
   },
   validChip: {
     flexDirection: 'row',
@@ -774,21 +789,21 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 11.5,
+    lineHeight: 15,
     color: COLORS.textSecondary,
-    marginBottom: 6,
+    marginBottom: 3,
   },
   phoneBox: {
-    minHeight: 54,
+    minHeight: 42,
     backgroundColor: COLORS.canvasLight,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    borderRadius: RADII.md,
+    borderRadius: 11,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: SPACING.md,
-    gap: 10,
+    paddingHorizontal: SPACING.sm,
+    gap: 8,
   },
   phoneBoxFocused: {
     borderColor: COLORS.brandYellow,
@@ -800,64 +815,64 @@ const styles = StyleSheet.create({
   countryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: '#E5E7EB',
     borderRadius: RADII.sm,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
   flagBadge: {
     backgroundColor: COLORS.creamTag,
     borderRadius: 4,
-    paddingHorizontal: 5,
+    paddingHorizontal: 4,
     paddingVertical: 1,
   },
   flagBadgeText: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 10,
+    fontSize: 9.5,
     color: COLORS.brandGoldText,
   },
   countryCodeText: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 13.5,
+    fontSize: 12.5,
     color: COLORS.textPrimary,
   },
   phoneDivider: {
     width: 1,
-    height: 22,
+    height: 18,
     backgroundColor: COLORS.borderLight,
   },
   phoneInput: {
     flex: 1,
     minWidth: 0,
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 15,
+    fontSize: 13.5,
     color: COLORS.textPrimary,
-    paddingVertical: SPACING.md,
+    paddingVertical: 7,
   },
   termsCard: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     backgroundColor: '#FFFDF5',
     borderWidth: 1,
     borderColor: '#ECEBE6',
-    borderRadius: RADII.md,
+    borderRadius: 11,
     paddingHorizontal: SPACING.md,
-    paddingVertical: 11,
-    marginTop: 2,
+    paddingVertical: 7,
+    marginTop: 1,
   },
   termsCheckHit: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   checkbox: {
-    width: 20,
-    height: 20,
+    width: 18,
+    height: 18,
     borderRadius: RADII.xs,
     borderWidth: 1.5,
     borderColor: COLORS.borderInput,
@@ -871,61 +886,61 @@ const styles = StyleSheet.create({
   },
   termsText: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 13.5,
-    lineHeight: 20,
+    fontSize: 12,
+    lineHeight: 16,
     color: COLORS.textSecondary,
   },
   termsLink: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 13.5,
-    lineHeight: 20,
+    fontSize: 12,
+    lineHeight: 16,
     color: COLORS.brandGoldText,
     textDecorationLine: 'underline',
   },
   errorText: {
-    marginTop: 4,
+    marginTop: 2,
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 10.5,
+    lineHeight: 13,
     color: COLORS.dangerRed,
   },
   signUpButton: {
-    marginTop: SPACING.lg,
-    minHeight: 52,
-    borderRadius: 14,
+    marginTop: 8,
+    minHeight: 46,
+    borderRadius: 12,
   },
   signUpButtonText: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 15,
+    fontSize: 14.5,
     color: COLORS.textPrimary,
   },
   noticeBanner: {
-    marginTop: SPACING.md,
+    marginTop: 6,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     backgroundColor: COLORS.creamTag,
     borderWidth: 1,
     borderColor: COLORS.borderYellowSoft,
     borderRadius: RADII.sm,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 5,
   },
   noticeText: {
     flex: 1,
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 11,
+    lineHeight: 14,
     color: COLORS.brandGoldText,
   },
   socialSection: {
-    marginTop: SPACING.xl,
-    gap: SPACING.md,
+    marginTop: 10,
+    gap: 7,
   },
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.md,
+    gap: SPACING.sm,
   },
   dividerLine: {
     flex: 1,
@@ -934,46 +949,46 @@ const styles = StyleSheet.create({
   },
   dividerText: {
     fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 11.5,
-    letterSpacing: 0.6,
+    fontSize: 10.5,
+    letterSpacing: 0.5,
     color: COLORS.textPlaceholder,
   },
   socialRow: {
     flexDirection: 'row',
-    gap: SPACING.md,
+    gap: SPACING.sm,
   },
   socialGoogle: {
     flex: 1,
-    height: 50,
-    borderRadius: RADII.md,
+    height: 42,
+    borderRadius: 11,
     backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: SPACING.sm,
+    gap: 6,
     ...SHADOWS.cardSoft,
   },
   socialGoogleText: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 14,
+    fontSize: 13.5,
     color: COLORS.textPrimary,
   },
   socialApple: {
     flex: 1,
-    height: 50,
-    borderRadius: RADII.md,
+    height: 42,
+    borderRadius: 11,
     backgroundColor: COLORS.textPrimary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: SPACING.sm,
+    gap: 6,
     ...SHADOWS.cardSoft,
   },
   socialAppleText: {
     fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 14,
+    fontSize: 13.5,
     color: COLORS.white,
   },
   footerRow: {
@@ -981,24 +996,24 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: SPACING.xl,
+    marginTop: 8,
   },
   footerText: {
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 14.5,
+    fontSize: 12.5,
     color: COLORS.textMuted,
   },
   footerLink: {
     fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 14.5,
+    fontSize: 12.5,
     color: COLORS.brandGoldText,
     textDecorationLine: 'underline',
   },
   safetyNote: {
-    marginTop: SPACING.sm,
+    marginTop: 3,
     textAlign: 'center',
     fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11.5,
+    fontSize: 10.5,
     color: COLORS.textPlaceholder,
   },
   pressed: {
