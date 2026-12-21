@@ -1,11 +1,10 @@
-export type AppRole = 'customer' | 'captain' | 'admin';
+export type AppRole = 'customer' | 'captain';
 
 export interface AuthenticatedUser {
   userId: string;
   role: AppRole;
   email: string;
   phone: string | null;
-  sessionId: string;
   captainCode?: string | null;
 }
 

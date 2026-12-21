@@ -65,19 +65,54 @@ export function deriveDistancePassStatus(
 }
 
 export function normalizeDistancePass(
-  pass: DistancePassRecord,
+  pass: DistancePassRecord & { expiresAtIso?: string; pricePaidInr?: number },
   now: Date = new Date()
 ): DistancePassRecord {
   const totalKm = roundKm(pass.totalKm);
   const usedKm = Math.min(totalKm, roundKm(pass.usedKm));
   const remainingKm = roundKm(Math.max(0, totalKm - usedKm));
+  const purchasedAtIso = pass.purchasedAtIso ?? pass.activatedAtIso ?? '';
+  const activatedAtIso = pass.activatedAtIso ?? pass.purchasedAtIso ?? '';
+  const validUntilIso =
+    pass.validUntilIso ||
+    (pass.expiresAtIso ? pass.expiresAtIso.slice(0, 10) : '');
+  const tierLabel = pass.tier
+    ? `${pass.tier.charAt(0).toUpperCase()}${pass.tier.slice(1)}`
+    : 'Distance';
+  const passName = pass.passName || `${tierLabel} Distance Pass`;
   const status = deriveDistancePassStatus(
-    { ...pass, totalKm, usedKm, remainingKm },
+    {
+      ...pass,
+      activatedAtIso,
+      validUntilIso,
+      totalKm,
+      usedKm,
+      remainingKm,
+    },
     now
   );
 
   return {
     ...pass,
+    passType: 'distance',
+    passName,
+    purchasedAtIso,
+    activatedAtIso,
+    validUntilIso,
+    sourceLabel: pass.sourceLabel || 'All City Zones',
+    destinationLabel: pass.destinationLabel || `Up to ${totalKm} KM`,
+    ridesRemaining:
+      typeof pass.ridesRemaining === 'number'
+        ? pass.ridesRemaining
+        : Math.max(0, Math.round(remainingKm)),
+    totalRides:
+      typeof pass.totalRides === 'number'
+        ? pass.totalRides
+        : Math.max(1, Math.round(totalKm)),
+    savingsInr:
+      typeof pass.savingsInr === 'number'
+        ? pass.savingsInr
+        : Math.max(0, Math.round(usedKm * 10)),
     totalKm,
     usedKm,
     remainingKm,
