@@ -72,3 +72,15 @@ export const ALLOW_DEV_OAUTH_FALLBACK =
   (__DEV__ ||
     process.env.EXPO_PUBLIC_ALLOW_DEV_OAUTH === 'true' ||
     isLocalTarget);
+
+/**
+ * Google Maps Platform browser/SDK key injected via Expo public env vars.
+ * Never hardcode an API key in source; keep server-only secrets outside EXPO_PUBLIC_.
+ */
+export const GOOGLE_MAPS_API_KEY = (
+  process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || ''
+).trim();
+
+export function hasGoogleMapsApiKey(): boolean {
+  return Boolean(GOOGLE_MAPS_API_KEY);
+}

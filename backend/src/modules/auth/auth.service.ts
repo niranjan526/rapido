@@ -21,6 +21,10 @@ import {
   UnauthorizedError,
 } from '../../utils/errors.js';
 import { verifyOAuthIdToken, type OAuthProvider } from '../../utils/oauth.js';
+import {
+  dispatchSmsOtp,
+  verifyMobileNumberExists,
+} from '../../utils/phoneVerification.js';
 
 interface UserRow {
   id: string;
@@ -97,6 +101,10 @@ async function createOtpChallenge(
   purpose: 'signup' | 'login' | 'reset'
 ) {
   const normalizedTarget = target.trim().toLowerCase().replace(/[\s-]/g, '');
+  if (channel === 'sms' && purpose === 'signup') {
+    await verifyMobileNumberExists(normalizedTarget);
+  }
+
   const windowStart = new Date(Date.now() - 15 * 60 * 1000).toISOString();
   const recentRes = await query<{ cnt: number }>(
     `SELECT COUNT(*)::int AS cnt FROM otp_challenges
@@ -112,6 +120,14 @@ async function createOtpChallenge(
   const code = generateFourDigitOtp();
   const expiresAt = new Date(Date.now() + env.OTP_EXPIRY_MINUTES * 60 * 1000);
 
+  let deliveryProvider = 'email';
+  let delivered = false;
+  if (channel === 'sms') {
+    const smsRes = await dispatchSmsOtp(normalizedTarget, code);
+    deliveryProvider = smsRes.provider;
+    delivered = smsRes.delivered;
+  }
+
   await query(
     `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, expires_at)
      VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -122,7 +138,9 @@ async function createOtpChallenge(
     channel,
     target: normalizedTarget,
     expiresAtIso: expiresAt.toISOString(),
-    // Exposed only in non-production environments for automated QA / dev convenience
+    delivered,
+    provider: deliveryProvider,
+    // Exposed only in non-production environments when real SMS/email wasn't dispatched
     ...(env.NODE_ENV !== 'production' ? { devOtpCode: code } : {}),
   };
 }
@@ -134,6 +152,8 @@ export async function registerUser(input: {
   password: string;
   role: AppRole;
 }) {
+  await verifyMobileNumberExists(input.phone);
+
   const existing = await query<{ id: string }>(
     'SELECT id FROM users WHERE email = $1 OR phone = $2',
     [input.email.toLowerCase(), input.phone]
