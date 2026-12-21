@@ -66,7 +66,7 @@ export interface AuthSessionResponse {
   verificationStatus?: AuthVerificationStatusDto;
   verification?: {
     sms: OtpChallengeDto;
-    email: OtpChallengeDto;
+    email?: OtpChallengeDto;
   };
   otpVerification?: OtpChallengeDto;
   otpVerifications?: {
@@ -76,6 +76,26 @@ export interface AuthSessionResponse {
   isNewUser?: boolean;
   provider?: 'google' | 'apple';
   requiresPhoneVerification?: boolean;
+}
+
+export interface CustomerSignupResponse {
+  user: AuthUserDto;
+  signupOtpRequired: boolean;
+  verificationStatus: {
+    isPhoneVerified: boolean;
+    signupCompleted: boolean;
+  };
+  verification: {
+    sms: OtpChallengeDto;
+  };
+}
+
+export interface CustomerLoginOtpResponse {
+  otpRequired: boolean;
+  channel: 'sms';
+  purpose: 'signup' | 'login';
+  phone: string;
+  verification: OtpChallengeDto;
 }
 
 export class ApiRequestError extends Error {
@@ -206,13 +226,20 @@ function getBaseUrl(scope: AuthScope): string {
 export const authApi = {
   async registerCustomer(payload: {
     fullName: string;
-    email: string;
     phone: string;
-    password: string;
-  }): Promise<AuthSessionResponse> {
-    return requestJson<AuthSessionResponse>(`${CUSTOMER_API_BASE_URL}/auth/register`, {
+  }): Promise<CustomerSignupResponse> {
+    return requestJson<CustomerSignupResponse>(`${CUSTOMER_API_BASE_URL}/auth/register`, {
       method: 'POST',
       body: JSON.stringify({ ...payload, role: 'customer' }),
+    });
+  },
+
+  async requestCustomerLoginOtp(payload: {
+    phone: string;
+  }): Promise<CustomerLoginOtpResponse> {
+    return requestJson<CustomerLoginOtpResponse>(`${CUSTOMER_API_BASE_URL}/auth/login`, {
+      method: 'POST',
+      body: JSON.stringify({ phone: payload.phone, role: 'customer' }),
     });
   },
 
@@ -266,6 +293,13 @@ export const authApi = {
     channel: 'sms' | 'email';
     purpose: 'signup' | 'login' | 'reset';
   }): Promise<OtpChallengeDto> {
+    if (payload.scope === 'customer' && payload.channel !== 'sms') {
+      throw new ApiRequestError({
+        status: 400,
+        code: 'EMAIL_AUTH_DISABLED',
+        message: 'Email OTP is disabled for customer authentication. Use your phone number.',
+      });
+    }
     if (payload.scope === 'captain') assertDriverApiConfigured();
     const endpoint =
       payload.scope === 'captain'
@@ -295,7 +329,19 @@ export const authApi = {
   }): Promise<{
     verified: boolean;
     verificationStatus?: AuthVerificationStatusDto;
+    user?: AuthUserDto;
+    accessToken?: string;
+    refreshToken?: string;
+    tokenType?: string;
+    expiresIn?: string;
   }> {
+    if (payload.scope === 'customer' && payload.channel !== 'sms') {
+      throw new ApiRequestError({
+        status: 400,
+        code: 'EMAIL_AUTH_DISABLED',
+        message: 'Email OTP verification is disabled for customer authentication.',
+      });
+    }
     if (payload.scope === 'captain') assertDriverApiConfigured();
     const endpoint =
       payload.scope === 'captain'
@@ -347,6 +393,13 @@ export const authApi = {
     avatarUrl?: string;
     phone?: string;
   }): Promise<AuthSessionResponse> {
+    if (payload.scope === 'customer') {
+      throw new ApiRequestError({
+        status: 400,
+        code: 'EMAIL_AUTH_DISABLED',
+        message: 'Customer authentication uses phone number and OTP only.',
+      });
+    }
     const endpoint = `${getBaseUrl(payload.scope)}/auth/${payload.provider}`;
     return requestJson<AuthSessionResponse>(endpoint, {
       method: 'POST',
@@ -359,7 +412,6 @@ export const authApi = {
         ...(payload.lastName ? { lastName: payload.lastName } : {}),
         ...(payload.avatarUrl ? { avatarUrl: payload.avatarUrl } : {}),
         ...(payload.phone ? { phone: payload.phone } : {}),
-        ...(payload.scope === 'customer' ? { role: 'customer' } : {}),
       }),
     });
   },
