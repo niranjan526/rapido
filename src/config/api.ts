@@ -1,15 +1,38 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 
-const DEFAULT_HOST = Platform.select({
-  android: 'http://10.0.2.2:4000',
-  default: 'http://localhost:4000',
-});
+function detectLocalHost(): string {
+  const webHostname = (
+    globalThis as { location?: { hostname?: string } }
+  ).location?.hostname;
 
-export const API_HOST =
-  (process.env.EXPO_PUBLIC_API_URL || DEFAULT_HOST || 'http://localhost:4000').replace(
-    /\/+$/,
-    ''
+  if (Platform.OS === 'web' && webHostname) {
+    return `http://${webHostname}:4000`;
+  }
+
+  const scriptUrl = (
+    NativeModules as { SourceCode?: { scriptURL?: string } }
+  )?.SourceCode?.scriptURL;
+
+  if (typeof scriptUrl === 'string') {
+    const match = scriptUrl.match(/^https?:\/\/([^/:]+)(?::\d+)?\//i);
+    if (match?.[1]) {
+      return `http://${match[1]}:4000`;
+    }
+  }
+
+  return (
+    Platform.select({
+      android: 'http://10.0.2.2:4000',
+      default: 'http://localhost:4000',
+    }) || 'http://localhost:4000'
   );
+}
+
+const DEFAULT_HOST = detectLocalHost();
+
+export const API_HOST = (
+  process.env.EXPO_PUBLIC_API_URL || DEFAULT_HOST
+).replace(/\/+$/, '');
 
 export const CUSTOMER_API_BASE_URL = (
   process.env.EXPO_PUBLIC_CUSTOMER_API_URL || `${API_HOST}/api/v1`
@@ -35,8 +58,20 @@ export function hasGoogleOAuthClientId(): boolean {
   return Boolean(GOOGLE_OAUTH_CONFIG.webClientId);
 }
 
+const resolvedHostname =
+  API_HOST.match(/^https?:\/\/([^/:]+)/i)?.[1]?.toLowerCase() ?? '';
+const isLocalTarget =
+  resolvedHostname === 'localhost' ||
+  resolvedHostname === '127.0.0.1' ||
+  resolvedHostname === '10.0.2.2' ||
+  resolvedHostname.startsWith('192.168.') ||
+  resolvedHostname.startsWith('10.');
+
 export const ALLOW_DEV_OAUTH_FALLBACK =
-  __DEV__ && process.env.EXPO_PUBLIC_ALLOW_DEV_OAUTH !== 'false';
+  process.env.EXPO_PUBLIC_ALLOW_DEV_OAUTH !== 'false' &&
+  (__DEV__ ||
+    process.env.EXPO_PUBLIC_ALLOW_DEV_OAUTH === 'true' ||
+    isLocalTarget);
 
 /**
  * Google Maps Platform browser/SDK key injected via Expo public env vars.
