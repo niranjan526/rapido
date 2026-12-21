@@ -80,6 +80,13 @@ export const signupVerifyOtpSchema = z
     'Provide phone + smsCode and/or email + emailCode.'
   );
 
+const optionalPhoneField = z
+  .string()
+  .trim()
+  .transform((v) => v.replace(/[\s-]/g, ''))
+  .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
+  .optional();
+
 const oauthBaseSchema = z.object({
   idToken: z.string().trim().min(6, 'Provider ID token is required.'),
   authorizationCode: z.string().trim().optional(),
@@ -89,12 +96,7 @@ const oauthBaseSchema = z.object({
   lastName: z.string().trim().min(1).optional(),
   avatarUrl: z.string().trim().url().optional(),
   countryCode: z.string().trim().default('+91'),
-  phone: z
-    .string()
-    .trim()
-    .transform((v) => v.replace(/[\s-]/g, ''))
-    .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
-    .optional(),
+  phone: optionalPhoneField,
   dob: z.string().trim().regex(dobRegex, 'Date of Birth must be DD/MM/YYYY.').optional(),
   city: z.string().trim().optional(),
   deviceId: z.string().optional(),
@@ -106,4 +108,23 @@ export const oauthGoogleSchema = oauthBaseSchema;
 export const oauthAppleSchema = oauthBaseSchema;
 export const oauthUnifiedSchema = oauthBaseSchema.extend({
   provider: z.enum(['google', 'apple']),
+});
+
+export const firebasePhoneVerifySchema = z.object({
+  firebaseIdToken: z.string().trim().min(6, 'Firebase ID token is required.'),
+  phone: optionalPhoneField,
+  email: z.string().trim().email('Enter a valid email address.').toLowerCase().optional(),
+  purpose: z.enum(['signup', 'login', 'reset', 'reset_password']).default('signup'),
+});
+
+export const firebaseOAuthSchema = z.object({
+  firebaseIdToken: z.string().trim().min(6, 'Firebase ID token is required.'),
+  phone: optionalPhoneField,
+  countryCode: z.string().trim().default('+91'),
+  fullName: z.string().trim().min(1).optional(),
+  dob: z.string().trim().regex(dobRegex, 'Date of Birth must be DD/MM/YYYY.').optional(),
+  city: z.string().trim().optional(),
+  deviceId: z.string().optional(),
+  deviceName: z.string().optional(),
+  platform: z.string().optional(),
 });

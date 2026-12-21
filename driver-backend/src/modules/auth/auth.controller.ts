@@ -41,6 +41,19 @@ export const authController = {
     res.status(result.isNewUser ? 201 : 200).json(result);
   },
 
+  async firebasePhoneVerify(req: Request, res: Response) {
+    const result = await authService.verifyFirebasePhoneOtp(req.body);
+    res.json(result);
+  },
+
+  async firebaseOAuth(req: Request, res: Response) {
+    const result = await authService.firebaseOAuthSignIn(req.body, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  },
+
   async oauthAuth(req: Request, res: Response) {
     const { provider, ...rest } = req.body as { provider: 'google' | 'apple'; [key: string]: unknown };
     const result = await authService.oauthSignInOrSignUp(provider, rest as never, {

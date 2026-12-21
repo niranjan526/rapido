@@ -108,6 +108,30 @@ export const openApiSpec = {
         responses: { '200': { description: 'Signup OTP verification updated' }, '400': { description: 'Invalid OTP' } },
       },
     },
+    '/api/driver/auth/firebase/phone/verify': {
+      post: {
+        tags: ['Auth'],
+        security: [],
+        summary: 'Verify Captain mobile number via Firebase Phone Auth ID token',
+        responses: {
+          '200': { description: 'Firebase phone verification synced with Captain account' },
+          '400': { description: 'Missing or mismatched verified Firebase phone number' },
+          '401': { description: 'Invalid or expired Firebase ID token' },
+        },
+      },
+    },
+    '/api/driver/auth/firebase/oauth': {
+      post: {
+        tags: ['Auth'],
+        security: [],
+        summary: 'Sign up or sign in Captain via Firebase ID token (Google / Apple / Phone)',
+        responses: {
+          '200': { description: 'Existing Firebase-linked Captain logged in' },
+          '201': { description: 'New Captain created via Firebase OAuth' },
+          '401': { description: 'Invalid or expired Firebase ID token' },
+        },
+      },
+    },
     '/api/driver/auth/google': {
       post: {
         tags: ['Auth'],
