@@ -16,9 +16,28 @@ interface AuthedSocket extends Socket {
 }
 
 export function initSocketServer(httpServer: HttpServer): SocketIOServer {
+  const allowedOrigins = env.CORS_ORIGINS.split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   io = new SocketIOServer(httpServer, {
     cors: {
-      origin: env.CORS_ORIGINS.split(',').map((o) => o.trim()),
+      origin(origin, callback) {
+        if (!origin || allowedOrigins.includes(origin)) {
+          callback(null, true);
+          return;
+        }
+        if (
+          env.NODE_ENV !== 'production' &&
+          /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/i.test(
+            origin
+          )
+        ) {
+          callback(null, true);
+          return;
+        }
+        callback(new Error(`Origin ${origin} not allowed by Socket.IO CORS`));
+      },
       credentials: true,
     },
   });
