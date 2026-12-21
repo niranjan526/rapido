@@ -21,21 +21,28 @@ export function createApp() {
 
   app.use(helmet());
   app.use(compression());
-  const allowedOrigins = env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);
+  const allowedOrigins = new Set(
+    env.CORS_ORIGINS.split(',')
+      .map((o) => o.trim())
+      .filter(Boolean)
+  );
   app.use(
     cors({
       origin(origin, callback) {
-        if (!origin) return callback(null, true);
-        if (allowedOrigins.includes(origin)) return callback(null, true);
+        if (!origin || allowedOrigins.has(origin)) {
+          callback(null, true);
+          return;
+        }
         if (
           env.NODE_ENV !== 'production' &&
           /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/i.test(
             origin
           )
         ) {
-          return callback(null, true);
+          callback(null, true);
+          return;
         }
-        return callback(new Error(`Origin ${origin} not allowed by CORS`));
+        callback(new Error(`Origin ${origin} not allowed by CORS`));
       },
       credentials: true,
     })

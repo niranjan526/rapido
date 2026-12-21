@@ -18,6 +18,10 @@ interface TripRow {
   booking_for: 'self' | 'someone_else';
   pickup_address: string;
   drop_address: string;
+  pickup_lat: string | null;
+  pickup_lng: string | null;
+  drop_lat: string | null;
+  drop_lng: string | null;
   status: 'searching' | 'upcoming' | 'accepted' | 'in_progress' | 'completed' | 'cancelled';
   payment_method_type: 'cash' | 'wallet' | 'card' | 'upi';
   quoted_fare_inr: string;
@@ -50,6 +54,10 @@ function toTripDto(row: TripRow, stops: string[] = []) {
     id: row.id,
     pickupAddress: row.pickup_address,
     dropAddress: row.drop_address,
+    pickupLat: row.pickup_lat !== null ? Number(row.pickup_lat) : undefined,
+    pickupLng: row.pickup_lng !== null ? Number(row.pickup_lng) : undefined,
+    dropLat: row.drop_lat !== null ? Number(row.drop_lat) : undefined,
+    dropLng: row.drop_lng !== null ? Number(row.drop_lng) : undefined,
     stops,
     vehicleId: row.vehicle_id,
     bookingType: row.booking_type,
@@ -82,17 +90,55 @@ function toTripDto(row: TripRow, stops: string[] = []) {
   };
 }
 
+function haversineDistanceKm(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Number((R * c).toFixed(1));
+}
+
 export async function generateVehicleQuotes(
   customerId: string | undefined,
   input: {
     pickupAddress: string;
     dropAddress: string;
+    pickupLat?: number;
+    pickupLng?: number;
+    dropLat?: number;
+    dropLng?: number;
     stops?: string[];
     routeDistanceKm?: number;
     promoCode?: string;
   }
 ) {
-  const distanceKm = Math.max(1.5, input.routeDistanceKm ?? 4.8);
+  const derivedDistance =
+    typeof input.routeDistanceKm === 'number'
+      ? input.routeDistanceKm
+      : typeof input.pickupLat === 'number' &&
+          typeof input.pickupLng === 'number' &&
+          typeof input.dropLat === 'number' &&
+          typeof input.dropLng === 'number'
+        ? haversineDistanceKm(
+            input.pickupLat,
+            input.pickupLng,
+            input.dropLat,
+            input.dropLng
+          )
+        : 4.8;
+  const distanceKm = Math.max(0.5, derivedDistance);
   const stopPenaltyInr = (input.stops?.length ?? 0) * 10;
 
   let promo: { code: string; discount_inr: string; vehicle_id: VehicleId | null } | null = null;
@@ -152,6 +198,26 @@ export async function bookRide(
   input: {
     pickupAddress: string;
     dropAddress: string;
+    pickupLat?: number;
+    pickupLng?: number;
+    dropLat?: number;
+    dropLng?: number;
+    pickupLocation?: {
+      placeId?: string;
+      locationName: string;
+      address: string;
+      latitude: number;
+      longitude: number;
+      locationType?: 'pickup' | 'drop';
+    };
+    dropLocation?: {
+      placeId?: string;
+      locationName: string;
+      address: string;
+      latitude: number;
+      longitude: number;
+      locationType?: 'pickup' | 'drop';
+    };
     stops?: string[];
     vehicleId: VehicleId;
     paymentMethodId: string;
@@ -164,7 +230,17 @@ export async function bookRide(
     scheduledTimeLabel?: string;
   }
 ) {
-  const distanceKm = Math.max(0.5, input.routeDistanceKm ?? 5);
+  const pickupLat = input.pickupLat ?? input.pickupLocation?.latitude ?? null;
+  const pickupLng = input.pickupLng ?? input.pickupLocation?.longitude ?? null;
+  const dropLat = input.dropLat ?? input.dropLocation?.latitude ?? null;
+  const dropLng = input.dropLng ?? input.dropLocation?.longitude ?? null;
+  const computedDistance =
+    typeof input.routeDistanceKm === 'number'
+      ? input.routeDistanceKm
+      : pickupLat !== null && pickupLng !== null && dropLat !== null && dropLng !== null
+        ? haversineDistanceKm(pickupLat, pickupLng, dropLat, dropLng)
+        : 5;
+  const distanceKm = Math.max(0.5, computedDistance);
   const tripId = generatePrefixedId('TRP');
 
   // Determine payment method type from paymentMethodId or user's stored payment methods
@@ -219,18 +295,20 @@ export async function bookRide(
     const inserted = await client.query<TripRow>(
       `INSERT INTO trips (
         id, customer_id, rider_id, vehicle_id, booking_type, booking_for,
-        pickup_address, drop_address, status, payment_method_type,
+        pickup_address, drop_address, pickup_lat, pickup_lng, drop_lat, drop_lng,
+        status, payment_method_type,
         quoted_fare_inr, final_fare_inr, promo_code, route_distance_km,
         pass_id, pass_coverage_status, covered_distance_km, deducted_distance_km, uncovered_fare_inr,
         scheduled_date_iso, scheduled_time_label,
         captain_name_snapshot, captain_phone_snapshot, captain_rating_snapshot, vehicle_plate_snapshot
       ) VALUES (
         $1, $2, $3, $4, $5, $6,
-        $7, $8, $9, $10,
-        $11, $12, $13, $14,
-        $15, $16, $17, 0, $18,
-        $19, $20,
-        $21, $22, $23, $24
+        $7, $8, $9, $10, $11, $12,
+        $13, $14,
+        $15, $16, $17, $18,
+        $19, $20, $21, 0, $22,
+        $23, $24,
+        $25, $26, $27, $28
       ) RETURNING *`,
       [
         tripId,
@@ -241,6 +319,10 @@ export async function bookRide(
         input.bookingFor ?? 'self',
         input.pickupAddress,
         input.dropAddress,
+        pickupLat,
+        pickupLng,
+        dropLat,
+        dropLng,
         initialStatus,
         inferredMethod,
         input.quotedFareInr,

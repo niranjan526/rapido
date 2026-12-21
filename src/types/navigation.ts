@@ -22,8 +22,9 @@ export type AuthStackParamList = {
     scope?: 'customer' | 'captain';
     purpose?: 'signup' | 'login' | 'reset';
     devOtpHint?: string;
-    otpLength?: 4 | 6;
+    otpLength?: number;
     notice?: string;
+    resendCooldownSeconds?: number;
     nextRoute?: 'EmailVerification' | 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
   };
   EmailVerification: {
@@ -37,7 +38,13 @@ export type AuthStackParamList = {
   };
   VerificationComplete: { mode: 'signup' | 'login' };
   ResetPassword: { role?: 'customer' | 'captain' } | undefined;
-  ResetLinkSent: { target: string; scope?: 'customer' | 'captain'; devOtpHint?: string };
+  ResetLinkSent: {
+    target: string;
+    scope?: 'customer' | 'captain';
+    devOtpHint?: string;
+    otpLength?: number;
+    resendCooldownSeconds?: number;
+  };
 };
 
 export type MainTabParamList = {
@@ -59,10 +66,16 @@ export type RootStackParamList = {
     focusField?: 'pickup' | 'drop';
     pickupAddress?: string;
     dropAddress?: string;
+    returnTo?: 'LocationSearch' | 'PassConfig' | 'VehicleSelection';
   };
   SelectOnMap: {
     field: 'pickup' | 'drop';
     initialAddress?: string;
+    initialLatitude?: number;
+    initialLongitude?: number;
+    initialPlaceId?: string;
+    initialTitle?: string;
+    returnTo?: 'LocationSearch' | 'PassConfig' | 'VehicleSelection';
   };
   SavedPlaces: {
     onSelectMode?: boolean;
@@ -75,12 +88,15 @@ export type RootStackParamList = {
     dropAddress: string;
     stops?: string[];
     preselectedVehicleId?: VehicleId;
+    routeDistanceKm?: number;
+    routeDurationMinutes?: number;
   };
   RideBookingDetail: {
     vehicleId: VehicleId;
     pickupAddress: string;
     dropAddress: string;
     routeDistanceKm?: number;
+    routeDurationMinutes?: number;
   };
   RidePaymentSelection: {
     vehicleId: VehicleId;
@@ -88,6 +104,7 @@ export type RootStackParamList = {
     pickupAddress: string;
     dropAddress: string;
     routeDistanceKm?: number;
+    routeDurationMinutes?: number;
     passCoverage?: RidePassCoverage;
   };
   RideSearching: {
@@ -97,6 +114,7 @@ export type RootStackParamList = {
     dropAddress: string;
     paymentLabel: string;
     routeDistanceKm?: number;
+    routeDurationMinutes?: number;
     passCoverage?: RidePassCoverage;
   };
   RideAccepted: {

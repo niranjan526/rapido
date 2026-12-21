@@ -14,21 +14,26 @@ import { validateOtp } from '@/utils/validation';
 interface VerificationCodeViewProps {
   title: string;
   subtitle: string;
-  otpLength?: 4 | 6;
+  otpLength?: number;
+  initialCooldownSeconds?: number;
   devOtpHint?: string;
   notice?: string;
   onBackPress: () => void;
   onVerified: (code: string) => void | Promise<void>;
-  onResend?: () => void | Promise<void>;
+  onResend?: () =>
+    | void
+    | { resendCooldownSeconds?: number; otpLength?: number }
+    | Promise<void | { resendCooldownSeconds?: number; otpLength?: number }>;
 }
 
 /**
- * Shared 4-digit/6-digit verification code screen matching Figma `c-mobile verification` and `c-mail verification`.
+ * Shared verification code screen supporting 4-digit dev/Email OTPs and 6-digit Firebase/Twilio SMS OTPs.
  */
 export function VerificationCodeView({
   title,
   subtitle,
   otpLength = 4,
+  initialCooldownSeconds = 30,
   devOtpHint,
   notice,
   onBackPress,
@@ -39,7 +44,8 @@ export function VerificationCodeView({
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState(30);
+  const [resending, setResending] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(initialCooldownSeconds);
   const [resentMessage, setResentMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -51,13 +57,14 @@ export function VerificationCodeView({
   }, [secondsLeft]);
 
   const handleVerify = async () => {
-    if (submitting) return;
+    if (submitting || resending) return;
     const validationError = validateOtp(code, otpLength);
     if (validationError) {
       setError(validationError);
       return;
     }
     setError(null);
+    setResentMessage(null);
     setSubmitting(true);
     try {
       await onVerified(code);
@@ -71,18 +78,30 @@ export function VerificationCodeView({
   };
 
   const handleResend = async () => {
-    if (secondsLeft > 0 || submitting) return;
+    if (secondsLeft > 0 || submitting || resending) return;
     setError(null);
+    setResending(true);
     try {
+      let nextCooldown = 30;
+      let nextLength = otpLength;
       if (onResend) {
-        await onResend();
+        const res = await onResend();
+        if (res?.resendCooldownSeconds && res.resendCooldownSeconds > 0) {
+          nextCooldown = res.resendCooldownSeconds;
+        }
+        if (res?.otpLength && res.otpLength > 0) {
+          nextLength = res.otpLength;
+        }
       }
-      setSecondsLeft(30);
-      setResentMessage(`A new ${otpLength}-digit verification code has been requested.`);
+      setCode('');
+      setSecondsLeft(nextCooldown);
+      setResentMessage(`A new ${nextLength}-digit verification code has been sent.`);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to resend verification code.'
       );
+    } finally {
+      setResending(false);
     }
   };
 
@@ -134,16 +153,20 @@ export function VerificationCodeView({
             <Text style={styles.resendPrompt}>{"Didn't receive the code?"}</Text>
             <Pressable
               onPress={handleResend}
-              disabled={secondsLeft > 0}
+              disabled={secondsLeft > 0 || resending || submitting}
               hitSlop={8}
             >
               <Text
                 style={[
                   styles.resendLink,
-                  secondsLeft > 0 && styles.resendDisabled,
+                  (secondsLeft > 0 || resending) && styles.resendDisabled,
                 ]}
               >
-                {secondsLeft > 0 ? `Resend in ${secondsLeft}s` : 'Resend Code'}
+                {resending
+                  ? 'Sending...'
+                  : secondsLeft > 0
+                    ? `Resend in ${secondsLeft}s`
+                    : 'Resend Code'}
               </Text>
             </Pressable>
             {resentMessage ? (
@@ -156,7 +179,7 @@ export function VerificationCodeView({
             onPress={() => {
               void handleVerify();
             }}
-            disabled={submitting}
+            disabled={submitting || resending}
             style={styles.verifyButton}
             textStyle={styles.verifyButtonText}
           />

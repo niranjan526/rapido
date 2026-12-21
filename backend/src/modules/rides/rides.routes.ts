@@ -8,9 +8,24 @@ import * as ridesService from './rides.service.js';
 
 const vehicleEnum = z.enum(['bike', 'bike_lite', 'auto', 'car', 'maxi_cab', 'travels_van']);
 
+const selectedLocationSchema = z
+  .object({
+    placeId: z.string().optional(),
+    locationName: z.string().min(1),
+    address: z.string().min(1),
+    latitude: z.number().min(-90).max(90),
+    longitude: z.number().min(-180).max(180),
+    locationType: z.enum(['pickup', 'drop']).optional(),
+  })
+  .optional();
+
 const quotesSchema = z.object({
   pickupAddress: z.string().min(2),
   dropAddress: z.string().min(2),
+  pickupLat: z.number().min(-90).max(90).optional(),
+  pickupLng: z.number().min(-180).max(180).optional(),
+  dropLat: z.number().min(-90).max(90).optional(),
+  dropLng: z.number().min(-180).max(180).optional(),
   stops: z.array(z.string().min(2)).max(2).optional(),
   routeDistanceKm: z.number().positive().optional(),
   promoCode: z.string().optional(),
@@ -19,6 +34,12 @@ const quotesSchema = z.object({
 const bookRideSchema = z.object({
   pickupAddress: z.string().min(2),
   dropAddress: z.string().min(2),
+  pickupLat: z.number().min(-90).max(90).optional(),
+  pickupLng: z.number().min(-180).max(180).optional(),
+  dropLat: z.number().min(-90).max(90).optional(),
+  dropLng: z.number().min(-180).max(180).optional(),
+  pickupLocation: selectedLocationSchema,
+  dropLocation: selectedLocationSchema,
   stops: z.array(z.string().min(2)).max(2).optional(),
   vehicleId: vehicleEnum,
   paymentMethodId: z.string().min(1),

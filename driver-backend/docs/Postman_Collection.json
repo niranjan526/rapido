@@ -1,0 +1,302 @@
+{
+  "info": {
+    "name": "Ultra Rapido Driver Backend v2.0",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Complete Driver/Captain + Financial Engine + Pass Fulfillment + Admin REST API collection."
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000" },
+    { "key": "driverToken", "value": "" },
+    { "key": "adminToken", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Auth & Sessions",
+      "item": [
+        {
+          "name": "Driver Login",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"identifier\": \"vikram@ultrarapido.in\",\n  \"password\": \"rapido123\"\n}" }
+          }
+        },
+        {
+          "name": "Driver Register (Optional Password)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/auth/register",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"firstName\": \"Kiran\",\n  \"lastName\": \"Reddy\",\n  \"dob\": \"15/06/1995\",\n  \"email\": \"kiran@ultrarapido.in\",\n  \"phone\": \"9876500099\"\n}" }
+          }
+        },
+        {
+          "name": "Verify OTP",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/auth/verify-otp",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"target\": \"9876500099\",\n  \"code\": \"1234\",\n  \"channel\": \"sms\",\n  \"purpose\": \"signup\"\n}" }
+          }
+        },
+        {
+          "name": "Verify Signup OTPs (SMS + Email)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/auth/signup/verify-otp",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"phone\": \"9876500099\",\n  \"smsCode\": \"1234\",\n  \"email\": \"kiran@ultrarapido.in\",\n  \"emailCode\": \"5678\"\n}" }
+          }
+        },
+        {
+          "name": "Google Sign Up / Sign In",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/auth/google",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"idToken\": \"dev-google:google-captain-001\",\n  \"email\": \"kiran.google@ultrarapido.in\",\n  \"fullName\": \"Kiran Google\"\n}" }
+          }
+        },
+        {
+          "name": "Apple Sign Up / Sign In",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/auth/apple",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"idToken\": \"dev-apple:apple-captain-001\",\n  \"email\": \"kiran.apple@ultrarapido.in\",\n  \"fullName\": \"Kiran Apple\"\n}" }
+          }
+        },
+        {
+          "name": "List Active Sessions",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/auth/sessions",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Profile, KYC Docs, Vehicles & Availability",
+      "item": [
+        {
+          "name": "Get Driver Profile",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/profile",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "Get Captain ID Card",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/id-card",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "List KYC Documents",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/documents",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "List Vehicles & Services",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/vehicles",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "Toggle Availability / Cycle Hub",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/api/driver/availability",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{driverToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"isOnline\": true,\n  \"latitude\": 17.4435,\n  \"longitude\": 78.3772\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Dispatch, Trips, GPS & Passes",
+      "item": [
+        {
+          "name": "Captain Dashboard",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/dashboard",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "Accept Ride",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/rides/ride-req-1/accept",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "Verify OTP & Start Ride",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/rides/ride-req-1/verify-otp",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{driverToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"otp\": \"1234\"\n}" }
+          }
+        },
+        {
+          "name": "Complete Trip (Server Financial Engine)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/rides/ride-req-1/complete",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{driverToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"actualDistanceKm\": 5.6,\n  \"actualDurationMins\": 15,\n  \"idempotencyKey\": \"trip-done-001\"\n}" }
+          }
+        },
+        {
+          "name": "List Driver Passes",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/passes",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "Request Pass Reassignment",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/passes/pass-route-1/reassignment",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{driverToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"rideId\": \"ride-req-pass-1\",\n  \"mode\": \"colleague\",\n  \"targetRiderId\": \"col-1\",\n  \"unavailableWindow\": \"Today — Remaining Shift\",\n  \"reason\": \"Vehicle Issue\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Financial Engine, Earnings, Wallet & Payouts",
+      "item": [
+        {
+          "name": "Financial Summary",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/financial-summary",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "Daily Earnings",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/earnings/daily",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "Rate Card & Fare Estimate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/rate-card/estimate",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{driverToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"vehicleCategory\": \"bike\",\n  \"distanceKm\": 5,\n  \"durationMins\": 12,\n  \"surgeMultiplier\": 1.2\n}" }
+          }
+        },
+        {
+          "name": "Wallet & Linked Payout Accounts",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/wallet",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "Request Payout (Min ₹100)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/payouts",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{driverToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"amountInr\": 500,\n  \"idempotencyKey\": \"payout-001\"\n}" }
+          }
+        },
+        {
+          "name": "Activate ₹29 Access Pass",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/incentives/access-pass/activate",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{driverToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"idempotencyKey\": \"acc-pass-001\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Notifications, Support & Admin Ops",
+      "item": [
+        {
+          "name": "Notifications Feed",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/notifications",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "Ratings Summary",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/driver/ratings",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }]
+          }
+        },
+        {
+          "name": "Admin Login",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/driver/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"identifier\": \"admin@ultrarapido.in\",\n  \"password\": \"admin123\"\n}" }
+          }
+        },
+        {
+          "name": "Admin Verify Driver",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/api/admin/drivers/cap-1/verify",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"active\"\n}" }
+          }
+        }
+      ]
+    }
+  ]
+}

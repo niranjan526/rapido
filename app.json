@@ -35,7 +35,13 @@
       "expo-image-picker",
       "expo-document-picker",
       "expo-web-browser",
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Ultra Rapido to access your location to center pickup search on the map."
+        }
+      ]
     ]
   }
 }

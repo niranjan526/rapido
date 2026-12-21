@@ -1,12 +1,27 @@
 import { NativeModules, Platform } from 'react-native';
 
+function isLocalOrLanHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === 'localhost' ||
+    lower === '127.0.0.1' ||
+    lower === '10.0.2.2' ||
+    lower.startsWith('192.168.') ||
+    lower.startsWith('10.')
+  );
+}
+
 function detectLocalHost(): string {
-  const webHostname = (
-    globalThis as { location?: { hostname?: string } }
-  ).location?.hostname;
+  const loc = (
+    globalThis as { location?: { hostname?: string; protocol?: string } }
+  ).location;
+  const webHostname = loc?.hostname;
 
   if (Platform.OS === 'web' && webHostname) {
-    return `http://${webHostname}:4000`;
+    if (isLocalOrLanHostname(webHostname) || loc?.protocol === 'http:') {
+      return `http://${webHostname}:4000`;
+    }
+    return `https://${webHostname}`;
   }
 
   const scriptUrl = (
@@ -60,15 +75,31 @@ export function hasGoogleOAuthClientId(): boolean {
 
 const resolvedHostname =
   API_HOST.match(/^https?:\/\/([^/:]+)/i)?.[1]?.toLowerCase() ?? '';
-const isLocalTarget =
-  resolvedHostname === 'localhost' ||
-  resolvedHostname === '127.0.0.1' ||
-  resolvedHostname === '10.0.2.2' ||
-  resolvedHostname.startsWith('192.168.') ||
-  resolvedHostname.startsWith('10.');
+const isLocalTarget = isLocalOrLanHostname(resolvedHostname);
+
+const resolvedDriverHostname =
+  DRIVER_API_BASE_URL.match(/^https?:\/\/([^/:]+)/i)?.[1]?.toLowerCase() ?? '';
+
+export const IS_DRIVER_API_CONFIGURED = Boolean(
+  process.env.EXPO_PUBLIC_DRIVER_API_URL ||
+    process.env.EXPO_PUBLIC_API_URL ||
+    isLocalOrLanHostname(resolvedDriverHostname)
+);
 
 export const ALLOW_DEV_OAUTH_FALLBACK =
   process.env.EXPO_PUBLIC_ALLOW_DEV_OAUTH !== 'false' &&
   (__DEV__ ||
     process.env.EXPO_PUBLIC_ALLOW_DEV_OAUTH === 'true' ||
     isLocalTarget);
+
+/**
+ * Google Maps Platform browser/SDK key injected via Expo public env vars.
+ * Never hardcode an API key in source; keep server-only secrets outside EXPO_PUBLIC_.
+ */
+export const GOOGLE_MAPS_API_KEY = (
+  process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || ''
+).trim();
+
+export function hasGoogleMapsApiKey(): boolean {
+  return Boolean(GOOGLE_MAPS_API_KEY);
+}

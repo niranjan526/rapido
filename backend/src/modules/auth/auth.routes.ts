@@ -2,12 +2,10 @@ import { Router } from 'express';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import {
-  appleOAuthSchema,
   firebaseOAuthSchema,
   firebasePhoneVerifySchema,
-  googleOAuthSchema,
   loginSchema,
-  oauthSchema,
+  otpStatusQuerySchema,
   passwordResetConfirmSchema,
   passwordResetRequestSchema,
   refreshTokenSchema,
@@ -39,33 +37,6 @@ authRouter.post(
 );
 
 authRouter.post(
-  '/google',
-  validateBody(googleOAuthSchema),
-  asyncHandler(async (req, res) => {
-    const result = await authService.oauthSignIn({ ...req.body, provider: 'google' });
-    res.status(result.isNewUser ? 201 : 200).json(result);
-  })
-);
-
-authRouter.post(
-  '/apple',
-  validateBody(appleOAuthSchema),
-  asyncHandler(async (req, res) => {
-    const result = await authService.oauthSignIn({ ...req.body, provider: 'apple' });
-    res.status(result.isNewUser ? 201 : 200).json(result);
-  })
-);
-
-authRouter.post(
-  '/oauth',
-  validateBody(oauthSchema),
-  asyncHandler(async (req, res) => {
-    const result = await authService.oauthSignIn(req.body);
-    res.status(result.isNewUser ? 201 : 200).json(result);
-  })
-);
-
-authRouter.post(
   '/otp/send',
   validateBody(sendOtpSchema),
   asyncHandler(async (req, res) => {
@@ -79,6 +50,15 @@ authRouter.post(
   validateBody(sendOtpSchema),
   asyncHandler(async (req, res) => {
     const result = await authService.sendOtpChallenge(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.get(
+  '/otp/status',
+  asyncHandler(async (req, res) => {
+    const parsed = otpStatusQuerySchema.parse(req.query);
+    const result = await authService.getOtpVerificationStatus(parsed);
     res.json(result);
   })
 );

@@ -5,7 +5,12 @@ import { query } from '../../config/db.js';
 import { authenticate } from '../../middlewares/auth.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
-import { NotFoundError } from '../../utils/errors.js';
+import { NotFoundError, ConflictError, BadRequestError } from '../../utils/errors.js';
+import {
+  buildInPlaceholders,
+  getPhoneLookupCandidates,
+  isPlausibleMobileNumber,
+} from '../../utils/phoneVerification.js';
 
 const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2).optional(),
@@ -79,20 +84,60 @@ usersRouter.patch(
     if (existing.rowCount === 0) throw new NotFoundError('User not found.');
     const cur = existing.rows[0];
 
+    const nextEmail = body.email ?? cur.email;
+    const nextPhone = body.phone ? body.phone.replace(/[\s-]/g, '') : cur.phone;
+    const emailChanged = Boolean(
+      body.email && body.email.toLowerCase() !== String(cur.email ?? '').toLowerCase()
+    );
+    const phoneChanged = Boolean(
+      body.phone &&
+        !getPhoneLookupCandidates(nextPhone).includes(String(cur.phone ?? ''))
+    );
+
+    if (phoneChanged) {
+      if (!isPlausibleMobileNumber(nextPhone)) {
+        throw new BadRequestError(
+          'Enter a valid active mobile number (dummy, repeated, or invalid numbers are not allowed).'
+        );
+      }
+      const candidates = getPhoneLookupCandidates(nextPhone);
+      const conflict = await query<{ id: string }>(
+        `SELECT id FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)}) AND id <> $${candidates.length + 1}`,
+        [...candidates, req.user!.userId]
+      );
+      if (conflict.rowCount && conflict.rowCount > 0) {
+        throw new ConflictError('This mobile number is already registered to another account.');
+      }
+    }
+
+    if (emailChanged) {
+      const emailConflict = await query<{ id: string }>(
+        'SELECT id FROM users WHERE LOWER(email) = $1 AND id <> $2',
+        [nextEmail.toLowerCase(), req.user!.userId]
+      );
+      if (emailConflict.rowCount && emailConflict.rowCount > 0) {
+        throw new ConflictError('This email address is already registered to another account.');
+      }
+    }
+
     const updated = await query(
       `UPDATE users SET
          full_name = $1,
          email = $2,
          phone = $3,
-         emergency_contact_phone = $4,
-         avatar_url = $5,
+         is_email_verified = $4,
+         is_phone_verified = $5,
+         emergency_contact_phone = $6,
+         avatar_url = $7,
          updated_at = NOW()
-       WHERE id = $6
-       RETURNING id, full_name, email, phone, avatar_url, emergency_contact_phone, customer_rating, total_rides`,
+       WHERE id = $8
+       RETURNING id, full_name, email, phone, is_email_verified, is_phone_verified, avatar_url, emergency_contact_phone, customer_rating, total_rides`,
       [
         body.fullName ?? cur.full_name,
-        body.email ?? cur.email,
-        body.phone ?? cur.phone,
+        nextEmail,
+        nextPhone,
+        emailChanged ? false : cur.is_email_verified,
+        phoneChanged ? false : cur.is_phone_verified,
         body.emergencyContact ?? cur.emergency_contact_phone,
         body.avatarUrl ?? cur.avatar_url,
         req.user!.userId,
@@ -105,6 +150,10 @@ usersRouter.patch(
       fullName: row.full_name,
       email: row.email,
       phone: row.phone,
+      isEmailVerified: row.is_email_verified,
+      isPhoneVerified: row.is_phone_verified,
+      ...(phoneChanged ? { phoneVerificationRequired: true } : {}),
+      ...(emailChanged ? { emailVerificationRequired: true } : {}),
       avatarUrl: row.avatar_url ?? undefined,
       emergencyContact: row.emergency_contact_phone ?? undefined,
       rating: Number(row.customer_rating),

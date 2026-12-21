@@ -5,6 +5,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
@@ -33,10 +34,11 @@ import {
 import {
   BackendNotConfiguredError,
   type RideOtpDetails,
-  backendConfig,
+  customerBackendConfig,
   distancePassService,
   rideOtpService,
   routePassService,
+  setBackendAuthToken,
 } from '@/services/backendContract';
 import type {
   ActivePass,
@@ -50,6 +52,7 @@ import type {
   PaymentMethodItem,
   RidePassCoverage,
   RoutePassDailyRide,
+  SelectedLocationData,
   SupportIssueTopic,
   TripRecord,
   TrustedContact,
@@ -106,7 +109,7 @@ export interface PendingCustomerSignUp {
   phone: string;
   devSmsOtp?: string;
   devEmailOtp?: string;
-  smsOtpLength?: 4 | 6;
+  smsOtpLength?: number;
   smsNotice?: string;
 }
 
@@ -151,7 +154,13 @@ interface AppStateValue {
     target: string;
     channel: 'sms' | 'email';
     purpose?: 'signup' | 'login' | 'reset';
-  }) => Promise<{ devOtpCode?: string; otpLength?: 4 | 6; notice?: string }>;
+  }) => Promise<{
+    devOtpCode?: string;
+    otpLength?: number;
+    codeLength?: number;
+    resendCooldownSeconds?: number;
+    notice?: string;
+  }>;
   signInCustomer: (payload: {
     identifier: string;
     password?: string;
@@ -216,6 +225,8 @@ interface AppStateValue {
     fareInr: number;
     pickupAddress: string;
     dropAddress: string;
+    pickupLocation?: SelectedLocationData;
+    dropLocation?: SelectedLocationData;
     vehicleName?: string;
     driverName?: string;
     assignedRiderId?: string;
@@ -310,6 +321,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [appRole, setAppRole] = useState<'customer' | 'captain'>('customer');
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState<string | null>(null);
+  const latestAuthTokensRef = useRef<{
+    accessToken: string | null;
+    refreshToken: string | null;
+  }>({ accessToken: null, refreshToken: null });
   const [pendingCustomerSignUp, setPendingCustomerSignUp] =
     useState<PendingCustomerSignUp | null>(null);
   const [user, setUser] = useState<CustomerUser>(INITIAL_CUSTOMER_USER);
@@ -418,7 +433,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshRoutePasses = useCallback(async () => {
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       return;
     }
     try {
@@ -437,9 +452,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, [persistRoutePassDailyRides, persistRoutePasses]);
 
   const refreshDistancePasses = useCallback(async () => {
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       setDistancePassSyncError(
-        'Distance Pass backend API is not configured (EXPO_PUBLIC_API_BASE_URL unset).'
+        'Distance Pass backend API is not configured.'
       );
       return;
     }
@@ -532,6 +547,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (sessionRaw) {
           const parsed = JSON.parse(sessionRaw) as Partial<PersistedCustomerSession>;
           if (parsed.isAuthenticated && parsed.user) {
+            setBackendAuthToken(parsed.accessToken ?? null);
             setUser(parsed.user);
             setAppRole(parsed.role === 'captain' ? 'captain' : 'customer');
             setAccessToken(parsed.accessToken ?? null);
@@ -597,7 +613,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         password,
       });
 
-      let smsOtpLength: 4 | 6 = 4;
+      let smsOtpLength: number = res.verification?.sms?.codeLength ?? 4;
       let devSmsOtp = res.verification?.sms?.devOtpCode;
       let smsNotice: string | undefined;
 
@@ -609,14 +625,21 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           smsNotice = `6-digit SMS OTP sent via Firebase to ${fbRes.e164Phone}.`;
         } else {
           smsNotice =
-            'Firebase Phone Auth did not send SMS for this number (add it under Authentication > Phone > Phone numbers for testing on Spark, or upgrade to Blaze). Using local 4-digit OTP fallback.';
+            'Firebase Phone Auth did not send SMS for this number (add it under Authentication > Phone > Phone numbers for testing on Spark, or upgrade to Blaze). Using backend OTP fallback.';
         }
       }
 
       const nextUser = mapBackendUser(res.user);
+      if (res.accessToken) {
+        latestAuthTokensRef.current = {
+          accessToken: res.accessToken,
+          refreshToken: res.refreshToken ?? null,
+        };
+        setBackendAuthToken(res.accessToken);
+        setAccessToken(res.accessToken);
+        setRefreshToken(res.refreshToken ?? null);
+      }
       setUser(nextUser);
-      setAccessToken(res.accessToken);
-      setRefreshToken(res.refreshToken);
       setPendingCustomerSignUp({
         fullName: nextUser.fullName,
         email: nextUser.email,
@@ -627,7 +650,21 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         smsNotice,
       });
 
-      return res;
+      return {
+        ...res,
+        verification: res.verification
+          ? {
+              ...res.verification,
+              sms: res.verification.sms
+                ? {
+                    ...res.verification.sms,
+                    devOtpCode: devSmsOtp,
+                    codeLength: smsOtpLength,
+                  }
+                : res.verification.sms,
+            }
+          : res.verification,
+      };
     };
 
   const verifyAuthOtp: AppStateValue['verifyAuthOtp'] = async ({
@@ -645,6 +682,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         phone: normalizeDigitsPhone('+91', target),
         purpose,
       });
+      if (res.accessToken) {
+        latestAuthTokensRef.current = {
+          accessToken: res.accessToken,
+          refreshToken: res.refreshToken ?? null,
+        };
+        setBackendAuthToken(res.accessToken);
+        setAccessToken(res.accessToken);
+        setRefreshToken(res.refreshToken ?? null);
+      }
+      if (res.user) {
+        setUser(mapBackendUser(res.user));
+      }
       return {
         verified: res.verified,
         signupCompleted: res.verificationStatus?.signupCompleted,
@@ -660,6 +709,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       channel,
       purpose,
     });
+    if (res.accessToken) {
+      latestAuthTokensRef.current = {
+        accessToken: res.accessToken,
+        refreshToken: res.refreshToken ?? null,
+      };
+      setBackendAuthToken(res.accessToken);
+      setAccessToken(res.accessToken);
+      setRefreshToken(res.refreshToken ?? null);
+    }
+    if (res.user) {
+      setUser(mapBackendUser(res.user));
+    }
     return {
       verified: res.verified,
       signupCompleted: res.verificationStatus?.signupCompleted,
@@ -678,6 +739,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         return {
           devOtpCode: undefined,
           otpLength: 6,
+          codeLength: 6,
           notice: `6-digit SMS OTP re-sent via Firebase to ${fbRes.e164Phone}.`,
         };
       }
@@ -693,7 +755,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     });
     return {
       devOtpCode: res.devOtpCode,
-      otpLength: 4,
+      otpLength: res.codeLength ?? 4,
+      codeLength: res.codeLength,
+      resendCooldownSeconds: res.resendCooldownSeconds,
       notice: undefined,
     };
   };
@@ -720,6 +784,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         });
 
     const nextUser = mapBackendUser(res.user);
+    latestAuthTokensRef.current = {
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken ?? null,
+    };
+    setBackendAuthToken(res.accessToken);
     setUser(nextUser);
     setAppRole(payload.role);
     setAccessToken(res.accessToken);
@@ -727,6 +796,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setPendingCustomerSignUp(null);
     setIsAuthenticated(true);
     await persistSession(nextUser, payload.role, res.accessToken, res.refreshToken);
+    if (payload.role === 'customer') {
+      void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
+    }
     return res;
   };
 
@@ -739,9 +811,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     const cleanIdentifier = identifier.trim();
 
     if (password !== undefined) {
+      const compactIdentifier = cleanIdentifier.replace(/[\s-]/g, '');
       const normalizedIdentifier = cleanIdentifier.includes('@')
         ? cleanIdentifier.toLowerCase()
-        : normalizeDigitsPhone('+91', cleanIdentifier);
+        : compactIdentifier.startsWith('+') && !compactIdentifier.startsWith('+91')
+          ? compactIdentifier
+          : normalizeDigitsPhone('+91', cleanIdentifier);
       const res = await authApi.login({
         scope: role,
         identifier: normalizedIdentifier,
@@ -750,6 +825,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       });
 
       const nextUser = mapBackendUser(res.user);
+      setBackendAuthToken(res.accessToken);
       setUser(nextUser);
       setAppRole(role);
       setAccessToken(res.accessToken);
@@ -765,6 +841,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // Ignore storage cleanup errors after clearing in-memory auth state.
         }
+      }
+      if (role === 'customer') {
+        void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
       }
       return;
     }
@@ -823,11 +902,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       phone: mergedPhone || INITIAL_CUSTOMER_USER.phone,
     };
 
+    const effectiveAccessToken = latestAuthTokensRef.current.accessToken ?? accessToken;
+    const effectiveRefreshToken = latestAuthTokensRef.current.refreshToken ?? refreshToken;
+
+    setBackendAuthToken(effectiveAccessToken);
     setUser(nextUser);
     setAppRole('customer');
     setPendingCustomerSignUp(null);
     setIsAuthenticated(true);
-    await persistSession(nextUser, 'customer', accessToken, refreshToken);
+    await persistSession(nextUser, 'customer', effectiveAccessToken, effectiveRefreshToken);
+    void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
   };
 
   const signInRider: AppStateValue['signInRider'] = async (payload) => {
@@ -844,14 +928,24 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Clear local session cleanly even if backend is unreachable.
     }
+    latestAuthTokensRef.current = { accessToken: null, refreshToken: null };
+    setBackendAuthToken(null);
     setIsAuthenticated(false);
     setAppRole('customer');
     setAccessToken(null);
     setRefreshToken(null);
     setPendingCustomerSignUp(null);
     setUser(INITIAL_CUSTOMER_USER);
+    setRoutePasses([]);
+    setDistancePasses([]);
+    setRoutePassDailyRides([]);
     try {
-      await AsyncStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
+      await AsyncStorage.multiRemove([
+        CUSTOMER_SESSION_STORAGE_KEY,
+        ROUTE_PASSES_STORAGE_KEY,
+        DISTANCE_PASSES_STORAGE_KEY,
+        ROUTE_PASS_DAILY_RIDES_STORAGE_KEY,
+      ]);
     } catch {
       // Ignore storage cleanup errors after clearing in-memory auth state.
     }
@@ -963,11 +1057,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           ? payload.passCoverage
           : undefined;
 
-      if (backendConfig.isConfigured) {
+      if (customerBackendConfig.isConfigured) {
         try {
           const response = await distancePassService.bookRideWithDistancePass({
             pickupAddress: payload.pickupAddress,
             dropAddress: payload.dropAddress,
+            pickupLat: payload.pickupLocation?.latitude,
+            pickupLng: payload.pickupLocation?.longitude,
+            dropLat: payload.dropLocation?.latitude,
+            dropLng: payload.dropLocation?.longitude,
+            pickupLocation: payload.pickupLocation,
+            dropLocation: payload.dropLocation,
             vehicleId: payload.vehicleId,
             paymentMethodId: effectiveCoverage ? 'pass' : 'cash',
             quotedFareInr: payload.fareInr,
@@ -1016,6 +1116,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         dateLabel: `Today, ${formatNowTime()}`,
         pickupAddress: payload.pickupAddress,
         dropAddress: payload.dropAddress,
+        pickupLocation: payload.pickupLocation,
+        dropLocation: payload.dropLocation,
         vehicleName: resolvedVehicleName,
         vehicleId: payload.vehicleId,
         fareInr:
@@ -1065,11 +1167,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (processedDeductionTripIds.includes(tripId)) {
         return {
           deductedDistanceKm: 0,
-          syncedWithBackend: backendConfig.isConfigured,
+          syncedWithBackend: customerBackendConfig.isConfigured,
         };
       }
 
-      if (!backendConfig.isConfigured) {
+      if (!customerBackendConfig.isConfigured) {
         setTrips((prev) => {
           const next = prev.map((item) =>
             item.id === tripId
@@ -1148,7 +1250,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const cancelBookedRide: AppStateValue['cancelBookedRide'] = useCallback(
     async (tripId, reason = 'Cancelled by customer') => {
-      if (backendConfig.isConfigured) {
+      if (customerBackendConfig.isConfigured) {
         try {
           await distancePassService.cancelRideWithoutDeduction({
             rideId: tripId,

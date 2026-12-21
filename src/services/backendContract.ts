@@ -1,4 +1,4 @@
-import { DRIVER_API_BASE_URL } from '@/config/api';
+import { CUSTOMER_API_BASE_URL, DRIVER_API_BASE_URL } from '@/config/api';
 import { authApi, normalizeDigitsPhone } from '@/services/authApi';
 import {
   confirmFirebasePhoneOtp,
@@ -18,6 +18,7 @@ import type {
   RideOtpStatus,
   RidePassCoverage,
   RoutePassDailyRide,
+  SelectedLocationData,
   TripRecord,
   TrustedContact,
   VehicleId,
@@ -198,6 +199,12 @@ export interface DistancePassBackendContract {
   bookRideWithDistancePass(payload: {
     pickupAddress: string;
     dropAddress: string;
+    pickupLat?: number;
+    pickupLng?: number;
+    dropLat?: number;
+    dropLng?: number;
+    pickupLocation?: SelectedLocationData;
+    dropLocation?: SelectedLocationData;
     vehicleId: VehicleId;
     paymentMethodId: string;
     quotedFareInr: number;
@@ -223,13 +230,31 @@ export interface DistancePassBackendContract {
   }): Promise<{ tripId: string; status: 'cancelled'; deductedDistanceKm: 0 }>;
 }
 
+let backendAuthToken: string | null = null;
+
+export function setBackendAuthToken(token: string | null): void {
+  backendAuthToken = token && token.trim() ? token.trim() : null;
+}
+
 export const backendConfig = {
   apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL ?? '',
   isConfigured: Boolean(process.env.EXPO_PUBLIC_API_BASE_URL),
 };
 
+export const customerBackendConfig = {
+  apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL || CUSTOMER_API_BASE_URL,
+  isConfigured: Boolean(
+    process.env.EXPO_PUBLIC_API_BASE_URL || CUSTOMER_API_BASE_URL
+  ),
+};
+
 function buildApiUrl(path: string): string {
   const base = backendConfig.apiBaseUrl.replace(/\/+$/, '');
+  return `${base}${path}`;
+}
+
+function buildCustomerApiUrl(path: string): string {
+  const base = customerBackendConfig.apiBaseUrl.replace(/\/+$/, '');
   return `${base}${path}`;
 }
 
@@ -238,7 +263,7 @@ export const rideOtpService: RideOtpBackendContract = {
     const query: RideOtpQuery =
       typeof input === 'string' ? { rideId: input } : input;
 
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       return {
         rideId: query.rideId,
         otpCode: null,
@@ -250,8 +275,8 @@ export const rideOtpService: RideOtpBackendContract = {
         journeySlot: query.journeySlot,
         unavailableReason:
           query.bookingType === 'route_pass'
-            ? `Daily Route Pass OTP (${query.scheduledDateIso ?? 'scheduled ride'}${query.scheduledTimeLabel ? ` • ${query.scheduledTimeLabel}` : ''}) requires backend generation (EXPO_PUBLIC_API_BASE_URL is not configured).`
-            : 'Ride OTP service is not connected (EXPO_PUBLIC_API_BASE_URL is not configured). Backend OTP generation is required.',
+            ? `Daily Route Pass OTP (${query.scheduledDateIso ?? 'scheduled ride'}${query.scheduledTimeLabel ? ` • ${query.scheduledTimeLabel}` : ''}) requires backend generation.`
+            : 'Ride OTP service is not connected. Backend OTP generation is required.',
       };
     }
 
@@ -267,12 +292,17 @@ export const rideOtpService: RideOtpBackendContract = {
 
     try {
       const response = await fetch(
-        buildApiUrl(
+        buildCustomerApiUrl(
           `/rides/${encodeURIComponent(query.rideId)}/otp${qs ? `?${qs}` : ''}`
         ),
         {
           method: 'GET',
-          headers: { Accept: 'application/json' },
+          headers: {
+            Accept: 'application/json',
+            ...(backendAuthToken
+              ? { Authorization: `Bearer ${backendAuthToken}` }
+              : {}),
+          },
         }
       );
 
@@ -333,13 +363,13 @@ export const rideOtpService: RideOtpBackendContract = {
     passId: string,
     scheduledDateIso?: string
   ): Promise<RoutePassDailyRide[]> {
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       return [];
     }
     const qs = scheduledDateIso
       ? `?date=${encodeURIComponent(scheduledDateIso)}`
       : '';
-    return requestJson<RoutePassDailyRide[]>(
+    return requestCustomerJson<RoutePassDailyRide[]>(
       `/passes/route/${encodeURIComponent(passId)}/daily-rides${qs}`,
       { method: 'GET' }
     );
@@ -462,6 +492,33 @@ export const rideOtpService: RideOtpBackendContract = {
   },
 };
 
+async function requestCustomerJson<T>(path: string, init?: RequestInit): Promise<T> {
+  if (!customerBackendConfig.isConfigured) {
+    throw new BackendNotConfiguredError('Customer Pass & Ride Ledger API');
+  }
+  const response = await fetch(buildCustomerApiUrl(path), {
+    ...init,
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      ...(backendAuthToken ? { Authorization: `Bearer ${backendAuthToken}` } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!response.ok) {
+    const errPayload = (await response.json().catch(() => ({}))) as {
+      message?: string;
+      error?: { message?: string };
+    };
+    throw new Error(
+      errPayload.error?.message ||
+        errPayload.message ||
+        `Customer API error (${response.status})`
+    );
+  }
+  return (await response.json()) as T;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   if (!backendConfig.isConfigured) {
     throw new BackendNotConfiguredError('Distance Pass & Ride Ledger API');
@@ -470,6 +527,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(backendAuthToken ? { Authorization: `Bearer ${backendAuthToken}` } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -484,14 +542,14 @@ export const routePassService: Pick<
   'fetchActiveRoutePasses' | 'purchaseRoutePass'
 > = {
   async fetchActiveRoutePasses() {
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       return [];
     }
-    return requestJson<ActivePass[]>('/passes/route/active', { method: 'GET' });
+    return requestCustomerJson<ActivePass[]>('/passes/route/active', { method: 'GET' });
   },
 
   async purchaseRoutePass(payload) {
-    return requestJson<ActivePass>('/passes/route/purchase', {
+    return requestCustomerJson<ActivePass>('/passes/route/purchase', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -500,31 +558,31 @@ export const routePassService: Pick<
 
 export const distancePassService: DistancePassBackendContract = {
   async fetchDistancePasses() {
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       return [];
     }
-    return requestJson<DistancePassRecord[]>('/passes/distance', { method: 'GET' });
+    return requestCustomerJson<DistancePassRecord[]>('/passes/distance', { method: 'GET' });
   },
 
   async purchaseDistancePass(payload) {
-    return requestJson<DistancePassRecord>('/passes/distance/purchase', {
+    return requestCustomerJson<DistancePassRecord>('/passes/distance/purchase', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
   async evaluateRideCoverage(payload) {
-    if (!backendConfig.isConfigured) {
+    if (!customerBackendConfig.isConfigured) {
       return null;
     }
-    return requestJson<RidePassCoverage | null>('/passes/distance/evaluate-coverage', {
+    return requestCustomerJson<RidePassCoverage | null>('/passes/distance/evaluate-coverage', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
   async bookRideWithDistancePass(payload) {
-    return requestJson<{
+    return requestCustomerJson<{
       trip: TripRecord;
       updatedPass?: DistancePassRecord | null;
     }>('/rides/book', {
@@ -534,7 +592,7 @@ export const distancePassService: DistancePassBackendContract = {
   },
 
   async completeRideWithPassDeduction(payload) {
-    return requestJson<{
+    return requestCustomerJson<{
       trip: TripRecord;
       updatedPass?: DistancePassRecord | null;
       deductedDistanceKm: number;
@@ -549,7 +607,7 @@ export const distancePassService: DistancePassBackendContract = {
   },
 
   async cancelRideWithoutDeduction(payload) {
-    return requestJson<{
+    return requestCustomerJson<{
       tripId: string;
       status: 'cancelled';
       deductedDistanceKm: 0;

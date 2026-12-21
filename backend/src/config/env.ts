@@ -7,7 +7,11 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
   API_PREFIX: z.string().default('/api/v1'),
-  CORS_ORIGINS: z.string().default('http://localhost:8081,http://localhost:19006,http://localhost:3000'),
+  CORS_ORIGINS: z
+    .string()
+    .default(
+      'http://localhost:8081,http://127.0.0.1:8081,http://localhost:19006,http://127.0.0.1:19006,http://localhost:3000,http://127.0.0.1:3000'
+    ),
   DATABASE_URL: z.string().default('postgresql://postgres:postgres@localhost:5432/ultra_rapido'),
   DB_POOL_MAX: z.coerce.number().int().positive().default(20),
   DB_SSL: z
@@ -25,6 +29,8 @@ const envSchema = z.object({
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('30d'),
   OTP_EXPIRY_MINUTES: z.coerce.number().int().positive().default(10),
+  OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().positive().default(30),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
   RIDE_OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
   UPLOAD_DIR: z.string().default('./uploads'),
   MAX_UPLOAD_FILE_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
@@ -37,6 +43,20 @@ const envSchema = z.object({
   OAUTH_ALLOW_UNVERIFIED_DEV_TOKENS: z
     .string()
     .default('true')
+    .transform((v) => v === 'true'),
+  TWILIO_ACCOUNT_SID: z.string().trim().optional().default(''),
+  TWILIO_AUTH_TOKEN: z.string().trim().optional().default(''),
+  TWILIO_VERIFY_SERVICE_SID: z.string().trim().optional().default(''),
+  TWILIO_FROM_NUMBER: z.string().trim().optional().default(''),
+  TWILIO_LOOKUP_ENABLED: z
+    .string()
+    .optional()
+    .default('false')
+    .transform((v) => v === 'true'),
+  STRICT_PHONE_DELIVERY: z
+    .string()
+    .optional()
+    .default('false')
     .transform((v) => v === 'true'),
 });
 

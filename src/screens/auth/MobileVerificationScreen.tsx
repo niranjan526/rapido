@@ -31,13 +31,14 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
     devOtpHint: initialHint,
     otpLength: initialOtpLength,
     notice: initialNotice,
+    resendCooldownSeconds = 30,
   } = route.params;
   const { completeCustomerSignUp, pendingCustomerSignUp, resendAuthOtp, verifyAuthOtp } =
     useAppState();
   const [devOtpHint, setDevOtpHint] = useState<string | undefined>(
     initialHint ?? pendingCustomerSignUp?.devSmsOtp
   );
-  const [otpLength, setOtpLength] = useState<4 | 6>(
+  const [otpLength, setOtpLength] = useState<number>(
     initialOtpLength ?? pendingCustomerSignUp?.smsOtpLength ?? 4
   );
   const [notice, setNotice] = useState<string | undefined>(
@@ -47,8 +48,9 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
   return (
     <VerificationCodeView
       title="Verify Phone"
-      subtitle={`Enter the ${otpLength}-digit code sent to ${maskPhone(phone)}`}
+      subtitle={`Enter the ${otpLength}-digit SMS code sent to ${maskPhone(phone)}`}
       otpLength={otpLength}
+      initialCooldownSeconds={resendCooldownSeconds}
       devOtpHint={devOtpHint}
       notice={notice}
       onBackPress={() => navigation.goBack()}
@@ -70,9 +72,16 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
         } else if (res.otpLength === 6) {
           setDevOtpHint(undefined);
         }
+        if (res.codeLength ?? res.otpLength) {
+          setOtpLength(res.codeLength ?? res.otpLength ?? 4);
+        }
+        return {
+          otpLength: res.codeLength ?? res.otpLength,
+          resendCooldownSeconds: res.resendCooldownSeconds,
+        };
       }}
       onVerified={async (code) => {
-        await verifyAuthOtp({
+        const result = await verifyAuthOtp({
           scope,
           target: phone,
           code,
@@ -80,7 +89,7 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
           purpose,
         });
 
-        if (nextRoute === 'EmailVerification') {
+        if (nextRoute === 'EmailVerification' && !result.signupCompleted) {
           navigation.navigate('EmailVerification', {
             email: email ?? 'your email address',
             fullName,
