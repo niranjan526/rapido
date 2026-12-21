@@ -22,6 +22,8 @@ export type AuthStackParamList = {
     scope?: 'customer' | 'captain';
     purpose?: 'signup' | 'login' | 'reset';
     devOtpHint?: string;
+    otpLength?: number;
+    resendCooldownSeconds?: number;
     nextRoute?: 'EmailVerification' | 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
   };
   EmailVerification: {
@@ -35,7 +37,13 @@ export type AuthStackParamList = {
   };
   VerificationComplete: { mode: 'signup' | 'login' };
   ResetPassword: { role?: 'customer' | 'captain' } | undefined;
-  ResetLinkSent: { target: string; scope?: 'customer' | 'captain'; devOtpHint?: string };
+  ResetLinkSent: {
+    target: string;
+    scope?: 'customer' | 'captain';
+    devOtpHint?: string;
+    otpLength?: number;
+    resendCooldownSeconds?: number;
+  };
 };
 
 export type MainTabParamList = {

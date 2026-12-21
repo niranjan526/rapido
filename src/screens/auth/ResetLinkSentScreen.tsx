@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { PrimaryButton, ScreenContainer, TextField } from '@/components';
@@ -18,51 +18,85 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'ResetLinkSent'>;
 export function ResetLinkSentScreen({ navigation, route }: Props) {
   const { authMaxWidth, horizontalPadding, isShortScreen, isVeryCompact } =
     useResponsiveLayout();
-  const { target, scope = 'customer', devOtpHint: initialHint } = route.params;
+  const {
+    target,
+    scope = 'customer',
+    devOtpHint: initialHint,
+    otpLength: initialOtpLength,
+    resendCooldownSeconds = 30,
+  } = route.params;
+  const isPhoneTarget = !target.includes('@');
   const [devOtpHint, setDevOtpHint] = useState<string | undefined>(initialHint);
+  const [otpLength, setOtpLength] = useState<number>(initialOtpLength ?? (isPhoneTarget ? 6 : 4));
   const [otpCode, setOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [resentNote, setResentNote] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(resendCooldownSeconds);
+  const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const circleSize = isShortScreen || isVeryCompact ? 96 : 128;
 
+  useEffect(() => {
+    if (secondsLeft <= 0) return;
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [secondsLeft]);
+
   const handleConfirmReset = async () => {
-    if (submitting) return;
-    if (!/^\d{4}$/.test(otpCode.trim())) {
-      setResentNote('Enter the 4-digit reset code sent to your email or phone.');
+    if (submitting || resending) return;
+    const cleanCode = otpCode.replace(/\D/g, '');
+    if (isPhoneTarget ? !/^\d{4,8}$/.test(cleanCode) : !/^\d{4}$/.test(cleanCode)) {
+      setFeedback({
+        tone: 'error',
+        text: isPhoneTarget
+          ? `Enter the ${otpLength}-digit SMS OTP sent to your phone.`
+          : 'Enter the 4-digit reset code sent to your email.',
+      });
       return;
     }
     if (newPassword.length < 6) {
-      setResentNote('New password must be at least 6 characters.');
+      setFeedback({ tone: 'error', text: 'New password must be at least 6 characters.' });
       return;
     }
+    setFeedback(null);
     setSubmitting(true);
     try {
       await authApi.confirmPasswordReset({
         scope,
         target,
-        code: otpCode.trim(),
+        code: cleanCode,
         newPassword,
       });
       navigation.navigate('Login', { role: scope });
     } catch (err) {
-      setResentNote(
-        err instanceof Error ? err.message : 'Unable to reset password.'
-      );
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Unable to reset password.',
+      });
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleResend = async () => {
+    if (secondsLeft > 0 || submitting || resending) return;
+    setFeedback(null);
+    setResending(true);
     try {
       const res = await authApi.requestPasswordReset({ scope, target });
       if (res.devOtpCode) setDevOtpHint(res.devOtpCode);
-      setResentNote(`Reset OTP re-sent to ${target}.`);
+      if (res.codeLength) setOtpLength(res.codeLength);
+      setSecondsLeft(res.resendCooldownSeconds ?? 30);
+      setFeedback({ tone: 'success', text: `Reset OTP re-sent to ${target}.` });
     } catch (err) {
-      setResentNote(
-        err instanceof Error ? err.message : 'Unable to resend reset OTP.'
-      );
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Unable to resend reset OTP.',
+      });
+    } finally {
+      setResending(false);
     }
   };
 
@@ -88,15 +122,15 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
             ]}
           >
             <Ionicons
-              name="mail-unread-outline"
+              name={isPhoneTarget ? 'chatbubble-ellipses-outline' : 'mail-unread-outline'}
               size={isShortScreen || isVeryCompact ? 42 : 52}
               color={COLORS.brandDarkGoldText}
             />
           </View>
 
-          <Text style={styles.heading}>Link Sent</Text>
+          <Text style={styles.heading}>Reset Code Sent</Text>
           <Text style={styles.description}>
-            {`We sent a 4-digit password reset code to ${target}. Enter the code and your new password below.`}
+            {`We sent a ${otpLength}-digit password reset code to ${target}. Enter the code and your new password below.`}
           </Text>
           {__DEV__ && devOtpHint ? (
             <Text style={styles.resentText}>{`Dev Reset OTP: ${devOtpHint}`}</Text>
@@ -105,10 +139,10 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
           <View style={{ width: '100%', gap: SPACING.sm, marginTop: SPACING.md }}>
             <TextField
               value={otpCode}
-              onChangeText={setOtpCode}
-              placeholder="4-digit OTP code"
+              onChangeText={(text) => setOtpCode(text.replace(/\D/g, ''))}
+              placeholder={`${otpLength}-digit OTP code`}
               keyboardType="number-pad"
-              maxLength={4}
+              maxLength={isPhoneTarget ? 8 : 4}
             />
             <TextField
               value={newPassword}
@@ -142,15 +176,29 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
             onPress={() => {
               void handleResend();
             }}
+            disabled={secondsLeft > 0 || resending || submitting}
             hitSlop={8}
             style={styles.secondaryAction}
           >
             <Text style={styles.secondaryText}>
-              {"Didn't receive the code? Send again"}
+              {resending
+                ? 'Sending...'
+                : secondsLeft > 0
+                  ? `Resend code in ${secondsLeft}s`
+                  : "Didn't receive the code? Send again"}
             </Text>
           </Pressable>
 
-          {resentNote ? <Text style={styles.resentText}>{resentNote}</Text> : null}
+          {feedback ? (
+            <Text
+              style={[
+                styles.resentText,
+                feedback.tone === 'error' && { color: COLORS.dangerRed },
+              ]}
+            >
+              {feedback.text}
+            </Text>
+          ) : null}
         </View>
       </View>
     </ScreenContainer>

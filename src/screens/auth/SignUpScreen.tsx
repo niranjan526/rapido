@@ -153,6 +153,8 @@ export function SignUpScreen({ navigation }: Props) {
         scope: 'customer',
         purpose: 'signup',
         devOtpHint: res.verification?.sms?.devOtpCode,
+        otpLength: res.verification?.sms?.codeLength,
+        resendCooldownSeconds: res.verification?.sms?.resendCooldownSeconds,
         nextRoute: 'EmailVerification',
       });
     } catch (err) {
