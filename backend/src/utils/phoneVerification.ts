@@ -35,6 +35,39 @@ export function isPlausibleMobileNumber(rawPhone: string): boolean {
   return /^\+[1-9]\d{7,14}$/.test(cleaned) && !isDummyDigits(digits);
 }
 
+export function normalizeAuthIdentifier(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.includes('@')) {
+    return trimmed.toLowerCase();
+  }
+  return trimmed.replace(/[\s-]/g, '');
+}
+
+/**
+ * Generates equivalent phone lookup candidates (stripped, digits-only, bare 10-digit,
+ * and +91/91-prefixed forms for Indian mobile numbers) so login/OTP lookups work
+ * consistently whether stored with or without a country code.
+ */
+export function getPhoneLookupCandidates(rawPhone: string): string[] {
+  const cleaned = rawPhone.trim().replace(/[\s-]/g, '');
+  const digits = cleaned.replace(/\D/g, '');
+  const candidates = new Set<string>();
+  if (cleaned) candidates.add(cleaned);
+  if (digits) candidates.add(digits);
+  if (digits.length === 10) {
+    candidates.add(`+91${digits}`);
+    candidates.add(`91${digits}`);
+  } else if (digits.length === 12 && digits.startsWith('91')) {
+    candidates.add(digits.slice(2));
+    candidates.add(`+${digits}`);
+  }
+  return Array.from(candidates);
+}
+
+export function buildInPlaceholders(count: number, startIndex = 1): string {
+  return Array.from({ length: count }, (_, idx) => `$${startIndex + idx}`).join(', ');
+}
+
 export function normalizeToE164(rawPhone: string): string {
   const cleaned = rawPhone.trim().replace(/[\s-]/g, '');
   if (cleaned.startsWith('+')) {

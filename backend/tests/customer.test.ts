@@ -442,4 +442,84 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       expect(otpRes.status).toBe(400);
     }
   });
+
+  it('supports login by email, hyphenated email, bare 10-digit phone, +91 phone, captain role, and rejects invalid credentials', async () => {
+    // Register with hyphenated email & +91-prefixed Indian mobile number
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Kiran Rao',
+      email: 'kiran-rao@example.com',
+      phone: '+919876540011',
+      password: 'password123',
+      role: 'customer',
+    });
+    expect(reg.status).toBe(201);
+
+    // Verify SMS using bare 10-digit phone (format differs from stored +919876540011)
+    const verifySms = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: '9876540011',
+      code: reg.body.verification.sms.devOtpCode,
+      channel: 'sms',
+      purpose: 'signup',
+    });
+    expect(verifySms.status).toBe(200);
+    expect(verifySms.body.verificationStatus.isPhoneVerified).toBe(true);
+
+    // Verify hyphenated email OTP
+    const verifyEmail = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: 'Kiran-Rao@Example.com',
+      code: reg.body.verification.email.devOtpCode,
+      channel: 'email',
+      purpose: 'signup',
+    });
+    expect(verifyEmail.status).toBe(200);
+    expect(verifyEmail.body.verificationStatus.signupCompleted).toBe(true);
+
+    // Login via hyphenated email (case-insensitive), bare 10-digit phone, and +91 phone
+    for (const identifier of [
+      'Kiran-Rao@Example.com',
+      '9876540011',
+      '+91 98765-40011',
+    ]) {
+      const ok = await request(app).post('/api/v1/auth/login').send({
+        identifier,
+        password: 'password123',
+        role: 'customer',
+      });
+      expect(ok.status).toBe(200);
+      expect(ok.body.accessToken).toBeTruthy();
+      expect(ok.body.user.email).toBe('kiran-rao@example.com');
+    }
+
+    // Wrong password & nonexistent account return 401
+    const wrongPw = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'kiran-rao@example.com',
+      password: 'wrongpassword',
+      role: 'customer',
+    });
+    expect(wrongPw.status).toBe(401);
+
+    const missing = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'nobody@example.com',
+      password: 'password123',
+      role: 'customer',
+    });
+    expect(missing.status).toBe(401);
+
+    // Customer cannot sign in as captain (403)
+    const custAsCap = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'raju@ultrarapido.in',
+      password: 'rapido123',
+      role: 'captain',
+    });
+    expect(custAsCap.status).toBe(403);
+
+    // Seeded captain can sign in via customer backend role=captain
+    const capOk = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'vikram@ultrarapido.in',
+      password: 'rapido123',
+      role: 'captain',
+    });
+    expect(capOk.status).toBe(200);
+    expect(capOk.body.riderProfile).toBeTruthy();
+  });
 });
