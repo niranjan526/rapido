@@ -9,9 +9,9 @@ async function bootstrap() {
   const httpServer = http.createServer(app);
   initSocketServer(httpServer);
 
-  httpServer.listen(env.PORT, () => {
+  httpServer.listen(env.PORT, '0.0.0.0', () => {
     console.log(
-      `Ultra Rapido Driver Backend listening on http://localhost:${env.PORT} (Swagger: /api-docs)`
+      `Ultra Rapido Driver Backend listening on http://0.0.0.0:${env.PORT} (Swagger: /api-docs)`
     );
   });
 
@@ -22,6 +22,13 @@ async function bootstrap() {
     });
   };
 
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled promise rejection in Driver Backend:', reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('Uncaught exception in Driver Backend:', err);
+    void shutdown();
+  });
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
