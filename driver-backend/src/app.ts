@@ -24,7 +24,13 @@ import { vehiclesRouter } from './modules/vehicles/vehicles.routes.js';
 export function createApp() {
   const app = express();
 
-  app.use(helmet({ contentSecurityPolicy: false }));
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      hsts: env.NODE_ENV === 'production',
+    })
+  );
   app.use(compression());
   const allowedOrigins = env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);
   app.use(
