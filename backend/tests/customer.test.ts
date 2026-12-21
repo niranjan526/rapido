@@ -1,7 +1,9 @@
 import { initInMemoryTestDb } from './setupTestDb.js';
 import request from 'supertest';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
+import { query } from '../src/config/db.js';
+import { env } from '../src/config/env.js';
 
 let app: ReturnType<typeof createApp>;
 let customerToken = '';
@@ -62,7 +64,20 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(blockedLogin.body.error.code).toBe('SIGNUP_OTP_VERIFICATION_REQUIRED');
     expect(blockedLogin.body.error.details.pendingChannels).toEqual(['email']);
 
-    // Resend & verify Email OTP
+    // Immediate resend is blocked by cooldown (429)
+    const cooldownBlocked = await request(app).post('/api/v1/auth/otp/resend').send({
+      target: 'ananya@example.com',
+      channel: 'email',
+      purpose: 'signup',
+    });
+    expect(cooldownBlocked.status).toBe(429);
+    expect(cooldownBlocked.body.error.details.retryAfterSeconds).toBeGreaterThan(0);
+
+    // Advance past cooldown window and verify resend succeeds
+    await query(
+      `UPDATE otp_challenges SET created_at = NOW() - INTERVAL '60 seconds'
+       WHERE LOWER(target) = 'ananya@example.com' AND channel = 'email'`
+    );
     const resendEmail = await request(app).post('/api/v1/auth/otp/resend').send({
       target: 'ananya@example.com',
       channel: 'email',
@@ -521,5 +536,211 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     });
     expect(capOk.status).toBe(200);
     expect(capOk.body.riderProfile).toBeTruthy();
+  });
+
+  it('integrates Twilio Verify API (mocked) for SMS signup, status, wrong/expired/reuse guards, password reset, and phone change re-verification', async () => {
+    const origSid = env.TWILIO_ACCOUNT_SID;
+    const origToken = env.TWILIO_AUTH_TOKEN;
+    const origVerifySid = env.TWILIO_VERIFY_SERVICE_SID;
+    const origNodeEnv = env.NODE_ENV;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    try {
+      // 1. Production mode without Twilio Verify fails closed (503) instead of faking SMS
+      env.NODE_ENV = 'production';
+      env.TWILIO_ACCOUNT_SID = '';
+      env.TWILIO_AUTH_TOKEN = '';
+      env.TWILIO_VERIFY_SERVICE_SID = '';
+
+      const missingProviderRes = await request(app).post('/api/v1/auth/otp/send').send({
+        target: '9876512345',
+        channel: 'sms',
+        purpose: 'signup',
+      });
+      expect(missingProviderRes.status).toBe(503);
+      expect(missingProviderRes.body.error.code).toBe('SMS_PROVIDER_NOT_CONFIGURED');
+
+      // 2. Enable Twilio Verify with test credentials
+      env.NODE_ENV = 'test';
+      env.TWILIO_ACCOUNT_SID = 'AC00000000000000000000000000000000';
+      env.TWILIO_AUTH_TOKEN = 'test_auth_token_do_not_expose';
+      env.TWILIO_VERIFY_SERVICE_SID = 'VA00000000000000000000000000000000';
+
+      fetchSpy.mockImplementation(async (input, init) => {
+        const url = String(input);
+        const body = String(init?.body ?? '');
+        if (url.endsWith('/Verifications')) {
+          return new Response(
+            JSON.stringify({ sid: 'VE_TEST_START_1', status: 'pending' }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.endsWith('/VerificationCheck')) {
+          if (body.includes('Code=123456')) {
+            return new Response(
+              JSON.stringify({ sid: 'VE_TEST_CHECK_1', status: 'approved', valid: true }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (body.includes('Code=999999')) {
+            return new Response(
+              JSON.stringify({ code: 20404, message: 'Verification not found or expired' }),
+              { status: 404, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return new Response(
+            JSON.stringify({ sid: 'VE_TEST_CHECK_BAD', status: 'pending', valid: false }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('{}', { status: 500 });
+      });
+
+      const reg = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Meera Twilio',
+        email: 'meera-twilio@example.com',
+        phone: '9876512345',
+        password: 'password123',
+        role: 'customer',
+      });
+      expect(reg.status).toBe(201);
+      expect(reg.body.verification.sms.provider).toBe('twilio-verify');
+      expect(reg.body.verification.sms.delivered).toBe(true);
+      expect(reg.body.verification.sms.codeLength).toBe(6);
+      expect(reg.body.verification.sms.devOtpCode).toBeUndefined();
+
+      // Verify Twilio Verify API called with E.164 +91 phone & Basic auth
+      const startCall = fetchSpy.mock.calls.find(([u]) => String(u).endsWith('/Verifications'));
+      expect(startCall).toBeTruthy();
+      expect(String(startCall![0])).toContain('VA00000000000000000000000000000000');
+      expect(String(startCall![1]?.body)).toContain('To=%2B919876512345');
+      expect(String(startCall![1]?.body)).toContain('Channel=sms');
+
+      // Status endpoint exposes metadata only (no OTP)
+      const statusRes = await request(app).get('/api/v1/auth/otp/status').query({
+        target: '9876512345',
+        channel: 'sms',
+        purpose: 'signup',
+      });
+      expect(statusRes.status).toBe(200);
+      expect(statusRes.body.hasActiveChallenge).toBe(true);
+      expect(statusRes.body.verified).toBe(false);
+      expect(statusRes.body.codeLength).toBe(6);
+      expect(statusRes.body.devOtpCode).toBeUndefined();
+
+      // Wrong 6-digit OTP -> 400 with attemptsRemaining
+      const wrongOtp = await request(app).post('/api/v1/auth/otp/verify').send({
+        target: '9876512345',
+        code: '111111',
+        channel: 'sms',
+        purpose: 'signup',
+      });
+      expect(wrongOtp.status).toBe(400);
+      expect(wrongOtp.body.error.details.attemptsRemaining).toBe(4);
+
+      // Expired OTP (Twilio 404 / 20404) -> 410
+      const expiredOtp = await request(app).post('/api/v1/auth/otp/verify').send({
+        target: '9876512345',
+        code: '999999',
+        channel: 'sms',
+        purpose: 'signup',
+      });
+      expect(expiredOtp.status).toBe(410);
+
+      // Valid 6-digit OTP -> 200 and marks phone verified
+      const approvedOtp = await request(app).post('/api/v1/auth/otp/verify').send({
+        target: '+919876512345',
+        code: '123456',
+        channel: 'sms',
+        purpose: 'signup',
+      });
+      expect(approvedOtp.status).toBe(200);
+      expect(approvedOtp.body.verificationStatus.isPhoneVerified).toBe(true);
+
+      // Reusing verified OTP -> 409 Conflict
+      const reuseOtp = await request(app).post('/api/v1/auth/otp/verify').send({
+        target: '9876512345',
+        code: '123456',
+        channel: 'sms',
+        purpose: 'signup',
+      });
+      expect(reuseOtp.status).toBe(409);
+
+      // Verify email OTP preserves existing 4-digit flow
+      const emailOk = await request(app).post('/api/v1/auth/otp/verify').send({
+        target: 'meera-twilio@example.com',
+        code: reg.body.verification.email.devOtpCode,
+        channel: 'email',
+        purpose: 'signup',
+      });
+      expect(emailOk.status).toBe(200);
+      expect(emailOk.body.verificationStatus.signupCompleted).toBe(true);
+
+      // Nonexistent phone on password reset returns identical response shape (no enumeration)
+      const anonReset = await request(app).post('/api/v1/auth/password-reset/request').send({
+        target: '9876599999',
+      });
+      expect(anonReset.status).toBe(200);
+      expect(anonReset.body.channel).toBe('sms');
+      expect(anonReset.body.codeLength).toBe(6);
+
+      // Registered phone password reset via Twilio Verify 6-digit OTP
+      const resetReq = await request(app).post('/api/v1/auth/password-reset/request').send({
+        target: '9876512345',
+      });
+      expect(resetReq.status).toBe(200);
+      expect(resetReq.body.provider).toBe('twilio-verify');
+
+      const resetConfirm = await request(app).post('/api/v1/auth/password-reset/confirm').send({
+        target: '9876512345',
+        code: '123456',
+        newPassword: 'newStrongPassword42',
+      });
+      expect(resetConfirm.status).toBe(200);
+
+      // Old refresh token was revoked by password reset
+      const oldRefresh = await request(app).post('/api/v1/auth/refresh').send({
+        refreshToken: reg.body.refreshToken,
+      });
+      expect(oldRefresh.status).toBe(401);
+
+      // Login with new password succeeds
+      const newLogin = await request(app).post('/api/v1/auth/login').send({
+        identifier: '9876512345',
+        password: 'newStrongPassword42',
+        role: 'customer',
+      });
+      expect(newLogin.status).toBe(200);
+
+      // Changing registered phone resets isPhoneVerified to false & flags re-verification
+      const changePhone = await request(app)
+        .patch('/api/v1/users/me')
+        .set('Authorization', `Bearer ${newLogin.body.accessToken}`)
+        .send({ phone: '9876512399' });
+      expect(changePhone.status).toBe(200);
+      expect(changePhone.body.isPhoneVerified).toBe(false);
+      expect(changePhone.body.phoneVerificationRequired).toBe(true);
+
+      // Twilio delivery failure -> 502 SMS_DELIVERY_FAILED
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: 'Twilio upstream error' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+      const failSend = await request(app).post('/api/v1/auth/otp/send').send({
+        target: '9876512399',
+        channel: 'sms',
+        purpose: 'signup',
+      });
+      expect(failSend.status).toBe(502);
+      expect(failSend.body.error.code).toBe('SMS_DELIVERY_FAILED');
+    } finally {
+      fetchSpy.mockRestore();
+      env.TWILIO_ACCOUNT_SID = origSid;
+      env.TWILIO_AUTH_TOKEN = origToken;
+      env.TWILIO_VERIFY_SERVICE_SID = origVerifySid;
+      env.NODE_ENV = origNodeEnv;
+    }
   });
 });

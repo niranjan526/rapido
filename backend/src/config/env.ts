@@ -29,6 +29,8 @@ const envSchema = z.object({
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('30d'),
   OTP_EXPIRY_MINUTES: z.coerce.number().int().positive().default(10),
+  OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().positive().default(30),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
   RIDE_OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
   UPLOAD_DIR: z.string().default('./uploads'),
   MAX_UPLOAD_FILE_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
@@ -43,6 +45,7 @@ const envSchema = z.object({
     .transform((v) => v === 'true'),
   TWILIO_ACCOUNT_SID: z.string().trim().optional().default(''),
   TWILIO_AUTH_TOKEN: z.string().trim().optional().default(''),
+  TWILIO_VERIFY_SERVICE_SID: z.string().trim().optional().default(''),
   TWILIO_FROM_NUMBER: z.string().trim().optional().default(''),
   TWILIO_LOOKUP_ENABLED: z
     .string()
