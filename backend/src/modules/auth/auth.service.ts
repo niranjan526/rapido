@@ -22,7 +22,10 @@ import {
 } from '../../utils/errors.js';
 import { verifyOAuthIdToken, type OAuthProvider } from '../../utils/oauth.js';
 import {
+  buildInPlaceholders,
   dispatchSmsOtp,
+  getPhoneLookupCandidates,
+  normalizeAuthIdentifier,
   verifyMobileNumberExists,
 } from '../../utils/phoneVerification.js';
 
@@ -100,17 +103,30 @@ async function createOtpChallenge(
   channel: 'sms' | 'email',
   purpose: 'signup' | 'login' | 'reset'
 ) {
-  const normalizedTarget = target.trim().toLowerCase().replace(/[\s-]/g, '');
+  const normalizedTarget = normalizeAuthIdentifier(target);
   if (channel === 'sms' && purpose === 'signup') {
     await verifyMobileNumberExists(normalizedTarget);
   }
 
   const windowStart = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-  const recentRes = await query<{ cnt: number }>(
-    `SELECT COUNT(*)::int AS cnt FROM otp_challenges
-     WHERE LOWER(target) = $1 AND channel = $2 AND purpose = $3 AND created_at >= $4`,
-    [normalizedTarget, channel, purpose, windowStart]
-  );
+  const recentRes = await (async () => {
+    if (channel === 'sms') {
+      const candidates = getPhoneLookupCandidates(normalizedTarget).map((c) => c.toLowerCase());
+      return query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM otp_challenges
+         WHERE LOWER(target) IN (${buildInPlaceholders(candidates.length, 1)})
+           AND channel = $${candidates.length + 1}
+           AND purpose = $${candidates.length + 2}
+           AND created_at >= $${candidates.length + 3}`,
+        [...candidates, channel, purpose, windowStart]
+      );
+    }
+    return query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt FROM otp_challenges
+       WHERE LOWER(target) = $1 AND channel = $2 AND purpose = $3 AND created_at >= $4`,
+      [normalizedTarget, channel, purpose, windowStart]
+    );
+  })();
   if ((recentRes.rows[0]?.cnt ?? 0) >= env.OTP_MAX_RESENDS) {
     throw new TooManyRequestsError(
       'OTP resend limit reached. Please wait 15 minutes before requesting a new code.'
@@ -154,9 +170,10 @@ export async function registerUser(input: {
 }) {
   await verifyMobileNumberExists(input.phone);
 
+  const phoneCandidates = getPhoneLookupCandidates(input.phone);
   const existing = await query<{ id: string }>(
-    'SELECT id FROM users WHERE email = $1 OR phone = $2',
-    [input.email.toLowerCase(), input.phone]
+    `SELECT id FROM users WHERE LOWER(email) = $1 OR phone IN (${buildInPlaceholders(phoneCandidates.length, 2)})`,
+    [input.email.toLowerCase(), ...phoneCandidates]
   );
   if (existing.rowCount && existing.rowCount > 0) {
     throw new ConflictError('An account with this email or phone number already exists.');
@@ -215,11 +232,17 @@ export async function loginUser(input: {
   password: string;
   role: AppRole;
 }) {
-  const normalized = input.identifier.trim().toLowerCase().replace(/[\s-]/g, '');
-  const userRes = await query<UserRow>(
-    'SELECT * FROM users WHERE LOWER(email) = $1 OR phone = $1',
-    [normalized]
-  );
+  const normalized = normalizeAuthIdentifier(input.identifier);
+  const userRes = await (async () => {
+    if (normalized.includes('@')) {
+      return query<UserRow>('SELECT * FROM users WHERE LOWER(email) = $1', [normalized]);
+    }
+    const candidates = getPhoneLookupCandidates(normalized);
+    return query<UserRow>(
+      `SELECT * FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)})`,
+      candidates
+    );
+  })();
 
   const user = userRes.rows[0];
   if (!user) {
@@ -319,9 +342,10 @@ export async function oauthSignIn(input: {
       throw new ConflictError('An account with a different phone number is already linked to this email.');
     }
     if (input.phone && !user.phone) {
+      const candidates = getPhoneLookupCandidates(input.phone);
       const phoneConflict = await query<{ id: string }>(
-        'SELECT id FROM users WHERE phone = $1 AND id <> $2',
-        [input.phone, user.id]
+        `SELECT id FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)}) AND id <> $${candidates.length + 1}`,
+        [...candidates, user.id]
       );
       if (phoneConflict.rowCount && phoneConflict.rowCount > 0) {
         throw new ConflictError('This phone number is already linked to another account.');
@@ -358,9 +382,11 @@ export async function oauthSignIn(input: {
     }
 
     if (input.phone) {
-      const phoneConflict = await query<{ id: string }>('SELECT id FROM users WHERE phone = $1', [
-        input.phone,
-      ]);
+      const candidates = getPhoneLookupCandidates(input.phone);
+      const phoneConflict = await query<{ id: string }>(
+        `SELECT id FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)})`,
+        candidates
+      );
       if (phoneConflict.rowCount && phoneConflict.rowCount > 0) {
         throw new ConflictError('An account with this phone number already exists.');
       }
@@ -437,20 +463,40 @@ export async function verifyOtpChallenge(input: {
   channel: 'sms' | 'email';
   purpose: 'signup' | 'login' | 'reset';
 }) {
-  const normalizedTarget = input.target.trim().toLowerCase().replace(/[\s-]/g, '');
-  const challengeRes = await query<{
-    id: string;
-    code_hash: string;
-    attempts: number;
-    max_attempts: number;
-    expires_at: string;
-    verified_at: string | null;
-  }>(
-    `SELECT * FROM otp_challenges
-     WHERE LOWER(target) = $1 AND channel = $2 AND purpose = $3
-     ORDER BY created_at DESC LIMIT 1`,
-    [normalizedTarget, input.channel, input.purpose]
-  );
+  const normalizedTarget = normalizeAuthIdentifier(input.target);
+  const challengeRes = await (async () => {
+    if (input.channel === 'sms') {
+      const candidates = getPhoneLookupCandidates(normalizedTarget).map((c) => c.toLowerCase());
+      return query<{
+        id: string;
+        code_hash: string;
+        attempts: number;
+        max_attempts: number;
+        expires_at: string;
+        verified_at: string | null;
+      }>(
+        `SELECT * FROM otp_challenges
+         WHERE LOWER(target) IN (${buildInPlaceholders(candidates.length, 1)})
+           AND channel = $${candidates.length + 1}
+           AND purpose = $${candidates.length + 2}
+         ORDER BY created_at DESC LIMIT 1`,
+        [...candidates, input.channel, input.purpose]
+      );
+    }
+    return query<{
+      id: string;
+      code_hash: string;
+      attempts: number;
+      max_attempts: number;
+      expires_at: string;
+      verified_at: string | null;
+    }>(
+      `SELECT * FROM otp_challenges
+       WHERE LOWER(target) = $1 AND channel = $2 AND purpose = $3
+       ORDER BY created_at DESC LIMIT 1`,
+      [normalizedTarget, input.channel, input.purpose]
+    );
+  })();
 
   const challenge = challengeRes.rows[0];
   if (!challenge) {
@@ -478,9 +524,12 @@ export async function verifyOtpChallenge(input: {
 
   let updatedUser: UserRow | undefined;
   if (input.channel === 'sms') {
+    const candidates = getPhoneLookupCandidates(normalizedTarget);
     const upd = await query<UserRow>(
-      'UPDATE users SET is_phone_verified = TRUE, updated_at = NOW() WHERE phone = $1 RETURNING *',
-      [normalizedTarget]
+      `UPDATE users SET is_phone_verified = TRUE, updated_at = NOW()
+       WHERE phone IN (${buildInPlaceholders(candidates.length, 1)})
+       RETURNING *`,
+      candidates
     );
     updatedUser = upd.rows[0];
   } else {
@@ -545,11 +594,20 @@ export async function verifySignupOtps(input: {
 }
 
 export async function requestPasswordReset(target: string) {
-  const normalized = target.trim().toLowerCase().replace(/[\s-]/g, '');
-  const userRes = await query<{ id: string; email: string; phone: string | null }>(
-    'SELECT id, email, phone FROM users WHERE LOWER(email) = $1 OR phone = $1',
-    [normalized]
-  );
+  const normalized = normalizeAuthIdentifier(target);
+  const userRes = await (async () => {
+    if (normalized.includes('@')) {
+      return query<{ id: string; email: string; phone: string | null }>(
+        'SELECT id, email, phone FROM users WHERE LOWER(email) = $1',
+        [normalized]
+      );
+    }
+    const candidates = getPhoneLookupCandidates(normalized);
+    return query<{ id: string; email: string; phone: string | null }>(
+      `SELECT id, email, phone FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)})`,
+      candidates
+    );
+  })();
 
   const user = userRes.rows[0];
   const wantsSms = !normalized.includes('@');
@@ -589,12 +647,22 @@ export async function confirmPasswordReset(input: {
     purpose: 'reset',
   });
 
-  const normalized = input.target.trim().toLowerCase().replace(/[\s-]/g, '');
+  const normalized = normalizeAuthIdentifier(input.target);
   const passwordHash = await hashPassword(input.newPassword);
-  const updated = await query(
-    'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE LOWER(email) = $2 OR phone = $2',
-    [passwordHash, normalized]
-  );
+  const updated = await (async () => {
+    if (normalized.includes('@')) {
+      return query(
+        'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE LOWER(email) = $2',
+        [passwordHash, normalized]
+      );
+    }
+    const candidates = getPhoneLookupCandidates(normalized);
+    return query(
+      `UPDATE users SET password_hash = $1, updated_at = NOW()
+       WHERE phone IN (${buildInPlaceholders(candidates.length, 2)})`,
+      [passwordHash, ...candidates]
+    );
+  })();
   if (updated.rowCount === 0) {
     throw new NotFoundError('Account not found.');
   }
