@@ -3,7 +3,7 @@ export type AppRole = 'customer' | 'captain';
 export interface AuthenticatedUser {
   userId: string;
   role: AppRole;
-  email: string;
+  email: string | null;
   phone: string | null;
   captainCode?: string | null;
 }

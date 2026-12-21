@@ -86,7 +86,9 @@ usersRouter.patch(
 
     const nextEmail = body.email ?? cur.email;
     const nextPhone = body.phone ? body.phone.replace(/[\s-]/g, '') : cur.phone;
-    const emailChanged = Boolean(body.email && body.email.toLowerCase() !== String(cur.email).toLowerCase());
+    const emailChanged = Boolean(
+      body.email && body.email.toLowerCase() !== String(cur.email ?? '').toLowerCase()
+    );
     const phoneChanged = Boolean(
       body.phone &&
         !getPhoneLookupCandidates(nextPhone).includes(String(cur.phone ?? ''))
