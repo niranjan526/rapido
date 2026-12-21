@@ -98,9 +98,9 @@ describe('Ultra Rapido Production Driver Backend E2E Suite', () => {
     expect(reg.body.otpVerifications.sms.devOtpCode).toMatch(/^\d{4}$/);
     expect(reg.body.otpVerifications.email.devOtpCode).toMatch(/^\d{4}$/);
 
-    // Verify mobile OTP
+    // Verify mobile OTP using +91-prefixed format (matching RiderProfileSetupScreen UI)
     const verifyRes = await request(httpServer).post('/api/driver/auth/verify-otp').send({
-      target: '9888877771',
+      target: '+919888877771',
       code: reg.body.otpVerifications.sms.devOtpCode,
       channel: 'sms',
       purpose: 'signup',
@@ -167,6 +167,27 @@ describe('Ultra Rapido Production Driver Backend E2E Suite', () => {
       deviceName: 'Pixel 8',
     });
     expect(loggedIn.status).toBe(200);
+
+    // Also accepts +91-prefixed phone login for the same driver account
+    const loggedInPlus91 = await request(httpServer).post('/api/driver/auth/login').send({
+      identifier: '+91 98888-77771',
+      password: 'strongPassword99',
+      deviceName: 'Pixel 8',
+    });
+    expect(loggedInPlus91.status).toBe(200);
+
+    // Invalid password & nonexistent driver return 401
+    const badPw = await request(httpServer).post('/api/driver/auth/login').send({
+      identifier: '9888877771',
+      password: 'wrongPassword1',
+    });
+    expect(badPw.status).toBe(401);
+
+    const noDriver = await request(httpServer).post('/api/driver/auth/login').send({
+      identifier: 'missing-driver@ultrarapido.in',
+      password: 'strongPassword99',
+    });
+    expect(noDriver.status).toBe(401);
 
     // Rotate refresh token
     const refreshed = await request(httpServer).post('/api/driver/auth/refresh').send({
