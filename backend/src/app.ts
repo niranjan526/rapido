@@ -34,8 +34,10 @@ export function createApp() {
           return;
         }
         if (
-          env.NODE_ENV === 'development' &&
-          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+          env.NODE_ENV !== 'production' &&
+          /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/i.test(
+            origin
+          )
         ) {
           callback(null, true);
           return;
