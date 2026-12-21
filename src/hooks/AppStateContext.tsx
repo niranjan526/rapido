@@ -686,9 +686,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     const cleanIdentifier = identifier.trim();
 
     if (password !== undefined) {
+      const compactIdentifier = cleanIdentifier.replace(/[\s-]/g, '');
       const normalizedIdentifier = cleanIdentifier.includes('@')
         ? cleanIdentifier.toLowerCase()
-        : normalizeDigitsPhone('+91', cleanIdentifier);
+        : compactIdentifier.startsWith('+') && !compactIdentifier.startsWith('+91')
+          ? compactIdentifier
+          : normalizeDigitsPhone('+91', cleanIdentifier);
       const res = await authApi.login({
         scope: role,
         identifier: normalizedIdentifier,

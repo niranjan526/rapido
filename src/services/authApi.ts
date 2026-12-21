@@ -1,4 +1,8 @@
-import { CUSTOMER_API_BASE_URL, DRIVER_API_BASE_URL } from '@/config/api';
+import {
+  CUSTOMER_API_BASE_URL,
+  DRIVER_API_BASE_URL,
+  IS_DRIVER_API_CONFIGURED,
+} from '@/config/api';
 
 export type AuthScope = 'customer' | 'captain';
 
@@ -165,8 +169,24 @@ async function requestJson<T>(
   }
 }
 
+function assertDriverApiConfigured(): void {
+  if (!IS_DRIVER_API_CONFIGURED) {
+    throw new ApiRequestError({
+      status: 0,
+      code: 'DRIVER_BACKEND_NOT_CONFIGURED',
+      message:
+        'Rider Captain backend is not connected for this deployment yet. Set EXPO_PUBLIC_DRIVER_API_URL to your deployed ultra-rapido-rider-backend URL.',
+      isNetworkError: true,
+    });
+  }
+}
+
 function getBaseUrl(scope: AuthScope): string {
-  return scope === 'captain' ? DRIVER_API_BASE_URL : CUSTOMER_API_BASE_URL;
+  if (scope === 'captain') {
+    assertDriverApiConfigured();
+    return DRIVER_API_BASE_URL;
+  }
+  return CUSTOMER_API_BASE_URL;
 }
 
 export const authApi = {
@@ -192,6 +212,7 @@ export const authApi = {
     password?: string;
     city?: string;
   }): Promise<AuthSessionResponse> {
+    assertDriverApiConfigured();
     return requestJson<AuthSessionResponse>(`${DRIVER_API_BASE_URL}/auth/register`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -205,6 +226,7 @@ export const authApi = {
     rememberMe?: boolean;
   }): Promise<AuthSessionResponse> {
     if (payload.scope === 'captain') {
+      assertDriverApiConfigured();
       return requestJson<AuthSessionResponse>(`${DRIVER_API_BASE_URL}/auth/login`, {
         method: 'POST',
         body: JSON.stringify({
@@ -230,6 +252,7 @@ export const authApi = {
     channel: 'sms' | 'email';
     purpose: 'signup' | 'login' | 'reset';
   }): Promise<OtpChallengeDto> {
+    if (payload.scope === 'captain') assertDriverApiConfigured();
     const endpoint =
       payload.scope === 'captain'
         ? `${DRIVER_API_BASE_URL}/auth/resend-otp`
@@ -259,6 +282,7 @@ export const authApi = {
     verified: boolean;
     verificationStatus?: AuthVerificationStatusDto;
   }> {
+    if (payload.scope === 'captain') assertDriverApiConfigured();
     const endpoint =
       payload.scope === 'captain'
         ? `${DRIVER_API_BASE_URL}/auth/verify-otp`
@@ -330,6 +354,7 @@ export const authApi = {
     scope: AuthScope;
     target: string;
   }): Promise<{ sent: boolean; channel: 'sms' | 'email'; message: string; devOtpCode?: string }> {
+    if (payload.scope === 'captain') assertDriverApiConfigured();
     const endpoint =
       payload.scope === 'captain'
         ? `${DRIVER_API_BASE_URL}/auth/forgot-password`
@@ -346,6 +371,7 @@ export const authApi = {
     code: string;
     newPassword: string;
   }): Promise<{ reset: boolean; message: string }> {
+    if (payload.scope === 'captain') assertDriverApiConfigured();
     const endpoint =
       payload.scope === 'captain'
         ? `${DRIVER_API_BASE_URL}/auth/reset-password`
@@ -378,6 +404,7 @@ export const authApi = {
   }): Promise<void> {
     if (payload.scope === 'captain') {
       if (!payload.accessToken) return;
+      assertDriverApiConfigured();
       await requestJson(`${DRIVER_API_BASE_URL}/auth/logout`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${payload.accessToken}` },
@@ -395,6 +422,7 @@ export const authApi = {
     accessToken: string,
     file: { uri: string; name: string; mimeType?: string }
   ): Promise<void> {
+    assertDriverApiConfigured();
     const form = new FormData();
     form.append('photo', {
       uri: file.uri,
@@ -413,6 +441,7 @@ export const authApi = {
     docType: string,
     file: { uri: string; name: string; mimeType?: string }
   ): Promise<void> {
+    assertDriverApiConfigured();
     const form = new FormData();
     form.append('docType', docType);
     form.append('file', {
@@ -439,6 +468,7 @@ export const authApi = {
       vehicleImages: Record<'frontView' | 'sideView' | 'rearView', { uri: string; name: string; mimeType?: string } | null>;
     }
   ): Promise<{ applicationId?: string; status?: string }> {
+    assertDriverApiConfigured();
     const createdVehicle = await requestJson<{ id: string }>(`${DRIVER_API_BASE_URL}/vehicles`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}` },
