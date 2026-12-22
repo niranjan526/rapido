@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { authenticate } from '../../middlewares/auth.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import {
@@ -13,9 +14,11 @@ import {
   registerSchema,
   sendOtpSchema,
   signupVerifyOtpSchema,
+  signupEmailUpdateSchema,
   verifyOtpSchema,
 } from './auth.schemas.js';
 import * as authService from './auth.service.js';
+import { BadRequestError } from '../../utils/errors.js';
 
 export const authRouter = Router();
 
@@ -32,7 +35,19 @@ authRouter.post(
   '/login',
   validateBody(loginSchema),
   asyncHandler(async (req, res) => {
-    const result = await authService.loginUser(req.body);
+    const identifier = req.body.identifier ?? req.body.phone;
+    if (!identifier) {
+      throw new BadRequestError('Email or phone number is required.');
+    }
+    if (!req.body.password) {
+      throw new BadRequestError('Password is required for login.');
+    }
+
+    const result = await authService.loginUser({
+      identifier,
+      password: req.body.password,
+      role: req.body.role,
+    });
     res.json(result);
   })
 );
@@ -105,6 +120,18 @@ authRouter.post(
   validateBody(signupVerifyOtpSchema),
   asyncHandler(async (req, res) => {
     const result = await authService.verifySignupOtps(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/signup/email',
+  validateBody(signupEmailUpdateSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.updateSignupEmail(
+      req.body.signupToken,
+      req.body.email
+    );
     res.json(result);
   })
 );

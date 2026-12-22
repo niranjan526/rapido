@@ -17,12 +17,20 @@ function maskPhone(phone: string): string {
   return `${dialCode} ******${tail}`;
 }
 
+function maskEmail(email: string): string {
+  const [name, domain] = email.split('@');
+  if (!name || !domain) return email;
+  return `${name.length > 2 ? `${name.slice(0, 2)}***` : `${name[0]}***`}@${domain}`;
+}
+
 /**
  * Mobile OTP verification screen matching Figma `c-mobile verification` (`119:299`).
  */
 export function MobileVerificationScreen({ navigation, route }: Props) {
   const {
     phone,
+    target: targetParam,
+    channel = 'sms',
     fullName,
     nextRoute,
     scope = 'customer',
@@ -32,6 +40,8 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
     resendCooldownSeconds = 30,
     rememberMe,
   } = route.params;
+  const target = targetParam ?? phone ?? '';
+  const isEmailOtp = channel === 'email';
   const { completeCustomerSignUp, pendingCustomerSignUp, resendAuthOtp, verifyAuthOtp } =
     useAppState();
   const [devOtpHint, setDevOtpHint] = useState<string | undefined>(
@@ -41,8 +51,12 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
 
   return (
     <VerificationCodeView
-      title="Verify Phone"
-      subtitle={`Enter the ${otpLength}-digit SMS code sent to ${maskPhone(phone)}`}
+      title={isEmailOtp ? 'Verify Email' : 'Verify Phone'}
+      subtitle={
+        isEmailOtp
+          ? `Enter the ${otpLength}-digit email code sent to ${maskEmail(target)}`
+          : `Enter the ${otpLength}-digit SMS code sent to ${maskPhone(target)}`
+      }
       otpLength={otpLength}
       initialCooldownSeconds={resendCooldownSeconds}
       devOtpHint={devOtpHint}
@@ -50,8 +64,8 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
       onResend={async () => {
         const res = await resendAuthOtp({
           scope,
-          target: phone,
-          channel: 'sms',
+          target,
+          channel,
           purpose,
         });
         if (res.devOtpCode) {
@@ -68,9 +82,9 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
       onVerified={async (code) => {
         await verifyAuthOtp({
           scope,
-          target: phone,
+          target,
           code,
-          channel: 'sms',
+          channel,
           purpose,
           rememberMe,
         });
@@ -88,7 +102,7 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
           // completeCustomerSignUp is a safe no-op fallback only if no tokens were returned.
           return;
         }
-        await completeCustomerSignUp({ fullName, phone });
+        await completeCustomerSignUp({ fullName, phone: phone ?? target });
       }}
     />
   );

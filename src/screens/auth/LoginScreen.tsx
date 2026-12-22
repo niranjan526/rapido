@@ -1,10 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
-  MobileFrameModal,
   PrimaryButton,
   ScreenContainer,
   SegmentedToggle,
@@ -19,21 +18,12 @@ import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import {
   validatePassword,
-  validatePhone,
   validatePhoneOrEmail,
 } from '@/utils/validation';
 import { AuthBrandLockup, GoogleIcon } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
 type RoleMode = 'customer' | 'captain';
-
-const COUNTRY_CODES = [
-  { code: '+91', iso: 'IN', label: 'India' },
-  { code: '+1', iso: 'US', label: 'United States' },
-  { code: '+44', iso: 'GB', label: 'United Kingdom' },
-  { code: '+971', iso: 'AE', label: 'United Arab Emirates' },
-  { code: '+65', iso: 'SG', label: 'Singapore' },
-] as const;
 
 const ROLE_OPTIONS = [
   { key: 'customer', label: 'Customer' },
@@ -46,74 +36,29 @@ const ROLE_OPTIONS = [
 export function LoginScreen({ navigation, route }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
     useResponsiveLayout();
-  const { resendAuthOtp, requestCustomerLoginOtp, signInRider, signInWithOAuth } = useAppState();
+  const {
+    resendAuthOtp,
+    signInCustomer,
+    signInRider,
+    signInWithOAuth,
+  } = useAppState();
   const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
   const [role, setRole] = useState<RoleMode>(
     route.params?.role === 'captain' ? 'captain' : 'customer'
   );
-  const [countryCode, setCountryCode] = useState<(typeof COUNTRY_CODES)[number]>(
-    COUNTRY_CODES[0]
-  );
-  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
-  const [phoneFocused, setPhoneFocused] = useState(false);
-  const [customerPhone, setCustomerPhone] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<{
     identifier?: string | null;
-    phone?: string | null;
     password?: string | null;
     notice?: string | null;
   }>({});
 
-  const isCustomerPhoneValid =
-    customerPhone.trim().length > 0 && !validatePhone(customerPhone, countryCode.code);
-
   const handleLogin = async () => {
     if (submitting) return;
 
-    // Customer login is strictly Phone Number + SMS OTP
-    if (role === 'customer') {
-      const phoneError = validatePhone(customerPhone, countryCode.code);
-      if (phoneError) {
-        setErrors({ phone: phoneError, notice: null });
-        return;
-      }
-      setErrors({});
-      setSubmitting(true);
-      const formattedPhone = `${countryCode.code} ${customerPhone.trim()}`;
-      try {
-        const res = await requestCustomerLoginOtp({
-          countryCode: countryCode.code,
-          phone: customerPhone.trim(),
-          rememberMe,
-        });
-        navigation.navigate('MobileVerification', {
-          phone: formattedPhone,
-          scope: 'customer',
-          purpose: res.purpose,
-          devOtpHint: res.devOtpCode,
-          otpLength: res.codeLength,
-          resendCooldownSeconds: res.resendCooldownSeconds,
-          rememberMe,
-          nextRoute: 'MainTabs',
-        });
-      } catch (err) {
-        setErrors({
-          notice:
-            err instanceof Error
-              ? err.message
-              : 'Unable to send OTP. Please try again.',
-        });
-      } finally {
-        setSubmitting(false);
-      }
-      return;
-    }
-
-    // Rider Captain login flow preserved unchanged
     const identifierError = validatePhoneOrEmail(identifier);
     const passwordError = validatePassword(password);
 
@@ -124,14 +69,22 @@ export function LoginScreen({ navigation, route }: Props) {
 
     setErrors({});
     setSubmitting(true);
-    const payload = {
-      identifier: identifier.trim(),
-      password,
-      rememberMe,
-    };
 
     try {
-      await signInRider(payload);
+      if (role === 'customer') {
+        await signInCustomer({
+          identifier: identifier.trim(),
+          password,
+          rememberMe,
+          role: 'customer',
+        });
+      } else {
+        await signInRider({
+          identifier: identifier.trim(),
+          password,
+          rememberMe,
+        });
+      }
     } catch (err) {
       if (err instanceof ApiRequestError && err.code === 'SIGNUP_OTP_VERIFICATION_REQUIRED') {
         const pendingChannels = Array.isArray(err.details?.pendingChannels)
@@ -280,110 +233,40 @@ export function LoginScreen({ navigation, route }: Props) {
           ) : null}
 
           <View style={styles.inputsStack}>
-            {role === 'customer' ? (
-              <View>
-                <Text style={styles.fieldLabel}>Phone Number</Text>
-                <View
-                  style={[
-                    styles.phoneBox,
-                    phoneFocused && styles.phoneBoxFocused,
-                    Boolean(errors.phone) && styles.phoneBoxError,
-                  ]}
-                >
-                  <Pressable
-                    onPress={() => setCountryPickerOpen(true)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Select country code"
-                    style={({ pressed }) => [
-                      styles.countryBtn,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <View style={styles.flagBadge}>
-                      <Text style={styles.flagBadgeText}>{countryCode.iso}</Text>
-                    </View>
-                    <Text style={styles.countryCodeText}>{countryCode.code}</Text>
-                    <Ionicons
-                      name="chevron-down"
-                      size={13}
-                      color={COLORS.textMuted}
-                    />
-                  </Pressable>
+            <TextField
+              label={role === 'customer' ? 'Phone Number or Email' : 'Email Address or Phone Number'}
+              value={identifier}
+              onChangeText={(text) => {
+                setIdentifier(text);
+                if (errors.identifier) {
+                  setErrors((previous) => ({ ...previous, identifier: null }));
+                }
+              }}
+              placeholder={
+                role === 'customer'
+                  ? 'Enter phone number or email address'
+                  : 'Enter your email or phone number'
+              }
+              leftIconName="person-outline"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              error={errors.identifier}
+            />
 
-                  <View style={styles.phoneDivider} />
-
-                  <TextInput
-                    value={customerPhone}
-                    onChangeText={(text) => {
-                      const maxLen = countryCode.code === '+91' ? 10 : 13;
-                      setCustomerPhone(text.replace(/\D/g, '').slice(0, maxLen));
-                      if (errors.phone) {
-                        setErrors((prev) => ({ ...prev, phone: null }));
-                      }
-                    }}
-                    placeholder={
-                      countryCode.code === '+91'
-                        ? '10-digit mobile (6–9...)'
-                        : 'Enter mobile number'
-                    }
-                    placeholderTextColor={COLORS.textPlaceholder}
-                    keyboardType="phone-pad"
-                    maxLength={countryCode.code === '+91' ? 10 : 13}
-                    onFocus={() => setPhoneFocused(true)}
-                    onBlur={() => setPhoneFocused(false)}
-                    style={styles.phoneInput}
-                  />
-
-                  {isCustomerPhoneValid ? (
-                    <Ionicons
-                      name="checkmark-circle"
-                      size={18}
-                      color={COLORS.successGreen}
-                    />
-                  ) : null}
-                </View>
-                {errors.phone ? (
-                  <Text style={styles.fieldError}>{errors.phone}</Text>
-                ) : (
-                  <Text style={styles.phoneHelper}>
-                    We will send a one-time SMS verification code to log you in.
-                  </Text>
-                )}
-              </View>
-            ) : (
-              <>
-                <TextField
-                  label="Phone or Email"
-                  value={identifier}
-                  onChangeText={(text) => {
-                    setIdentifier(text);
-                    if (errors.identifier) {
-                      setErrors((prev) => ({ ...prev, identifier: null }));
-                    }
-                  }}
-                  placeholder="Phone Number or Email"
-                  leftIconName="person-outline"
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  error={errors.identifier}
-                />
-
-                <TextField
-                  label="Password"
-                  value={password}
-                  onChangeText={(text) => {
-                    setPassword(text);
-                    if (errors.password) {
-                      setErrors((prev) => ({ ...prev, password: null }));
-                    }
-                  }}
-                  placeholder="Enter password"
-                  leftIconName="lock-closed-outline"
-                  isPassword
-                  error={errors.password}
-                />
-              </>
-            )}
+            <TextField
+              label="Password"
+              value={password}
+              onChangeText={(text) => {
+                setPassword(text);
+                if (errors.password) {
+                  setErrors((previous) => ({ ...previous, password: null }));
+                }
+              }}
+              placeholder="Enter your password"
+              leftIconName="lock-closed-outline"
+              isPassword
+              error={errors.password}
+            />
           </View>
 
           <View style={styles.optionsRow}>
@@ -412,15 +295,7 @@ export function LoginScreen({ navigation, route }: Props) {
           </View>
 
           <PrimaryButton
-            label={
-              role === 'customer'
-                ? submitting
-                  ? 'Sending OTP...'
-                  : 'Send OTP'
-                : submitting
-                  ? 'Signing In...'
-                  : 'Login'
-            }
+            label={submitting ? 'Signing In...' : 'Login'}
             onPress={() => {
               void handleLogin();
             }}
@@ -434,44 +309,40 @@ export function LoginScreen({ navigation, route }: Props) {
         </View>
 
         <View style={styles.bottomArea}>
-          {role === 'captain' ? (
-            <>
-              <View style={styles.dividerRow}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>OR LOGIN WITH</Text>
-                <View style={styles.dividerLine} />
-              </View>
+          <View style={styles.dividerRow}>
+            <View style={styles.dividerLine} />
+            <Text style={styles.dividerText}>Or login with</Text>
+            <View style={styles.dividerLine} />
+          </View>
 
-              <View style={styles.socialRow}>
-                <Pressable
-                  onPress={() => {
-                    void handleSocialLogin('google');
-                  }}
-                  disabled={submitting}
-                  style={({ pressed }) => [
-                    styles.socialGoogle,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <GoogleIcon size={20} />
-                  <Text style={styles.socialGoogleText}>Google</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    void handleSocialLogin('apple');
-                  }}
-                  disabled={submitting}
-                  style={({ pressed }) => [
-                    styles.socialApple,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Ionicons name="logo-apple" size={20} color={COLORS.white} />
-                  <Text style={styles.socialAppleText}>Apple</Text>
-                </Pressable>
-              </View>
-            </>
-          ) : null}
+          <View style={styles.socialRow}>
+            <Pressable
+              onPress={() => {
+                void handleSocialLogin('google');
+              }}
+              disabled={submitting}
+              style={({ pressed }) => [
+                styles.socialGoogle,
+                pressed && styles.pressed,
+              ]}
+            >
+              <GoogleIcon size={20} />
+              <Text style={styles.socialGoogleText}>Google</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                void handleSocialLogin('apple');
+              }}
+              disabled={submitting}
+              style={({ pressed }) => [
+                styles.socialApple,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="logo-apple" size={20} color={COLORS.white} />
+              <Text style={styles.socialAppleText}>Apple</Text>
+            </Pressable>
+          </View>
 
           <View style={styles.footerRow}>
             <Text style={styles.footerText}>
@@ -495,54 +366,6 @@ export function LoginScreen({ navigation, route }: Props) {
         </View>
       </View>
 
-      <MobileFrameModal
-        visible={countryPickerOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCountryPickerOpen(false)}
-      >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => setCountryPickerOpen(false)}
-        >
-          <Pressable style={styles.modalSheet} onPress={() => undefined}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Select Country Code</Text>
-              <Pressable
-                onPress={() => setCountryPickerOpen(false)}
-                hitSlop={8}
-                accessibilityLabel="Close"
-              >
-                <Ionicons name="close" size={20} color={COLORS.textPrimary} />
-              </Pressable>
-            </View>
-            {COUNTRY_CODES.map((opt) => {
-              const selected = opt.code === countryCode.code;
-              return (
-                <Pressable
-                  key={opt.code}
-                  onPress={() => {
-                    setCountryCode(opt);
-                    setCountryPickerOpen(false);
-                  }}
-                  style={[
-                    styles.countryOptionRow,
-                    selected && styles.countryOptionSelected,
-                  ]}
-                >
-                  <View style={styles.countryOptionLeft}>
-                    <View style={styles.flagBadge}>
-                      <Text style={styles.flagBadgeText}>{opt.iso}</Text>
-                    </View>
-                    <Text style={styles.countryLabel}>{opt.label}</Text>
-                  </View>
-                  <Text style={styles.countryDialText}>{opt.code}</Text>
-                </Pressable>
-              );
-            })}
-          </Pressable>
-        </Pressable>
-      </MobileFrameModal>
     </ScreenContainer>
   );
 }

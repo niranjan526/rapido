@@ -21,6 +21,7 @@ import {
   UnauthorizedError,
 } from '../../utils/errors.js';
 import { verifyOAuthIdToken, type OAuthProvider } from '../../utils/oauth.js';
+import { sendEmailOtp } from '../../utils/emailVerification.js';
 import {
   buildInPlaceholders,
   checkTwilioVerifySms,
@@ -30,6 +31,7 @@ import {
   isTwilioVerifyConfigured,
   normalizeAuthIdentifier,
   normalizeToE164,
+  isPlausibleMobileNumber,
   startTwilioVerifySms,
   verifyMobileNumberExists,
 } from '../../utils/phoneVerification.js';
@@ -37,8 +39,10 @@ import {
 interface UserRow {
   id: string;
   full_name: string;
-  email: string;
+  email: string | null;
   phone: string | null;
+  signup_token_hash: string | null;
+  signup_token_expires_at: string | null;
   password_hash: string | null;
   auth_provider: string;
   google_id: string | null;
@@ -82,7 +86,7 @@ async function issueTokens(user: UserRow, role: AppRole) {
   const accessToken = signAccessToken({
     userId: user.id,
     role,
-    email: user.email,
+    email: user.email ?? '',
     phone: user.phone,
     captainCode,
   });
@@ -106,10 +110,46 @@ async function issueTokens(user: UserRow, role: AppRole) {
 async function createOtpChallenge(
   target: string,
   channel: 'sms' | 'email',
-  purpose: 'signup' | 'login' | 'reset'
+  purpose: 'signup' | 'reset'
 ) {
   const normalizedTarget = normalizeAuthIdentifier(target);
-  if (channel === 'sms' && (purpose === 'signup' || purpose === 'login')) {
+  if (
+    channel === 'sms' &&
+    purpose === 'signup' &&
+    !isPlausibleMobileNumber(normalizedTarget)
+  ) {
+    throw new BadRequestError(
+      'Enter a valid, active mobile number. Dummy, repeated, or invalid mobile numbers are rejected.'
+    );
+  }
+  let challengeUserId: string | null = null;
+  if (purpose === 'signup') {
+    const accountRes =
+      channel === 'email'
+        ? await query<{ id: string }>(
+            'SELECT id FROM users WHERE LOWER(email) = $1',
+            [normalizedTarget]
+          )
+        : await query<{ id: string }>(
+            `SELECT id FROM users
+             WHERE phone IN (${buildInPlaceholders(getPhoneLookupCandidates(normalizedTarget).length, 1)})`,
+            getPhoneLookupCandidates(normalizedTarget)
+          );
+    if (accountRes.rowCount === 0) {
+      throw new NotFoundError(
+        'No signup account is registered with this contact address.',
+        'SIGNUP_CONTACT_NOT_FOUND'
+      );
+    }
+    const account = accountRes.rows[0];
+    challengeUserId = account.id;
+    await query(
+      `UPDATE users SET signup_token_expires_at = NOW() + INTERVAL '30 minutes'
+       WHERE id = $1`,
+      [account.id]
+    );
+  }
+  if (channel === 'sms' && purpose === 'signup') {
     await verifyMobileNumberExists(normalizedTarget);
   }
 
@@ -184,8 +224,8 @@ async function createOtpChallenge(
       const verifyRes = await startTwilioVerifySms(normalizedTarget);
       const trackingHash = `twilio-verify:${sha256(verifyRes.sid ?? `${e164Target}:${Date.now()}`)}`;
       await query(
-        `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at, user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
           generatePrefixedId('OTP'),
           e164Target,
@@ -194,6 +234,7 @@ async function createOtpChallenge(
           trackingHash,
           env.OTP_MAX_ATTEMPTS,
           expiresAt.toISOString(),
+          challengeUserId,
         ]
       );
 
@@ -213,8 +254,8 @@ async function createOtpChallenge(
       const code = generateFourDigitOtp();
       const smsRes = await dispatchSmsOtp(normalizedTarget, code);
       await query(
-        `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at, user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
           generatePrefixedId('OTP'),
           e164Target,
@@ -223,6 +264,7 @@ async function createOtpChallenge(
           sha256(code),
           env.OTP_MAX_ATTEMPTS,
           expiresAt.toISOString(),
+          challengeUserId,
         ]
       );
       return {
@@ -248,8 +290,8 @@ async function createOtpChallenge(
     // 4. Non-production local/test fallback
     const code = generateFourDigitOtp();
     await query(
-      `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at, user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         generatePrefixedId('OTP'),
         normalizedTarget,
@@ -258,6 +300,7 @@ async function createOtpChallenge(
         sha256(code),
         env.OTP_MAX_ATTEMPTS,
         expiresAt.toISOString(),
+        challengeUserId,
       ]
     );
     return {
@@ -272,11 +315,12 @@ async function createOtpChallenge(
     };
   }
 
-  // Email OTP (existing behavior preserved)
+  // Email OTP
   const code = generateFourDigitOtp();
+  const delivered = await sendEmailOtp(normalizedTarget, code);
   await query(
-    `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at, user_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [
       generatePrefixedId('OTP'),
       normalizedTarget,
@@ -285,6 +329,7 @@ async function createOtpChallenge(
       sha256(code),
       env.OTP_MAX_ATTEMPTS,
       expiresAt.toISOString(),
+      challengeUserId,
     ]
   );
 
@@ -292,42 +337,73 @@ async function createOtpChallenge(
     channel,
     target: normalizedTarget,
     expiresAtIso: expiresAt.toISOString(),
-    delivered: false,
-    provider: 'email',
+    delivered,
+    provider: delivered ? 'smtp' : 'dev-local',
     codeLength: 4,
     resendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
     // Exposed only in non-production environments
-    ...(env.NODE_ENV !== 'production' ? { devOtpCode: code } : {}),
+    ...(!delivered && env.NODE_ENV !== 'production' ? { devOtpCode: code } : {}),
   };
 }
 
 export async function registerUser(input: {
   fullName: string;
-  email: string;
+  email?: string;
   phone: string;
-  password: string;
+  password?: string;
   role: AppRole;
 }) {
   await verifyMobileNumberExists(input.phone);
+  const email = input.email?.trim().toLowerCase() || null;
+  const phone = input.phone.trim();
 
-  const phoneCandidates = getPhoneLookupCandidates(input.phone);
+  const conflictChecks: string[] = [];
+  const conflictParams: string[] = [];
+  if (email) {
+    conflictParams.push(email);
+    conflictChecks.push(`LOWER(email) = $${conflictParams.length}`);
+  }
+  if (phone) {
+    const phoneCandidates = getPhoneLookupCandidates(phone);
+    const startIndex = conflictParams.length + 1;
+    conflictParams.push(...phoneCandidates);
+    conflictChecks.push(
+      `phone IN (${buildInPlaceholders(phoneCandidates.length, startIndex)})`
+    );
+  }
   const existing = await query<{ id: string }>(
-    `SELECT id FROM users WHERE LOWER(email) = $1 OR phone IN (${buildInPlaceholders(phoneCandidates.length, 2)})`,
-    [input.email.toLowerCase(), ...phoneCandidates]
+    `SELECT id FROM users WHERE ${conflictChecks.join(' OR ')}`,
+    conflictParams
   );
   if (existing.rowCount && existing.rowCount > 0) {
     throw new ConflictError('An account with this email or phone number already exists.');
   }
 
   const userId = generatePrefixedId('usr');
-  const passwordHash = await hashPassword(input.password);
+  const passwordHash = input.password ? await hashPassword(input.password) : null;
+  const signupToken =
+    input.role === 'customer' && email ? generateOpaqueToken(32) : null;
+  const signupTokenExpiry = signupToken
+    ? new Date(Date.now() + 30 * 60 * 1000).toISOString()
+    : null;
 
   const createdUser = await withTransaction(async (client) => {
     const userRes = await client.query<UserRow>(
-      `INSERT INTO users (id, full_name, email, phone, password_hash, role_default)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO users (
+        id, full_name, email, phone, password_hash, role_default,
+        signup_token_hash, signup_token_expires_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING *`,
-      [userId, input.fullName, input.email.toLowerCase(), input.phone, passwordHash, input.role]
+      [
+        userId,
+        input.fullName,
+        email,
+        phone,
+        passwordHash,
+        input.role,
+        signupToken ? sha256(signupToken) : null,
+        signupTokenExpiry,
+      ]
     );
 
     await client.query('INSERT INTO user_settings (user_id) VALUES ($1)', [userId]);
@@ -347,23 +423,89 @@ export async function registerUser(input: {
     return userRes.rows[0];
   });
 
-  const smsChallenge = await createOtpChallenge(createdUser.phone!, 'sms', 'signup');
-  const emailChallenge = await createOtpChallenge(createdUser.email, 'email', 'signup');
-  const tokens = await issueTokens(createdUser, input.role);
+  const smsChallenge =
+    input.role === 'captain'
+      ? await createOtpChallenge(createdUser.phone!, 'sms', 'signup')
+      : undefined;
+  const emailChallenge =
+    input.role === 'customer' && createdUser.email
+      ? await createOtpChallenge(createdUser.email, 'email', 'signup')
+      : input.role === 'captain' && createdUser.email
+        ? await createOtpChallenge(createdUser.email, 'email', 'signup')
+        : undefined;
+  const tokens =
+    input.role === 'captain' || (input.role === 'customer' && !createdUser.email)
+      ? await issueTokens(createdUser, input.role)
+      : undefined;
 
   return {
     user: toCustomerUserDto(createdUser),
-    signupOtpRequired: true,
+    signupOtpRequired: Boolean(signupToken),
+    ...(signupToken ? { signupToken } : {}),
     verificationStatus: {
       isPhoneVerified: false,
       isEmailVerified: false,
-      signupCompleted: false,
+      signupCompleted: input.role === 'customer' && !createdUser.email,
     },
-    ...tokens,
-    verification: {
-      sms: smsChallenge,
-      email: emailChallenge,
-    },
+    ...(tokens ?? {}),
+    ...(smsChallenge || emailChallenge
+      ? {
+          verification: {
+            ...(smsChallenge ? { sms: smsChallenge } : {}),
+            ...(emailChallenge ? { email: emailChallenge } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+export async function updateSignupEmail(signupToken: string, requestedEmail: string) {
+  const userRes = await query<UserRow>(
+    `SELECT * FROM users
+     WHERE signup_token_hash = $1
+       AND signup_token_expires_at > NOW()
+       AND role_default = 'customer'`,
+    [sha256(signupToken)]
+  );
+  const user = userRes.rows[0];
+  if (!user) {
+    throw new UnauthorizedError('This signup session has expired. Start signup again.', 'SIGNUP_SESSION_EXPIRED');
+  }
+  if (user.is_phone_verified && (!user.email || user.is_email_verified)) {
+    throw new ConflictError('Signup is already complete; update email from your customer profile.');
+  }
+
+  const email = requestedEmail.trim().toLowerCase() || null;
+  if (!email && user.is_phone_verified) {
+    throw new ConflictError('Email cannot be removed after phone verification has completed signup.');
+  }
+
+  if (email && email !== user.email) {
+    const duplicate = await query<{ id: string }>(
+      'SELECT id FROM users WHERE LOWER(email) = $1 AND id <> $2',
+      [email, user.id]
+    );
+    if (duplicate.rowCount && duplicate.rowCount > 0) {
+      throw new ConflictError('This email address is already registered.');
+    }
+
+    await query(
+      'UPDATE users SET email = $1, is_email_verified = FALSE, updated_at = NOW() WHERE id = $2',
+      [email, user.id]
+    );
+  } else if (!email && user.email) {
+    await query(
+      'UPDATE users SET email = NULL, is_email_verified = FALSE, updated_at = NOW() WHERE id = $1',
+      [user.id]
+    );
+  }
+
+  const verification = email
+    ? await createOtpChallenge(email, 'email', 'signup')
+    : undefined;
+  return {
+    email,
+    ...(verification ? { verification } : {}),
   };
 }
 
@@ -388,6 +530,9 @@ export async function loginUser(input: {
   if (!user) {
     throw new UnauthorizedError('Invalid credentials.');
   }
+  if (user.role_default !== input.role) {
+    throw new ForbiddenError('This account is not registered for this role.', 'ROLE_FORBIDDEN');
+  }
 
   if (!user.password_hash) {
     throw new UnauthorizedError(
@@ -401,22 +546,42 @@ export async function loginUser(input: {
     throw new UnauthorizedError('Invalid credentials.');
   }
 
-  const pendingChannels: Array<'sms' | 'email'> = [];
-  if (!user.is_phone_verified) pendingChannels.push('sms');
-  if (!user.is_email_verified) pendingChannels.push('email');
-  if (pendingChannels.length > 0) {
+  if (
+    input.role === 'customer' &&
+    (user.signup_token_hash ||
+      (normalized.includes('@') && user.email && !user.is_email_verified))
+  ) {
     throw new AppError(
       403,
-      'SIGNUP_OTP_VERIFICATION_REQUIRED',
-      'Please complete mobile and email OTP verification before signing in.',
+      normalized.includes('@') ? 'EMAIL_NOT_VERIFIED' : 'SIGNUP_EMAIL_VERIFICATION_REQUIRED',
+      'Verify your email address to complete signup before signing in.',
       {
-        pendingChannels,
         isPhoneVerified: user.is_phone_verified,
         isEmailVerified: user.is_email_verified,
         phone: user.phone,
         email: user.email,
       }
     );
+  }
+
+  if (input.role === 'captain') {
+    const pendingChannels: Array<'sms' | 'email'> = [];
+    if (user.phone && !user.is_phone_verified) pendingChannels.push('sms');
+    if (user.email && !user.is_email_verified) pendingChannels.push('email');
+    if (pendingChannels.length > 0) {
+      throw new AppError(
+        403,
+        'SIGNUP_OTP_VERIFICATION_REQUIRED',
+        'Please complete mobile and email OTP verification before signing in.',
+        {
+          pendingChannels,
+          isPhoneVerified: user.is_phone_verified,
+          isEmailVerified: user.is_email_verified,
+          phone: user.phone,
+          email: user.email,
+        }
+      );
+    }
   }
 
   let riderProfile: Record<string, unknown> | null = null;
@@ -536,7 +701,9 @@ export async function oauthSignIn(input: {
     const userId = generatePrefixedId('usr');
     const derivedName =
       profile.fullName ??
-      ([profile.firstName, profile.lastName].filter(Boolean).join(' ') || profile.email.split('@')[0]);
+      ([profile.firstName, profile.lastName].filter(Boolean).join(' ') ||
+        profile.email?.split('@')[0] ||
+        'Customer');
 
     user = await withTransaction(async (client) => {
       const inserted = await client.query<UserRow>(
@@ -594,6 +761,9 @@ export async function sendOtpChallenge(input: {
   channel: 'sms' | 'email';
   purpose: 'signup' | 'login' | 'reset';
 }) {
+  if (input.purpose === 'login') {
+    throw new BadRequestError('Customer login requires a password.');
+  }
   return createOtpChallenge(input.target, input.channel, input.purpose);
 }
 
@@ -603,12 +773,17 @@ export async function verifyOtpChallenge(input: {
   channel: 'sms' | 'email';
   purpose: 'signup' | 'login' | 'reset';
 }) {
+  if (input.purpose === 'login') {
+    throw new BadRequestError('Customer login requires a password.');
+  }
+
   const normalizedTarget = normalizeAuthIdentifier(input.target);
   const challengeRes = await (async () => {
     if (input.channel === 'sms') {
       const candidates = getPhoneLookupCandidates(normalizedTarget).map((c) => c.toLowerCase());
       return query<{
         id: string;
+        user_id: string | null;
         code_hash: string;
         attempts: number;
         max_attempts: number;
@@ -625,6 +800,7 @@ export async function verifyOtpChallenge(input: {
     }
     return query<{
       id: string;
+      user_id: string | null;
       code_hash: string;
       attempts: number;
       max_attempts: number;
@@ -641,6 +817,31 @@ export async function verifyOtpChallenge(input: {
   const challenge = challengeRes.rows[0];
   if (!challenge) {
     throw new NotFoundError('No active verification challenge found for this target.');
+  }
+  if (input.purpose === 'signup') {
+    const associatedAccount = input.channel === 'email'
+      ? await query<{ id: string }>(
+          `SELECT id FROM users
+           WHERE ${challenge.user_id ? 'id = $1 AND ' : ''}LOWER(email) = $${challenge.user_id ? '2' : '1'}`,
+          challenge.user_id ? [challenge.user_id, normalizedTarget] : [normalizedTarget]
+        )
+      : await query<{ id: string }>(
+          `SELECT id FROM users
+           WHERE ${challenge.user_id ? 'id = $1 AND ' : ''}phone IN (${buildInPlaceholders(
+             getPhoneLookupCandidates(normalizedTarget).length,
+             challenge.user_id ? 2 : 1
+           )})`,
+          [
+            ...(challenge.user_id ? [challenge.user_id] : []),
+            ...getPhoneLookupCandidates(normalizedTarget),
+          ]
+        );
+    if (associatedAccount.rowCount === 0) {
+      throw new NotFoundError(
+        'This verification code no longer matches the signup contact details.',
+        'SIGNUP_CONTACT_NOT_FOUND'
+      );
+    }
   }
   if (challenge.verified_at) {
     throw new ConflictError('This verification code has already been used.');
@@ -687,15 +888,17 @@ export async function verifyOtpChallenge(input: {
       const candidates = getPhoneLookupCandidates(normalizedTarget);
       const upd = await query<UserRow>(
         `UPDATE users SET is_phone_verified = TRUE, updated_at = NOW()
-         WHERE phone IN (${buildInPlaceholders(candidates.length, 1)})
+         WHERE ${challenge.user_id ? `id = $1 AND phone IN (${buildInPlaceholders(candidates.length, 2)})` : `phone IN (${buildInPlaceholders(candidates.length, 1)})`}
          RETURNING *`,
-        candidates
+        challenge.user_id ? [challenge.user_id, ...candidates] : candidates
       );
       updatedUser = upd.rows[0];
     } else {
       const upd = await query<UserRow>(
-        'UPDATE users SET is_email_verified = TRUE, updated_at = NOW() WHERE LOWER(email) = $1 RETURNING *',
-        [normalizedTarget]
+        `UPDATE users SET is_email_verified = TRUE, updated_at = NOW()
+         WHERE ${challenge.user_id ? 'id = $1 AND LOWER(email) = $2' : 'LOWER(email) = $1'}
+         RETURNING *`,
+        challenge.user_id ? [challenge.user_id, normalizedTarget] : [normalizedTarget]
       );
       updatedUser = upd.rows[0];
     }
@@ -703,6 +906,30 @@ export async function verifyOtpChallenge(input: {
 
   const isPhoneVerified = updatedUser?.is_phone_verified ?? input.channel === 'sms';
   const isEmailVerified = updatedUser?.is_email_verified ?? input.channel === 'email';
+  const signupCompleted =
+    updatedUser?.role_default === 'customer'
+      ? !updatedUser.email || isEmailVerified
+      : isPhoneVerified && isEmailVerified;
+
+  if (input.purpose === 'signup' && signupCompleted && updatedUser?.role_default === 'customer') {
+    const tokens = await issueTokens(updatedUser, 'customer');
+    await query(
+      'UPDATE users SET signup_token_hash = NULL, signup_token_expires_at = NULL WHERE id = $1',
+      [updatedUser.id]
+    );
+    return {
+      verified: true,
+      channel: input.channel,
+      target: input.target,
+      verificationStatus: {
+        isPhoneVerified,
+        isEmailVerified,
+        signupCompleted,
+      },
+      user: toCustomerUserDto(updatedUser),
+      ...tokens,
+    };
+  }
 
   return {
     verified: true,
@@ -711,7 +938,7 @@ export async function verifyOtpChallenge(input: {
     verificationStatus: {
       isPhoneVerified,
       isEmailVerified,
-      signupCompleted: isPhoneVerified && isEmailVerified,
+      signupCompleted,
     },
   };
 }
