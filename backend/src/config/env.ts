@@ -37,6 +37,7 @@ const envSchema = z.object({
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(300),
   OTP_MAX_RESENDS: z.coerce.number().int().positive().default(5),
+  FIREBASE_PROJECT_ID: z.string().default(''),
   GOOGLE_CLIENT_IDS: z.string().default(''),
   APPLE_CLIENT_IDS: z.string().default(''),
   OAUTH_ALLOW_UNVERIFIED_DEV_TOKENS: z

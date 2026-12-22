@@ -12,12 +12,12 @@ beforeAll(async () => {
   await initInMemoryTestDb();
   app = createApp();
 
-  // Seeded customer logs in exclusively with phone number + SMS OTP
+  // Seeded customer logs in via phone number + SMS OTP
   const custOtpReq = await request(app).post('/api/v1/auth/login').send({
     phone: '1234567890',
     role: 'customer',
   });
-  expect(custOtpReq.status).toBe(200);
+  expect(custOtpReq.status, JSON.stringify(custOtpReq.body)).toBe(200);
   expect(custOtpReq.body.otpRequired).toBe(true);
   expect(custOtpReq.body.accessToken).toBeUndefined();
 
@@ -27,7 +27,7 @@ beforeAll(async () => {
     channel: 'sms',
     purpose: 'login',
   });
-  expect(custLogin.status).toBe(200);
+  expect(custLogin.status, JSON.stringify(custLogin.body)).toBe(200);
   customerToken = custLogin.body.accessToken;
 });
 
@@ -39,7 +39,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(res.body.service).toBe('ultra-rapido-customer-backend');
   });
 
-  it('signs up without email and logs in directly with phone and password', async () => {
+  it('signs up without email, logs in with password OR Phone OTP, and persists settings', async () => {
     const reg = await request(app).post('/api/v1/auth/register').send({
       fullName: 'Phone Only Customer',
       phone: '9876543211',
@@ -54,11 +54,6 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(reg.body.accessToken).toBeTruthy();
     expect(reg.body.refreshToken).toBeTruthy();
     expect(reg.body.user.passwordHash).toBeUndefined();
-    const smsChallenge = await query(
-      `SELECT id FROM otp_challenges
-       WHERE target = '9876543211' AND purpose = 'signup'`
-    );
-    expect(smsChallenge.rowCount).toBe(0);
 
     const phoneLogin = await request(app).post('/api/v1/auth/login').send({
       identifier: '9876543211',
@@ -75,18 +70,24 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     });
     expect(wrongPassword.status).toBe(401);
 
-    const otpLogin = await request(app).post('/api/v1/auth/login').send({
+    // Passwordless Phone OTP Login works
+    const otpLoginStart = await request(app).post('/api/v1/auth/login').send({
       identifier: '9876543211',
       role: 'customer',
     });
-    expect(otpLogin.status).toBe(400);
+    expect(otpLoginStart.status).toBe(200);
+    expect(otpLoginStart.body.otpRequired).toBe(true);
+    expect(otpLoginStart.body.verification.devOtpCode).toMatch(/^\d{4}$/);
 
-    const loginOtpSend = await request(app).post('/api/v1/auth/otp/send').send({
+    const otpLoginVerify = await request(app).post('/api/v1/auth/otp/verify').send({
       target: '9876543211',
+      code: otpLoginStart.body.verification.devOtpCode,
       channel: 'sms',
       purpose: 'login',
     });
-    expect(loginOtpSend.status).toBe(400);
+    expect(otpLoginVerify.status).toBe(200);
+    expect(otpLoginVerify.body.verified).toBe(true);
+    expect(otpLoginVerify.body.accessToken).toBeTruthy();
 
     const settingsPatch = await request(app)
       .patch('/api/v1/users/me/settings')
@@ -100,7 +101,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(settingsPatch.body.notificationPrefs.promoOffers).toBe(false);
   });
 
-  it('requires email OTP for signup and allows password login by verified phone or email', async () => {
+  it('requires email OTP for email signup and allows password or OTP login after verification', async () => {
     const invalidEmail = await request(app).post('/api/v1/auth/register').send({
       fullName: 'Invalid Email',
       email: 'not-an-email',
@@ -137,6 +138,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       role: 'customer',
     });
     expect(phoneLoginBeforeVerification.status).toBe(403);
+    expect(phoneLoginBeforeVerification.body.error.code).toBe('SIGNUP_EMAIL_VERIFICATION_REQUIRED');
 
     const immediateResend = await request(app).post('/api/v1/auth/otp/resend').send({
       target: 'ananya@example.com',
@@ -170,7 +172,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
 
     await query(
       `UPDATE otp_challenges SET created_at = NOW() - INTERVAL '60 seconds'
-              WHERE LOWER(target) = 'ananya@example.com' AND channel = 'email'`
+       WHERE LOWER(target) = 'ananya@example.com' AND channel = 'email'`
     );
     const resentOtp = await request(app).post('/api/v1/auth/otp/resend').send({
       target: 'ananya@example.com',
@@ -178,6 +180,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       purpose: 'signup',
     });
     expect(resentOtp.status).toBe(200);
+    expect(resentOtp.body.channel).toBe('email');
     expect(resentOtp.body.devOtpCode).toMatch(/^\d{4}$/);
 
     const verifyEmail = await request(app).post('/api/v1/auth/otp/verify').send({
@@ -218,56 +221,163 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     });
     expect(duplicateEmail.status).toBe(409);
 
-    const noPassword = await request(app).post('/api/v1/auth/login').send({
+    // Email without password cannot use passwordless Phone OTP login
+    const noPasswordEmail = await request(app).post('/api/v1/auth/login').send({
       identifier: 'ananya@example.com',
       role: 'customer',
     });
-    expect(noPassword.status).toBe(400);
+    expect(noPasswordEmail.status).toBe(400);
   });
 
-  it('rejects email-based customer login, email OTP, email password reset, and OAuth endpoints', async () => {
+  it('supports email password reset, Google OAuth, iOS Apple Sign-In, and Phone OTP send/verify login', async () => {
+    // Email password reset for customer account registered above
+    const resetReq = await request(app).post('/api/v1/auth/password-reset/request').send({
+      target: 'ananya@example.com',
+    });
+    expect(resetReq.status).toBe(200);
+    expect(resetReq.body.channel).toBe('email');
+    expect(resetReq.body.devOtpCode).toMatch(/^\d{4}$/);
+
+    const resetConfirm = await request(app).post('/api/v1/auth/password-reset/confirm').send({
+      target: 'ananya@example.com',
+      code: resetReq.body.devOtpCode,
+      newPassword: 'NewEmailPass456',
+    });
+    expect(resetConfirm.status).toBe(200);
+    expect(resetConfirm.body.reset).toBe(true);
+
     const emailLogin = await request(app).post('/api/v1/auth/login').send({
-      identifier: 'raju@ultrarapido.in',
-      password: 'rapido123',
+      identifier: 'ananya@example.com',
+      password: 'NewEmailPass456',
       role: 'customer',
     });
-    expect(emailLogin.status).toBe(400);
+    expect(emailLogin.status).toBe(200);
+    expect(emailLogin.body.accessToken).toBeTruthy();
 
-    const emailOtpSend = await request(app).post('/api/v1/auth/otp/send').send({
-      target: 'raju@ultrarapido.in',
-      channel: 'email',
-      purpose: 'signup',
-    });
-    expect(emailOtpSend.status).toBe(400);
-
-    const emailOtpVerify = await request(app).post('/api/v1/auth/otp/verify').send({
-      target: 'raju@ultrarapido.in',
-      code: '1234',
-      channel: 'email',
-      purpose: 'signup',
-    });
-    expect(emailOtpVerify.status).toBe(400);
-
-    const emailReset = await request(app).post('/api/v1/auth/password-reset/request').send({
-      target: 'raju@ultrarapido.in',
-    });
-    expect(emailReset.status).toBe(400);
-
-    const googleRes = await request(app).post('/api/v1/auth/google').send({
+    // Google OAuth sign-up & repeat sign-in
+    const googleSignup = await request(app).post('/api/v1/auth/google').send({
       idToken: 'dev-google:cust-google-101',
+      email: 'priya.google@example.com',
+      fullName: 'Priya Nair',
+      role: 'customer',
     });
-    expect(googleRes.status).toBe(404);
+    expect(googleSignup.status).toBe(201);
+    expect(googleSignup.body.isNewUser).toBe(true);
+    expect(googleSignup.body.provider).toBe('google');
+    expect(googleSignup.body.accessToken).toBeTruthy();
 
-    const appleRes = await request(app).post('/api/v1/auth/apple').send({
-      idToken: 'dev-apple:cust-apple-101',
-    });
-    expect(appleRes.status).toBe(404);
-
-    const oauthRes = await request(app).post('/api/v1/auth/oauth').send({
+    const googleRepeat = await request(app).post('/api/v1/auth/oauth').send({
       provider: 'google',
       idToken: 'dev-google:cust-google-101',
+      role: 'customer',
     });
-    expect(oauthRes.status).toBe(404);
+    expect(googleRepeat.status).toBe(200);
+    expect(googleRepeat.body.isNewUser).toBe(false);
+    expect(googleRepeat.body.user.id).toBe(googleSignup.body.user.id);
+
+    // iOS Sign in with Apple (aud: com.ultrarapido.app + repeat sign-in without email)
+    const appleHeader = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const applePayload = Buffer.from(
+      JSON.stringify({
+        sub: 'cust-apple-ios-202',
+        iss: 'https://appleid.apple.com',
+        aud: 'com.ultrarapido.app',
+        email: 'kavya.ios@example.com',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })
+    ).toString('base64url');
+    const appleSignup = await request(app).post('/api/v1/auth/apple').send({
+      idToken: `${appleHeader}.${applePayload}.devsig`,
+      fullName: 'Kavya iOS',
+      role: 'customer',
+    });
+    expect(appleSignup.status).toBe(201);
+    expect(appleSignup.body.isNewUser).toBe(true);
+    expect(appleSignup.body.provider).toBe('apple');
+
+    const appleRepeatPayload = Buffer.from(
+      JSON.stringify({
+        sub: 'cust-apple-ios-202',
+        iss: 'https://appleid.apple.com',
+        aud: 'com.ultrarapido.app',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })
+    ).toString('base64url');
+    const appleRepeat = await request(app).post('/api/v1/auth/apple').send({
+      idToken: `${appleHeader}.${appleRepeatPayload}.devsig`,
+      role: 'customer',
+    });
+    expect(appleRepeat.status).toBe(200);
+    expect(appleRepeat.body.isNewUser).toBe(false);
+    expect(appleRepeat.body.user.id).toBe(appleSignup.body.user.id);
+
+    // Direct /otp/send + /otp/verify login works for customer phone
+    await query(
+      `UPDATE otp_challenges SET created_at = NOW() - INTERVAL '60 seconds'
+       WHERE target = '9876543212' AND purpose = 'login'`
+    );
+    const otpSendLogin = await request(app).post('/api/v1/auth/otp/send').send({
+      target: '9876543212',
+      channel: 'sms',
+      purpose: 'login',
+    });
+    expect(otpSendLogin.status).toBe(200);
+    expect(otpSendLogin.body.devOtpCode).toMatch(/^\d{4}$/);
+
+    const otpVerifyLogin = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: '9876543212',
+      code: otpSendLogin.body.devOtpCode,
+      channel: 'sms',
+      purpose: 'login',
+    });
+    expect(otpVerifyLogin.status).toBe(200);
+    expect(otpVerifyLogin.body.accessToken).toBeTruthy();
+  });
+
+  it('supports Firebase Phone OTP verification and Firebase OAuth login for customer', async () => {
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Firebase Customer',
+      phone: '9888123456',
+      password: 'FirebasePass123',
+      role: 'customer',
+    });
+    expect(reg.status).toBe(201);
+
+    const mismatchRes = await request(app).post('/api/v1/auth/firebase/phone/verify').send({
+      firebaseIdToken: 'dev-firebase:fb-uid-100|phone=+919999000011',
+      phone: '9888123456',
+      purpose: 'login',
+    });
+    expect(mismatchRes.status).toBe(400);
+    expect(mismatchRes.body.error.code).toBe('FIREBASE_PHONE_MISMATCH');
+
+    const fbPhoneRes = await request(app).post('/api/v1/auth/firebase/phone/verify').send({
+      firebaseIdToken: 'dev-firebase:fb-uid-101|phone=+919888123456',
+      phone: '9888123456',
+      purpose: 'login',
+    });
+    expect(fbPhoneRes.status).toBe(200);
+    expect(fbPhoneRes.body.verified).toBe(true);
+    expect(fbPhoneRes.body.verificationStatus.isPhoneVerified).toBe(true);
+    expect(fbPhoneRes.body.accessToken).toBeTruthy();
+
+    const fbOAuth1 = await request(app).post('/api/v1/auth/firebase/oauth').send({
+      firebaseIdToken: 'dev-firebase:fb-oauth-200|email=fb.google@example.com',
+      fullName: 'Firebase Google User',
+      role: 'customer',
+    });
+    expect(fbOAuth1.status).toBe(201);
+    expect(fbOAuth1.body.isNewUser).toBe(true);
+    expect(fbOAuth1.body.provider).toBe('firebase');
+
+    const fbOAuth2 = await request(app).post('/api/v1/auth/firebase/oauth').send({
+      firebaseIdToken: 'dev-firebase:fb-oauth-200|email=fb.google@example.com',
+      role: 'customer',
+    });
+    expect(fbOAuth2.status).toBe(200);
+    expect(fbOAuth2.body.isNewUser).toBe(false);
+    expect(fbOAuth2.body.user.id).toBe(fbOAuth1.body.user.id);
   });
 
   it('manages saved places & safe places lookup, calculates quotes, books ride, changes drop, and rates trip', async () => {
@@ -536,10 +646,11 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
   });
 
   it('supports login by bare 10-digit and +91 phone + OTP, preserves captain login, and rejects unknown phone', async () => {
-    // Register with +91-prefixed Indian mobile number (no email, no password)
     const reg = await request(app).post('/api/v1/auth/register').send({
       fullName: 'Kiran Rao',
+      email: 'Kiran-Rao@Example.com',
       phone: '+919876540011',
+      password: 'KiranPassword123',
       role: 'customer',
     });
     expect(reg.status).toBe(201);
@@ -552,15 +663,14 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(verifyEmail.status).toBe(200);
     expect(verifyEmail.body.verificationStatus.signupCompleted).toBe(true);
 
-    // Login via hyphenated email (case-insensitive), bare 10-digit phone, and +91 phone
-    for (const identifier of [
-      'Kiran-Rao@Example.com',
-      '9876540011',
-      '+91 98765-40011',
-    ]) {
-      const ok = await request(app).post('/api/v1/auth/login').send({
-        identifier,
-        password: 'password123',
+    // Login via bare 10-digit phone and +91 phone with SMS OTP
+    for (const phone of ['9876540011', '+91 98765-40011']) {
+      await query(
+        `UPDATE otp_challenges SET created_at = NOW() - INTERVAL '60 seconds'
+         WHERE purpose = 'login'`
+      );
+      const otpReq = await request(app).post('/api/v1/auth/login').send({
+        phone,
         role: 'customer',
       });
       expect(otpReq.status).toBe(200);
@@ -601,7 +711,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(capOk.body.riderProfile).toBeTruthy();
   });
 
-  it('integrates Twilio Verify API (mocked) for phone-only signup, status, wrong/expired/reuse guards, phone login, password reset, and phone change re-verification', async () => {
+  it('integrates Twilio Verify API (mocked) for signup, status, wrong/expired/reuse guards, phone login, password reset, and phone change re-verification', async () => {
     const origSid = env.TWILIO_ACCOUNT_SID;
     const origToken = env.TWILIO_AUTH_TOKEN;
     const origVerifySid = env.TWILIO_VERIFY_SERVICE_SID;
@@ -669,11 +779,14 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
 
       const reg = await request(app).post('/api/v1/auth/register').send({
         fullName: 'Meera Twilio',
+        email: 'meera-twilio@example.com',
         phone: '9876512345',
+        password: 'providerpass123',
         role: 'customer',
       });
       expect(reg.status).toBe(201);
-      expect(reg.body.verification.sms).toBeUndefined();
+      expect(reg.body.verification.email.devOtpCode).toMatch(/^\d{4}$/);
+
       const smsChallenge = await request(app).post('/api/v1/auth/otp/send').send({
         target: '9876512345',
         channel: 'sms',
@@ -723,7 +836,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       });
       expect(expiredOtp.status).toBe(410);
 
-      // Valid 6-digit OTP -> 200, marks phone verified, AND issues session tokens
+      // Valid 6-digit SMS OTP -> 200, marks phone verified (email still pending)
       const approvedOtp = await request(app).post('/api/v1/auth/otp/verify').send({
         target: '+919876512345',
         code: '123456',
@@ -731,9 +844,8 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
         purpose: 'signup',
       });
       expect(approvedOtp.status).toBe(200);
-      expect(approvedOtp.body.verificationStatus.signupCompleted).toBe(true);
-      expect(approvedOtp.body.accessToken).toBeTruthy();
-      expect(approvedOtp.body.refreshToken).toBeTruthy();
+      expect(approvedOtp.body.verificationStatus.isPhoneVerified).toBe(true);
+      expect(approvedOtp.body.verificationStatus.signupCompleted).toBe(false);
 
       // Reusing verified OTP -> 409 Conflict
       const reuseOtp = await request(app).post('/api/v1/auth/otp/verify').send({
@@ -744,7 +856,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       });
       expect(reuseOtp.status).toBe(409);
 
-      // Verify email OTP preserves existing 4-digit flow
+      // Verify email OTP -> signupCompleted becomes true & issues session tokens
       const emailOk = await request(app).post('/api/v1/auth/otp/verify').send({
         target: 'meera-twilio@example.com',
         code: reg.body.verification.email.devOtpCode,
@@ -753,6 +865,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       });
       expect(emailOk.status).toBe(200);
       expect(emailOk.body.verificationStatus.signupCompleted).toBe(true);
+      expect(emailOk.body.accessToken).toBeTruthy();
 
       // Nonexistent phone on password reset returns identical response shape (no enumeration)
       const anonReset = await request(app).post('/api/v1/auth/password-reset/request').send({
@@ -793,7 +906,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       // Changing registered phone resets isPhoneVerified to false & flags re-verification
       const changePhone = await request(app)
         .patch('/api/v1/users/me')
-        .set('Authorization', `Bearer ${approvedOtp.body.accessToken}`)
+        .set('Authorization', `Bearer ${emailOk.body.accessToken}`)
         .send({ phone: '9876512399' });
       expect(changePhone.status).toBe(200);
       expect(changePhone.body.isPhoneVerified).toBe(false);
