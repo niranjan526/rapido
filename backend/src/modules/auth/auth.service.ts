@@ -572,7 +572,16 @@ export async function loginUser(input: {
     }
   }
 
-  
+  const tokens = await issueTokens(user, input.role);
+  let riderProfile: Record<string, unknown> | undefined;
+  if (input.role === 'captain') {
+    const profileRes = await query<Record<string, unknown>>(
+      'SELECT * FROM rider_profiles WHERE user_id = $1',
+      [user.id]
+    );
+    riderProfile = profileRes.rows[0];
+  }
+
   return {
     user: { ...toCustomerUserDto(user), role: input.role },
     ...(riderProfile ? { riderProfile } : {}),
@@ -949,7 +958,6 @@ export async function verifySignupOtps(input: {
     verified: true,
     verificationStatus,
   };
-}
 }
 
 export async function getOtpVerificationStatus(input: {
