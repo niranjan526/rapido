@@ -5,9 +5,19 @@ Compatibility aliases for [`src/services/backendContract.ts`](../src/services/ba
 
 Authentication: Pass `Authorization: Bearer <accessToken>`.
 
+### Customer authentication
+- `POST /api/v1/auth/register` accepts `fullName`, `phone`, `password`, and an optional `email`. Passwords must be at least 8 characters and contain a letter and a number. Empty email is stored as `NULL`.
+- When signup includes an email, the API immediately creates a short-lived signup session and sends an email OTP. Only successful email verification completes signup and returns access/refresh tokens. OTPs are hashed, expire, are bound to the signup user, and enforce resend cooldown/attempt limits.
+- When signup omits email, no OTP is sent; signup completes immediately and returns access/refresh tokens. Phone-only customers authenticate with phone and password.
+- `POST /api/v1/auth/otp/verify` with `purpose: "signup"` verifies the email challenge. No SMS challenge is sent during customer signup.
+- `POST /api/v1/auth/login` requires `{ "identifier": "<registered phone or email>", "password": "<password>", "role": "customer" }`. It accepts a customer phone or verified email and returns an access/refresh token pair. Login never requests or sends an OTP; email-based login is rejected until the email is verified.
+- OTP endpoints remain available for signup verification and password reset. The customer password-login route rejects requests without a password.
+
+Production email OTP delivery requires SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `EMAIL_FROM`, and optionally both `SMTP_USER` and `SMTP_PASSWORD`). Development/test environments can use the returned development OTP; it is never returned in production.
+
 ## Endpoints
 - `GET /health` — Server and PostgreSQL health check
-- **Auth (`/api/v1/auth`)**: `POST /register`, `POST /login` (enforces SMS & Email signup OTP verification), `POST /google`, `POST /apple`, `POST /oauth`, `POST /otp/send`, `POST /otp/resend`, `POST /otp/verify`, `POST /signup/verify-otp`, `POST /password-reset/request`, `POST /password-reset/confirm`, `POST /refresh`, `POST /logout`
+- **Auth (`/api/v1/auth`)**: `POST /register`, `POST /login` (customer phone/email + password; captain password login), `POST /google`, `POST /apple`, `POST /oauth`, `POST /otp/send`, `POST /otp/resend`, `POST /otp/verify`, `POST /signup/email`, `POST /signup/verify-otp`, `POST /password-reset/request`, `POST /password-reset/confirm`, `POST /refresh`, `POST /logout`
 - **Customer Profile & Preferences (`/api/v1/users`)**: `GET/PATCH /me`, `GET/PATCH /me/settings` (`safetyAlerts` locked `true`), `GET /me/notifications`, `PATCH /me/notifications/:id/read`, `POST /me/notifications/read-all`
 - **Places (`/api/v1/places`)**: `GET /catalog`, `GET /safe-places`, `GET/POST/PATCH/DELETE /saved`
 - **Customer Rides & OTP (`/api/v1/rides`)**: `POST /quotes`, `POST /book`, `GET /`, `GET /:rideId`, `GET /:rideId/otp`, `POST /:rideId/complete`, `POST /:rideId/cancel`, `PATCH /:rideId/drop`, `POST /:rideId/rate`

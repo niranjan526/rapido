@@ -4,72 +4,96 @@ import { isPlausibleMobileNumber } from '../../utils/phoneVerification.js';
 const phoneRegex = /^\+?\d{10,13}$/;
 const INVALID_MOBILE_MSG =
   'Enter a valid active mobile number (dummy, repeated, or invalid numbers are not allowed).';
-
-const phoneField = z
-  .string()
-  .trim()
-  .transform((v) => v.replace(/[\s-]/g, ''))
-  .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
-  .refine((v) => isPlausibleMobileNumber(v), INVALID_MOBILE_MSG);
-
 export const registerSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name must be at least 2 characters.'),
-  phone: phoneField,
+  email: z.string().trim().email('Enter a valid email address.').toLowerCase().optional(),
+  phone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[\s-]/g, ''))
+    .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
+    .refine((v) => isPlausibleMobileNumber(v), INVALID_MOBILE_MSG),
+  password: z.string().optional(),
   role: z.enum(['customer', 'captain']).default('customer'),
-});
-
-// Customer login is strictly phone number + OTP.
-// Captain password login path is preserved strictly when role === 'captain'.
-export const loginSchema = z
-  .object({
-    role: z.enum(['customer', 'captain']).default('customer'),
-    phone: z
-      .string()
-      .trim()
-      .transform((v) => v.replace(/[\s-]/g, ''))
-      .refine((v) => !v.includes('@'), 'Customer login uses phone number and OTP only.')
-      .refine((v) => phoneRegex.test(v), 'Phone number must be 10 to 13 digits.')
-      .optional(),
-    identifier: z.string().trim().min(3).optional(),
-    password: z.string().min(6, 'Password must be at least 6 characters.').optional(),
-  })
-  .superRefine((data, ctx) => {
-    if (data.role === 'customer') {
-      const candidate = data.phone ?? data.identifier;
-      if (!candidate || candidate.includes('@')) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['phone'],
-          message: 'Customer login requires a registered phone number (email login is disabled).',
-        });
-        return;
-      }
-      const compact = candidate.replace(/[\s-]/g, '');
-      if (!phoneRegex.test(compact)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['phone'],
-          message: 'Enter a valid 10 to 13 digit phone number.',
-        });
-      }
-      return;
-    }
-
-    if (!data.identifier) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['identifier'],
-        message: 'Email or phone number is required.',
-      });
-    }
+}).superRefine((data, ctx) => {
+  if (data.role === 'customer') {
     if (!data.password) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['password'],
-        message: 'Password must be at least 6 characters.',
+        message: 'Password is required.',
+      });
+    } else if (data.password.length < 8 || !/[A-Za-z]/.test(data.password) || !/\d/.test(data.password)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['password'],
+        message: 'Password must be at least 8 characters and include a letter and a number.',
       });
     }
-  });
+  }
+  if (data.role === 'captain' && !data.email) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['email'],
+      message: 'Email address is required for captain accounts.',
+    });
+  }
+  if (data.role === 'captain' && !data.password) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['password'],
+      message: 'Password is required for captain accounts.',
+    });
+  }
+});
+
+export const signupEmailUpdateSchema = z.object({
+  signupToken: z.string().min(32, 'Signup session token is required.'),
+  email: z
+    .string()
+    .trim()
+    .email('Enter a valid email address.')
+    .toLowerCase()
+    .or(z.literal('')),
+});
+
+export const loginSchema = z.object({
+  identifier: z.string().trim().min(3, 'Email or phone number is required.').optional(),
+  phone: z.string().trim().min(7, 'Phone number is required.').optional(),
+  password: z.string().min(1, 'Password is required.').optional(),
+  role: z.enum(['customer', 'captain']).default('customer'),
+}).superRefine((data, ctx) => {
+  if (!data.identifier && !data.phone) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['identifier'],
+      message: 'Email or phone number is required.',
+    });
+  }
+  if (!data.password) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['password'],
+      message: 'Password is required.',
+    });
+  }
+  const identifier = data.identifier ?? data.phone ?? '';
+  if (identifier.includes('@')) {
+    if (!z.string().email().safeParse(identifier).success) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['identifier'],
+        message: 'Enter a valid email address.',
+      });
+    }
+  } else if (!phoneRegex.test(identifier.replace(/[\s-]/g, ''))) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['identifier'],
+      message: 'Enter a valid phone number.',
+    });
+  }
+});
 
 export const signupVerifyOtpSchema = z.object({
   phone: z

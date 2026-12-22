@@ -20,6 +20,8 @@ import {
   TooManyRequestsError,
   UnauthorizedError,
 } from '../../utils/errors.js';
+import { verifyOAuthIdToken, type OAuthProvider } from '../../utils/oauth.js';
+import { sendEmailOtp } from '../../utils/emailVerification.js';
 import {
   buildInPlaceholders,
   checkTwilioVerifySms,
@@ -29,6 +31,7 @@ import {
   isTwilioVerifyConfigured,
   normalizeAuthIdentifier,
   normalizeToE164,
+  isPlausibleMobileNumber,
   startTwilioVerifySms,
   verifyMobileNumberExists,
 } from '../../utils/phoneVerification.js';
@@ -38,6 +41,8 @@ interface UserRow {
   full_name: string;
   email: string | null;
   phone: string | null;
+  signup_token_hash: string | null;
+  signup_token_expires_at: string | null;
   password_hash: string | null;
   auth_provider: string;
   google_id: string | null;
@@ -81,7 +86,7 @@ async function issueTokens(user: UserRow, role: AppRole) {
   const accessToken = signAccessToken({
     userId: user.id,
     role,
-    email: user.email,
+    email: user.email ?? '',
     phone: user.phone,
     captainCode,
   });
@@ -102,28 +107,64 @@ async function issueTokens(user: UserRow, role: AppRole) {
   };
 }
 
-async function createSmsOtpChallenge(
+async function createOtpChallenge(
   target: string,
-  purpose: 'signup' | 'login' | 'reset'
+  channel: 'sms' | 'email',
+  purpose: 'signup' | 'reset'
 ) {
   const normalizedTarget = normalizeAuthIdentifier(target);
-  if (normalizedTarget.includes('@')) {
-    throw new BadRequestError('Email OTP is disabled. Use your phone number.');
+  if (
+    channel === 'sms' &&
+    purpose === 'signup' &&
+    !isPlausibleMobileNumber(normalizedTarget)
+  ) {
+    throw new BadRequestError(
+      'Enter a valid, active mobile number. Dummy, repeated, or invalid mobile numbers are rejected.'
+    );
   }
+  let challengeUserId: string | null = null;
   if (purpose === 'signup') {
+    const accountRes =
+      channel === 'email'
+        ? await query<{ id: string }>(
+            'SELECT id FROM users WHERE LOWER(email) = $1',
+            [normalizedTarget]
+          )
+        : await query<{ id: string }>(
+            `SELECT id FROM users
+             WHERE phone IN (${buildInPlaceholders(getPhoneLookupCandidates(normalizedTarget).length, 1)})`,
+            getPhoneLookupCandidates(normalizedTarget)
+          );
+    if (accountRes.rowCount === 0) {
+      throw new NotFoundError(
+        'No signup account is registered with this contact address.',
+        'SIGNUP_CONTACT_NOT_FOUND'
+      );
+    }
+    const account = accountRes.rows[0];
+    challengeUserId = account.id;
+    await query(
+      `UPDATE users SET signup_token_expires_at = NOW() + INTERVAL '30 minutes'
+       WHERE id = $1`,
+      [account.id]
+    );
+  }
+  if (channel === 'sms' && purpose === 'signup') {
     await verifyMobileNumberExists(normalizedTarget);
   }
 
   const windowStart = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-  const smsCandidates = getPhoneLookupCandidates(normalizedTarget).map((c) => c.toLowerCase());
+  const targets = channel === 'sms' ? getPhoneLookupCandidates(normalizedTarget).map((c) => c.toLowerCase()) : [normalizedTarget];
 
   const latestRes = await query<{ created_at: string }>(
+    
     `SELECT created_at FROM otp_challenges
-     WHERE LOWER(target) IN (${buildInPlaceholders(smsCandidates.length, 1)})
-       AND channel = 'sms'
-       AND purpose = $${smsCandidates.length + 1}
+     WHERE LOWER(target) IN (${buildInPlaceholders(targets.length, 1)})
+       AND channel = $${targets.length + 1}
+       AND purpose = $${targets.length + 2}
+       
      ORDER BY created_at DESC LIMIT 1`,
-    [...smsCandidates, purpose]
+    [...targets, channel, purpose]
   );
 
   const latestCreatedAt = latestRes.rows[0]?.created_at;
@@ -139,12 +180,16 @@ async function createSmsOtpChallenge(
   }
 
   const recentRes = await query<{ cnt: number }>(
+    
     `SELECT COUNT(*)::int AS cnt FROM otp_challenges
-     WHERE LOWER(target) IN (${buildInPlaceholders(smsCandidates.length, 1)})
-       AND channel = 'sms'
-       AND purpose = $${smsCandidates.length + 1}
-       AND created_at >= $${smsCandidates.length + 2}`,
-    [...smsCandidates, purpose, windowStart]
+     WHERE LOWER(target) IN (${buildInPlaceholders(targets.length, 1)})
+       AND channel = $${targets.length + 1}
+       
+       AND purpose = $${targets.length + 2}
+       AND created_at >= $${targets.length + 3}`,
+    
+
+    [...targets, channel, purpose, windowStart]
   );
   if ((recentRes.rows[0]?.cnt ?? 0) >= env.OTP_MAX_RESENDS) {
     throw new TooManyRequestsError(
@@ -153,122 +198,198 @@ async function createSmsOtpChallenge(
     );
   }
 
+
+
+
   const expiresAt = new Date(Date.now() + env.OTP_EXPIRY_MINUTES * 60 * 1000);
-  const e164Target = normalizeToE164(normalizedTarget);
+if (channel === 'sms') {
+    const e164Target = normalizeToE164(normalizedTarget);
 
-  // 1. Primary: Twilio Verify API (v2)
-  if (isTwilioVerifyConfigured()) {
-    const verifyRes = await startTwilioVerifySms(normalizedTarget);
-    const trackingHash = `twilio-verify:${sha256(verifyRes.sid ?? `${e164Target}:${Date.now()}`)}`;
-    await query(
-      `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at)
-       VALUES ($1, $2, 'sms', $3, $4, $5, $6)`,
-      [
-        generatePrefixedId('OTP'),
-        e164Target,
-        purpose,
-        trackingHash,
-        env.OTP_MAX_ATTEMPTS,
-        expiresAt.toISOString(),
-      ]
-    );
+    // 1. Primary: Twilio Verify API (v2) — Twilio generates, sends, and checks the OTP
+    if (isTwilioVerifyConfigured()) {
+      const verifyRes = await startTwilioVerifySms(normalizedTarget);
+      const trackingHash = `twilio-verify:${sha256(verifyRes.sid ?? `${e164Target}:${Date.now()}`)}`;
+      await query(
+        `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at, user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          generatePrefixedId('OTP'),
+          e164Target,
+          channel,
+          purpose,
+          trackingHash,
+          env.OTP_MAX_ATTEMPTS,
+          expiresAt.toISOString(),
+          challengeUserId,
+        ]
+      );
 
-    return {
-      channel: 'sms' as const,
-      target: e164Target,
-      expiresAtIso: expiresAt.toISOString(),
-      delivered: true,
-      provider: verifyRes.provider,
-      codeLength: verifyRes.codeLength,
-      resendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
-    };
-  }
+      return {
+        channel,
+        target: e164Target,
+        expiresAtIso: expiresAt.toISOString(),
+        delivered: true,
+        provider: verifyRes.provider,
+        codeLength: verifyRes.codeLength,
+        resendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
+      };
+    }
 
-  // 2. Legacy optional Programmable SMS fallback
-  if (isTwilioProgrammableSmsConfigured()) {
+    // 2. Legacy optional Programmable SMS fallback if configured
+    if (isTwilioProgrammableSmsConfigured()) {
+      const code = generateFourDigitOtp();
+      const smsRes = await dispatchSmsOtp(normalizedTarget, code);
+      await query(
+        `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at, user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          generatePrefixedId('OTP'),
+          e164Target,
+          channel,
+          purpose,
+          sha256(code),
+          env.OTP_MAX_ATTEMPTS,
+          expiresAt.toISOString(),
+          challengeUserId,
+        ]
+      );
+      return {
+        channel,
+        target: e164Target,
+        expiresAtIso: expiresAt.toISOString(),
+        delivered: smsRes.delivered,
+        provider: smsRes.provider,
+        codeLength: 4,
+        resendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
+      };
+    }
+
+    // 3. Production / strict mode must never fake SMS delivery
+    if (env.STRICT_PHONE_DELIVERY || env.NODE_ENV === 'production') {
+      throw new AppError(
+        503,
+        'SMS_PROVIDER_NOT_CONFIGURED',
+        'SMS OTP delivery is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID.'
+      );
+    }
+
+    // 4. Non-production local/test fallback
     const code = generateFourDigitOtp();
-    const smsRes = await dispatchSmsOtp(normalizedTarget, code);
     await query(
-      `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at)
-       VALUES ($1, $2, 'sms', $3, $4, $5, $6)`,
+      `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at, user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         generatePrefixedId('OTP'),
-        e164Target,
+        normalizedTarget,
+        channel,
         purpose,
         sha256(code),
         env.OTP_MAX_ATTEMPTS,
         expiresAt.toISOString(),
+        challengeUserId,
       ]
     );
     return {
-      channel: 'sms' as const,
-      target: e164Target,
+      channel,
+      target: normalizedTarget,
       expiresAtIso: expiresAt.toISOString(),
-      delivered: smsRes.delivered,
-      provider: smsRes.provider,
+      delivered: false,
+      provider: 'dev-local',
       codeLength: 4,
       resendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
+      devOtpCode: code,
     };
   }
 
-  // 3. Production / strict mode must never fake SMS delivery
-  if (env.STRICT_PHONE_DELIVERY || env.NODE_ENV === 'production') {
-    throw new AppError(
-      503,
-      'SMS_PROVIDER_NOT_CONFIGURED',
-      'SMS OTP delivery is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID.'
-    );
-  }
-
-  // 4. Non-production local/test fallback
+  // Email OTP
   const code = generateFourDigitOtp();
+  const delivered = await sendEmailOtp(normalizedTarget, code);
   await query(
-    `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at)
-     VALUES ($1, $2, 'sms', $3, $4, $5, $6)`,
+    `INSERT INTO otp_challenges (id, target, channel, purpose, code_hash, max_attempts, expires_at, user_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [
       generatePrefixedId('OTP'),
       normalizedTarget,
+      
+      channel,
       purpose,
       sha256(code),
       env.OTP_MAX_ATTEMPTS,
       expiresAt.toISOString(),
+      challengeUserId,
     ]
   );
   return {
     channel: 'sms' as const,
     target: normalizedTarget,
     expiresAtIso: expiresAt.toISOString(),
-    delivered: false,
-    provider: 'dev-local',
+    delivered,
+    provider: delivered ? 'smtp' : 'dev-local',
     codeLength: 4,
     resendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
-    devOtpCode: code,
+    // Exposed only in non-production environments
+    ...(!delivered && env.NODE_ENV !== 'production' ? { devOtpCode: code } : {}),
   };
 }
 
 export async function registerUser(input: {
   fullName: string;
+  email?: string;
   phone: string;
+  password?: string;
   role: AppRole;
 }) {
   await verifyMobileNumberExists(input.phone);
+  const email = input.email?.trim().toLowerCase() || null;
+  const phone = input.phone.trim();
 
-  const phoneCandidates = getPhoneLookupCandidates(input.phone);
+  const conflictChecks: string[] = [];
+  const conflictParams: string[] = [];
+  if (email) {
+    conflictParams.push(email);
+    conflictChecks.push(`LOWER(email) = $${conflictParams.length}`);
+  }
+  if (phone) {
+    const phoneCandidates = getPhoneLookupCandidates(phone);
+    const startIndex = conflictParams.length + 1;
+    conflictParams.push(...phoneCandidates);
+    conflictChecks.push(
+      `phone IN (${buildInPlaceholders(phoneCandidates.length, startIndex)})`
+    );
+  }
   const existing = await query<{ id: string }>(
-    `SELECT id FROM users WHERE phone IN (${buildInPlaceholders(phoneCandidates.length, 1)})`,
-    phoneCandidates
+    `SELECT id FROM users WHERE ${conflictChecks.join(' OR ')}`,
+    conflictParams
   );
   if (existing.rowCount && existing.rowCount > 0) {
     throw new ConflictError('An account with this phone number already exists.');
   }
 
   const userId = generatePrefixedId('usr');
+  const passwordHash = input.password ? await hashPassword(input.password) : null;
+  const signupToken =
+    input.role === 'customer' && email ? generateOpaqueToken(32) : null;
+  const signupTokenExpiry = signupToken
+    ? new Date(Date.now() + 30 * 60 * 1000).toISOString()
+    : null;
+
   const createdUser = await withTransaction(async (client) => {
     const userRes = await client.query<UserRow>(
-      `INSERT INTO users (id, full_name, email, phone, password_hash, role_default, is_phone_verified, is_email_verified)
-       VALUES ($1, $2, NULL, $3, NULL, $4, FALSE, FALSE)
+      `INSERT INTO users (
+        id, full_name, email, phone, password_hash, role_default,
+        signup_token_hash, signup_token_expires_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING *`,
-      [userId, input.fullName, input.phone, input.role]
+      [
+        userId,
+        input.fullName,
+        email,
+        phone,
+        passwordHash,
+        input.role,
+        signupToken ? sha256(signupToken) : null,
+        signupTokenExpiry,
+      ]
     );
 
     await client.query('INSERT INTO user_settings (user_id) VALUES ($1)', [userId]);
@@ -288,60 +409,101 @@ export async function registerUser(input: {
     return userRes.rows[0];
   });
 
-  const smsChallenge = await createSmsOtpChallenge(createdUser.phone!, 'signup');
+  const smsChallenge =
+    input.role === 'captain'
+      ? await createOtpChallenge(createdUser.phone!, 'sms', 'signup')
+      : undefined;
+  const emailChallenge =
+    input.role === 'customer' && createdUser.email
+      ? await createOtpChallenge(createdUser.email, 'email', 'signup')
+      : input.role === 'captain' && createdUser.email
+        ? await createOtpChallenge(createdUser.email, 'email', 'signup')
+        : undefined;
+  const tokens =
+    input.role === 'captain' || (input.role === 'customer' && !createdUser.email)
+      ? await issueTokens(createdUser, input.role)
+      : undefined;
 
   // Do NOT issue authentication tokens until SMS OTP verification succeeds.
   return {
     user: toCustomerUserDto(createdUser),
-    signupOtpRequired: true,
+    signupOtpRequired: Boolean(signupToken),
+    ...(signupToken ? { signupToken } : {}),
     verificationStatus: {
       isPhoneVerified: false,
-      signupCompleted: false,
+      isEmailVerified: false,
+      signupCompleted: input.role === 'customer' && !createdUser.email,
     },
-    verification: {
-      sms: smsChallenge,
-    },
+    ...(tokens ?? {}),
+    ...(smsChallenge || emailChallenge
+      ? {
+          verification: {
+            ...(smsChallenge ? { sms: smsChallenge } : {}),
+            ...(emailChallenge ? { email: emailChallenge } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+export async function updateSignupEmail(signupToken: string, requestedEmail: string) {
+  const userRes = await query<UserRow>(
+    `SELECT * FROM users
+     WHERE signup_token_hash = $1
+       AND signup_token_expires_at > NOW()
+       AND role_default = 'customer'`,
+    [sha256(signupToken)]
+  );
+  const user = userRes.rows[0];
+  if (!user) {
+    throw new UnauthorizedError('This signup session has expired. Start signup again.', 'SIGNUP_SESSION_EXPIRED');
+  }
+  if (user.is_phone_verified && (!user.email || user.is_email_verified)) {
+    throw new ConflictError('Signup is already complete; update email from your customer profile.');
+  }
+
+  const email = requestedEmail.trim().toLowerCase() || null;
+  if (!email && user.is_phone_verified) {
+    throw new ConflictError('Email cannot be removed after phone verification has completed signup.');
+  }
+
+  if (email && email !== user.email) {
+    const duplicate = await query<{ id: string }>(
+      'SELECT id FROM users WHERE LOWER(email) = $1 AND id <> $2',
+      [email, user.id]
+    );
+    if (duplicate.rowCount && duplicate.rowCount > 0) {
+      throw new ConflictError('This email address is already registered.');
+    }
+
+    await query(
+      'UPDATE users SET email = $1, is_email_verified = FALSE, updated_at = NOW() WHERE id = $2',
+      [email, user.id]
+    );
+  } else if (!email && user.email) {
+    await query(
+      'UPDATE users SET email = NULL, is_email_verified = FALSE, updated_at = NOW() WHERE id = $1',
+      [user.id]
+    );
+  }
+
+  const verification = email
+    ? await createOtpChallenge(email, 'email', 'signup')
+    : undefined;
+  return {
+    email,
+    ...(verification ? { verification } : {}),
   };
 }
 
 export async function loginUser(input: {
+  identifier: string;
+  password: string;
   role: AppRole;
-  phone?: string;
-  identifier?: string;
-  password?: string;
 }) {
-  // Customer login is strictly phone number + OTP (no email, no password).
-  if (input.role === 'customer') {
-    const rawPhone = input.phone ?? input.identifier ?? '';
-    const normalizedPhone = normalizeAuthIdentifier(rawPhone);
-    if (!normalizedPhone || normalizedPhone.includes('@')) {
-      throw new BadRequestError('Customer login uses phone number and OTP only.');
-    }
+  const normalized = normalizeAuthIdentifier(input.identifier);
 
-    const candidates = getPhoneLookupCandidates(normalizedPhone);
-    const userRes = await query<UserRow>(
-      `SELECT * FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)})`,
-      candidates
-    );
-    const user = userRes.rows[0];
-    if (!user || !user.phone) {
-      throw new NotFoundError('No customer account found for this phone number. Please sign up first.');
-    }
-
-    const purpose = user.is_phone_verified ? 'login' : 'signup';
-    const smsChallenge = await createSmsOtpChallenge(user.phone, purpose);
-
-    return {
-      otpRequired: true,
-      channel: 'sms' as const,
-      purpose,
-      phone: user.phone,
-      verification: smsChallenge,
-    };
-  }
-
-  // Captain login path preserved (strictly for role === 'captain').
-  const normalized = normalizeAuthIdentifier(input.identifier ?? '');
+   
   const userRes = await (async () => {
     if (normalized.includes('@')) {
       return query<UserRow>('SELECT * FROM users WHERE LOWER(email) = $1', [normalized]);
@@ -357,8 +519,15 @@ export async function loginUser(input: {
   if (!user) {
     throw new UnauthorizedError('Invalid credentials.');
   }
-  if (!user.password_hash || !input.password) {
-    throw new UnauthorizedError('Invalid credentials.');
+  if (user.role_default !== input.role) {
+    throw new ForbiddenError('This account is not registered for this role.', 'ROLE_FORBIDDEN');
+  }
+
+  if (!user.password_hash) {
+    throw new UnauthorizedError(
+      'This account uses Google/Apple sign-in and does not have a password yet. Sign in with OAuth or reset your password.',
+      'PASSWORD_NOT_SET'
+    );
   }
 
   const valid = await verifyPassword(input.password, user.password_hash);
@@ -366,74 +535,287 @@ export async function loginUser(input: {
     throw new UnauthorizedError('Invalid credentials.');
   }
 
-  if (!user.is_phone_verified) {
+  if (
+    input.role === 'customer' &&
+    (user.signup_token_hash ||
+      (normalized.includes('@') && user.email && !user.is_email_verified))
+  ) {
     throw new AppError(
       403,
-      'SIGNUP_OTP_VERIFICATION_REQUIRED',
-      'Please complete mobile OTP verification before signing in.',
+      normalized.includes('@') ? 'EMAIL_NOT_VERIFIED' : 'SIGNUP_EMAIL_VERIFICATION_REQUIRED',
+      'Verify your email address to complete signup before signing in.',
       {
-        pendingChannels: ['sms'],
-        isPhoneVerified: false,
+        isPhoneVerified: user.is_phone_verified,
+        isEmailVerified: user.is_email_verified,
         phone: user.phone,
       }
     );
   }
 
-  const rpRes = await query('SELECT * FROM rider_profiles WHERE user_id = $1', [user.id]);
-  if (rpRes.rowCount === 0) {
-    throw new ForbiddenError(
-      'Captain profile not found. Complete Captain onboarding before signing in as Captain.'
-    );
+  if (input.role === 'captain') {
+    const pendingChannels: Array<'sms' | 'email'> = [];
+    if (user.phone && !user.is_phone_verified) pendingChannels.push('sms');
+    if (user.email && !user.is_email_verified) pendingChannels.push('email');
+    if (pendingChannels.length > 0) {
+      throw new AppError(
+        403,
+        'SIGNUP_OTP_VERIFICATION_REQUIRED',
+        'Please complete mobile and email OTP verification before signing in.',
+        {
+          pendingChannels,
+          isPhoneVerified: user.is_phone_verified,
+          isEmailVerified: user.is_email_verified,
+          phone: user.phone,
+          email: user.email,
+        }
+      );
+    }
   }
 
-  const tokens = await issueTokens(user, 'captain');
+  
   return {
-    user: { ...toCustomerUserDto(user), role: 'captain' as AppRole },
-    riderProfile: rpRes.rows[0],
+    user: { ...toCustomerUserDto(user), role: input.role },
+    ...(riderProfile ? { riderProfile } : {}),
+    ...tokens,
+  };
+}
+
+export async function oauthSignIn(input: {
+  provider: OAuthProvider;
+  idToken: string;
+  authorizationCode?: string;
+  email?: string;
+  fullName?: string;
+  firstName?: string;
+  lastName?: string;
+  avatarUrl?: string;
+  phone?: string;
+  role: AppRole;
+}) {
+  const profile = await verifyOAuthIdToken({
+    provider: input.provider,
+    idToken: input.idToken,
+    emailHint: input.email,
+    fullNameHint: input.fullName,
+    firstNameHint: input.firstName,
+    lastNameHint: input.lastName,
+    avatarUrlHint: input.avatarUrl,
+  });
+
+  const providerCol = input.provider === 'google' ? 'google_id' : 'apple_id';
+  const byProvider = await query<UserRow>(`SELECT * FROM users WHERE ${providerCol} = $1`, [
+    profile.providerUserId,
+  ]);
+
+  let user = byProvider.rows[0];
+  if (!user && profile.email) {
+    const byEmail = await query<UserRow>('SELECT * FROM users WHERE LOWER(email) = $1', [
+      profile.email,
+    ]);
+    user = byEmail.rows[0];
+  }
+
+  let isNewUser = false;
+  if (user) {
+    if (input.phone && user.phone && user.phone !== input.phone) {
+      throw new ConflictError('An account with a different phone number is already linked to this email.');
+    }
+    if (input.phone && !user.phone) {
+      const candidates = getPhoneLookupCandidates(input.phone);
+      const phoneConflict = await query<{ id: string }>(
+        `SELECT id FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)}) AND id <> $${candidates.length + 1}`,
+        [...candidates, user.id]
+      );
+      if (phoneConflict.rowCount && phoneConflict.rowCount > 0) {
+        throw new ConflictError('This phone number is already linked to another account.');
+      }
+    }
+
+    const updatedRes = await query<UserRow>(
+      `UPDATE users SET
+         google_id = COALESCE(google_id, $1),
+         apple_id = COALESCE(apple_id, $2),
+         is_email_verified = is_email_verified OR $3,
+         avatar_url = COALESCE(avatar_url, $4),
+         phone = COALESCE(phone, $5),
+         updated_at = NOW()
+       WHERE id = $6
+       RETURNING *`,
+      [
+        input.provider === 'google' ? profile.providerUserId : null,
+        input.provider === 'apple' ? profile.providerUserId : null,
+        profile.emailVerified,
+        profile.avatarUrl ?? null,
+        input.phone ?? null,
+        user.id,
+      ]
+    );
+    user = updatedRes.rows[0];
+  } else {
+    if (!profile.email) {
+      throw new BadRequestError(
+        `Email address is required for ${input.provider} sign-up.`,
+        undefined,
+        'OAUTH_EMAIL_REQUIRED'
+      );
+    }
+
+    if (input.phone) {
+      const candidates = getPhoneLookupCandidates(input.phone);
+      const phoneConflict = await query<{ id: string }>(
+        `SELECT id FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)})`,
+        candidates
+      );
+      if (phoneConflict.rowCount && phoneConflict.rowCount > 0) {
+        throw new ConflictError('An account with this phone number already exists.');
+      }
+    }
+
+    isNewUser = true;
+    const userId = generatePrefixedId('usr');
+    const derivedName =
+      profile.fullName ??
+      ([profile.firstName, profile.lastName].filter(Boolean).join(' ') ||
+        profile.email?.split('@')[0] ||
+        'Customer');
+
+    user = await withTransaction(async (client) => {
+      const inserted = await client.query<UserRow>(
+        `INSERT INTO users (
+          id, full_name, email, phone, password_hash, auth_provider, google_id, apple_id,
+          role_default, is_email_verified, is_phone_verified, avatar_url
+        ) VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, FALSE, $10)
+        RETURNING *`,
+        [
+          userId,
+          derivedName,
+          profile.email,
+          input.phone ?? null,
+          input.provider,
+          input.provider === 'google' ? profile.providerUserId : null,
+          input.provider === 'apple' ? profile.providerUserId : null,
+          input.role,
+          profile.emailVerified,
+          profile.avatarUrl ?? null,
+        ]
+      );
+      await client.query('INSERT INTO user_settings (user_id) VALUES ($1)', [userId]);
+      await client.query(
+        `INSERT INTO wallet_accounts (id, user_id, account_scope, balance_inr)
+         VALUES ($1, $2, 'customer', 0)`,
+        [generatePrefixedId('wal'), userId]
+      );
+      await client.query(
+        `INSERT INTO payment_methods (id, user_id, method_type, label, subtitle, is_default)
+         VALUES ($1, $2, 'cash', 'Cash', 'Pay directly to captain after ride', TRUE)`,
+        [generatePrefixedId('pm'), userId]
+      );
+      return inserted.rows[0];
+    });
+  }
+
+  const otpVerification =
+    input.phone && !user.is_phone_verified
+      ? await createOtpChallenge(input.phone, 'sms', 'signup')
+      : undefined;
+
+  const tokens = await issueTokens(user, input.role);
+  return {
+    isNewUser,
+    provider: input.provider,
+    user: toCustomerUserDto(user),
+    requiresPhoneVerification: !user.is_phone_verified,
+    ...(otpVerification ? { otpVerification } : {}),
     ...tokens,
   };
 }
 
 export async function sendOtpChallenge(input: {
   target: string;
-  channel: 'sms';
+    channel: 'sms' | 'email';
   purpose: 'signup' | 'login' | 'reset';
 }) {
-  return createSmsOtpChallenge(input.target, input.purpose);
+  if (input.purpose === 'login') {
+    throw new BadRequestError('Customer login requires a password.');
+  }
+  return createOtpChallenge(input.target, input.channel, input.purpose);
 }
 
 export async function verifyOtpChallenge(input: {
   target: string;
   code: string;
-  channel: 'sms';
+    channel: 'sms' | 'email';
   purpose: 'signup' | 'login' | 'reset';
 }) {
-  const normalizedTarget = normalizeAuthIdentifier(input.target);
-  if (normalizedTarget.includes('@')) {
-    throw new BadRequestError('Email OTP verification is disabled. Use your phone number.');
+  if (input.purpose === 'login') {
+    throw new BadRequestError('Customer login requires a password.');
   }
 
-  const candidates = getPhoneLookupCandidates(normalizedTarget);
-  const lowerCandidates = candidates.map((c) => c.toLowerCase());
-  const challengeRes = await query<{
-    id: string;
-    code_hash: string;
-    attempts: number;
-    max_attempts: number;
-    expires_at: string;
-    verified_at: string | null;
-  }>(
-    `SELECT * FROM otp_challenges
-     WHERE LOWER(target) IN (${buildInPlaceholders(lowerCandidates.length, 1)})
-       AND channel = 'sms'
-       AND purpose = $${lowerCandidates.length + 1}
-     ORDER BY created_at DESC LIMIT 1`,
-    [...lowerCandidates, input.purpose]
-  );
+  const normalizedTarget = normalizeAuthIdentifier(input.target);
+  const challengeRes = await (async () => {
+    if (input.channel === 'sms') {
+      const candidates = getPhoneLookupCandidates(normalizedTarget).map((c) => c.toLowerCase());
+      return query<{
+        id: string;
+        user_id: string | null;
+        code_hash: string;
+        attempts: number;
+        max_attempts: number;
+        expires_at: string;
+        verified_at: string | null;
+      }>(
+        `SELECT * FROM otp_challenges
+         WHERE LOWER(target) IN (${buildInPlaceholders(candidates.length, 1)})
+           AND channel = $${candidates.length + 1}
+           AND purpose = $${candidates.length + 2}
+         ORDER BY created_at DESC LIMIT 1`,
+        [...candidates, input.channel, input.purpose]
+      );
+    }
+    return query<{
+      id: string;
+      user_id: string | null;
+      code_hash: string;
+      attempts: number;
+      max_attempts: number;
+      expires_at: string;
+      verified_at: string | null;
+    }>(
+      `SELECT * FROM otp_challenges
+       WHERE LOWER(target) = $1 AND channel = $2 AND purpose = $3
+       ORDER BY created_at DESC LIMIT 1`,
+      [normalizedTarget, input.channel, input.purpose]
+    );
+  })();
 
   const challenge = challengeRes.rows[0];
   if (!challenge) {
-    throw new NotFoundError('No active verification challenge found for this phone number.');
+        throw new NotFoundError('No active verification challenge found for this target.');
+  }
+  if (input.purpose === 'signup') {
+    const associatedAccount = input.channel === 'email'
+      ? await query<{ id: string }>(
+          `SELECT id FROM users
+           WHERE ${challenge.user_id ? 'id = $1 AND ' : ''}LOWER(email) = $${challenge.user_id ? '2' : '1'}`,
+          challenge.user_id ? [challenge.user_id, normalizedTarget] : [normalizedTarget]
+        )
+      : await query<{ id: string }>(
+          `SELECT id FROM users
+           WHERE ${challenge.user_id ? 'id = $1 AND ' : ''}phone IN (${buildInPlaceholders(
+             getPhoneLookupCandidates(normalizedTarget).length,
+             challenge.user_id ? 2 : 1
+           )})`,
+          [
+            ...(challenge.user_id ? [challenge.user_id] : []),
+            ...getPhoneLookupCandidates(normalizedTarget),
+          ]
+        );
+    if (associatedAccount.rowCount === 0) {
+      throw new NotFoundError(
+        'This verification code no longer matches the signup contact details.',
+        'SIGNUP_CONTACT_NOT_FOUND'
+      );
+    }
   }
   if (challenge.verified_at) {
     throw new ConflictError('This verification code has already been used.');
@@ -445,7 +827,11 @@ export async function verifyOtpChallenge(input: {
     throw new TooManyRequestsError('Maximum verification attempts exceeded.');
   }
 
-  if (challenge.code_hash.startsWith('twilio-verify:')) {
+    if (input.channel === 'email' && !/^\d{4}$/.test(input.code.trim())) {
+    throw new BadRequestError('Enter a valid 4-digit email OTP code.');
+  }
+
+  if (input.channel === 'sms' && challenge.code_hash.startsWith('twilio-verify:')) {
     const checkRes = await checkTwilioVerifySms(normalizedTarget, input.code);
     if (!checkRes.approved) {
       await query('UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = $1', [challenge.id]);
@@ -470,76 +856,147 @@ export async function verifyOtpChallenge(input: {
 
   await query('UPDATE otp_challenges SET verified_at = NOW() WHERE id = $1', [challenge.id]);
 
-  let user: UserRow | undefined;
+    let updatedUser: UserRow | undefined;
   if (input.purpose !== 'reset') {
-    const upd = await query<UserRow>(
-      `UPDATE users SET is_phone_verified = TRUE, updated_at = NOW()
-       WHERE phone IN (${buildInPlaceholders(candidates.length, 1)})
-       RETURNING *`,
-      candidates
-    );
-    user = upd.rows[0];
+    if (input.channel === 'sms') {
+      const candidates = getPhoneLookupCandidates(normalizedTarget);
+      const upd = await query<UserRow>(
+        `UPDATE users SET is_phone_verified = TRUE, updated_at = NOW()
+         WHERE ${challenge.user_id ? `id = $1 AND phone IN (${buildInPlaceholders(candidates.length, 2)})` : `phone IN (${buildInPlaceholders(candidates.length, 1)})`}
+         RETURNING *`,
+        challenge.user_id ? [challenge.user_id, ...candidates] : candidates
+      );
+      updatedUser = upd.rows[0];
+    } else {
+      const upd = await query<UserRow>(
+        `UPDATE users SET is_email_verified = TRUE, updated_at = NOW()
+         WHERE ${challenge.user_id ? 'id = $1 AND LOWER(email) = $2' : 'LOWER(email) = $1'}
+         RETURNING *`,
+        challenge.user_id ? [challenge.user_id, normalizedTarget] : [normalizedTarget]
+      );
+      updatedUser = upd.rows[0];
+    }
   }
 
-  const tokens =
-    user && (input.purpose === 'signup' || input.purpose === 'login')
-      ? await issueTokens(user, user.role_default)
-      : undefined;
+  const isPhoneVerified = updatedUser?.is_phone_verified ?? input.channel === 'sms';
+  const isEmailVerified = updatedUser?.is_email_verified ?? input.channel === 'email';
+  const signupCompleted =
+    updatedUser?.role_default === 'customer'
+      ? !updatedUser.email || isEmailVerified
+      : isPhoneVerified && isEmailVerified;
+
+  if (input.purpose === 'signup' && signupCompleted && updatedUser?.role_default === 'customer') {
+    const tokens = await issueTokens(updatedUser, 'customer');
+    await query(
+      'UPDATE users SET signup_token_hash = NULL, signup_token_expires_at = NULL WHERE id = $1',
+      [updatedUser.id]
+    );
+    return {
+      verified: true,
+      channel: input.channel,
+      target: input.target,
+      verificationStatus: {
+        isPhoneVerified,
+        isEmailVerified,
+        signupCompleted,
+      },
+      user: toCustomerUserDto(updatedUser),
+      ...tokens,
+    };
+  }
 
   return {
     verified: true,
-    channel: 'sms' as const,
+        channel: input.channel,
     target: input.target,
-    ...(user ? { user: toCustomerUserDto(user) } : {}),
-    ...(tokens ?? {}),
     verificationStatus: {
-      isPhoneVerified: user?.is_phone_verified ?? true,
-      signupCompleted: user?.is_phone_verified ?? true,
+      isPhoneVerified,
+      isEmailVerified,
+      signupCompleted,
     },
   };
 }
-
 export async function verifySignupOtps(input: {
-  phone: string;
-  smsCode: string;
+  phone?: string;
+  smsCode?: string;
+  email?: string;
+  emailCode?: string;
 }) {
-  return verifyOtpChallenge({
-    target: input.phone,
-    code: input.smsCode,
-    channel: 'sms',
-    purpose: 'signup',
-  });
+  let verificationStatus = {
+    isPhoneVerified: false,
+    isEmailVerified: false,
+    signupCompleted: false,
+  };
+  if (input.phone && input.smsCode) {
+    const smsRes = await verifyOtpChallenge({
+      target: input.phone,
+      code: input.smsCode,
+      channel: 'sms',
+      purpose: 'signup',
+    });
+    verificationStatus = smsRes.verificationStatus;
+  }
+  if (input.email && input.emailCode) {
+    const emailRes = await verifyOtpChallenge({
+      target: input.email,
+      code: input.emailCode,
+      channel: 'email',
+      purpose: 'signup',
+    });
+    verificationStatus = emailRes.verificationStatus;
+  }
+  return {
+    verified: true,
+    verificationStatus,
+  };
+}
 }
 
 export async function getOtpVerificationStatus(input: {
   target: string;
-  channel: 'sms';
+  
+  channel: 'sms' | 'email';
   purpose: 'signup' | 'login' | 'reset';
 }) {
   const normalizedTarget = normalizeAuthIdentifier(input.target);
-  const candidates = getPhoneLookupCandidates(normalizedTarget).map((c) => c.toLowerCase());
-  const res = await query<{
-    expires_at: string;
-    verified_at: string | null;
-    created_at: string;
-  }>(
-    `SELECT expires_at, verified_at, created_at FROM otp_challenges
-     WHERE LOWER(target) IN (${buildInPlaceholders(candidates.length, 1)})
-       AND channel = 'sms'
-       AND purpose = $${candidates.length + 1}
-     ORDER BY created_at DESC LIMIT 1`,
-    [...candidates, input.purpose]
-  );
+  const res = await (async () => {
+    if (input.channel === 'sms') {
+      const candidates = getPhoneLookupCandidates(normalizedTarget).map((c) => c.toLowerCase());
+      return query<{
+        expires_at: string;
+        verified_at: string | null;
+        created_at: string;
+      }>(
+        `SELECT expires_at, verified_at, created_at FROM otp_challenges
+         WHERE LOWER(target) IN (${buildInPlaceholders(candidates.length, 1)})
+           AND channel = $${candidates.length + 1}
+           AND purpose = $${candidates.length + 2}
+         ORDER BY created_at DESC LIMIT 1`,
+        [...candidates, input.channel, input.purpose]
+      );
+    }
+    return query<{
+      expires_at: string;
+      verified_at: string | null;
+      created_at: string;
+    }>(
+      `SELECT expires_at, verified_at, created_at FROM otp_challenges
+       WHERE LOWER(target) = $1 AND channel = $2 AND purpose = $3
+       ORDER BY created_at DESC LIMIT 1`,
+      [normalizedTarget, input.channel, input.purpose]
+    );
+  })();
 
   const challenge = res.rows[0];
+  
   if (!challenge) {
     return {
-      channel: 'sms' as const,
+            channel: input.channel,
       hasActiveChallenge: false,
       verified: false,
       expired: false,
       resendAvailableInSeconds: 0,
-      codeLength: isTwilioVerifyConfigured() ? 6 : 4,
+            codeLength: input.channel === 'sms' && isTwilioVerifyConfigured() ? 6 : 4,
     };
   }
 
@@ -551,44 +1008,56 @@ export async function getOtpVerificationStatus(input: {
   const expired = !verified && expiresMs < now;
 
   return {
-    channel: 'sms' as const,
+        channel: input.channel,
     hasActiveChallenge: !verified && !expired,
     verified,
     expired,
     expiresAtIso: challenge.expires_at,
     resendAvailableInSeconds,
-    codeLength: isTwilioVerifyConfigured() ? 6 : 4,
+        codeLength: input.channel === 'sms' && isTwilioVerifyConfigured() ? 6 : 4,
   };
 }
 
 export async function requestPasswordReset(target: string) {
   const normalized = normalizeAuthIdentifier(target);
-  if (normalized.includes('@')) {
-    throw new BadRequestError('Email password reset is disabled. Use your phone number.');
-  }
-  const expectedCodeLength = isTwilioVerifyConfigured() ? 6 : 4;
-  const candidates = getPhoneLookupCandidates(normalized);
-  const userRes = await query<{ id: string; phone: string | null }>(
-    `SELECT id, phone FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)})`,
-    candidates
-  );
+  const wantsSms = !normalized.includes('@');
+  const channel: 'email' | 'sms' = wantsSms ? 'sms' : 'email';
+  const expectedCodeLength = channel === 'sms' && isTwilioVerifyConfigured() ? 6 : 4;
+  const userRes = await (async () => {
+    if (!wantsSms) {
+      return query<{ id: string; email: string; phone: string | null }>(
+        'SELECT id, email, phone FROM users WHERE LOWER(email) = $1',
+        [normalized]
+      );
+    }
+    const candidates = getPhoneLookupCandidates(normalized);
+    return query<{ id: string; email: string; phone: string | null }>(
+      `SELECT id, email, phone FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)})`,
+      candidates
+    );
+  })();
 
   const user = userRes.rows[0];
-  if (!user || !user.phone) {
+  if (!user || (channel === 'sms' && !user.phone)) {
+    // Avoid user enumeration while preserving deterministic response format
     return {
       sent: true,
-      channel: 'sms' as const,
+      channel,
       codeLength: expectedCodeLength,
       resendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
-      message: 'If an account matches this phone number, a reset OTP has been dispatched.',
+      message: 'If an account matches this contact, a password reset code has been dispatched.',
     };
   }
 
-  const challenge = await createSmsOtpChallenge(user.phone, 'reset');
+  const challenge = await createOtpChallenge(
+    channel === 'email' ? user.email : user.phone!,
+    channel,
+    'reset'
+  );
   return {
     sent: true,
     ...challenge,
-    message: 'Reset instructions sent via sms.',
+    message: `Reset instructions sent via ${channel}.`,
   };
 }
 
@@ -597,26 +1066,35 @@ export async function confirmPasswordReset(input: {
   code: string;
   newPassword: string;
 }) {
-  const normalized = normalizeAuthIdentifier(input.target);
-  if (normalized.includes('@')) {
-    throw new BadRequestError('Email password reset is disabled. Use your phone number.');
+    const channel: 'email' | 'sms' = input.target.includes('@') ? 'email' : 'sms';
+  if (channel === 'email' && !/^\d{4}$/.test(input.code.trim())) {
+    throw new BadRequestError('Enter the 4-digit reset code.');
   }
 
   await verifyOtpChallenge({
     target: input.target,
     code: input.code,
-    channel: 'sms',
+    channel,
     purpose: 'reset',
   });
 
+  const normalized = normalizeAuthIdentifier(input.target);
   const passwordHash = await hashPassword(input.newPassword);
-  const candidates = getPhoneLookupCandidates(normalized);
-  const updated = await query<{ id: string }>(
-    `UPDATE users SET password_hash = $1, updated_at = NOW()
-     WHERE phone IN (${buildInPlaceholders(candidates.length, 2)})
-     RETURNING id`,
-    [passwordHash, ...candidates]
-  );
+  const updated = await (async () => {
+    if (normalized.includes('@')) {
+      return query<{ id: string }>(
+        'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE LOWER(email) = $2 RETURNING id',
+        [passwordHash, normalized]
+      );
+    }
+    const candidates = getPhoneLookupCandidates(normalized);
+    return query<{ id: string }>(
+      `UPDATE users SET password_hash = $1, updated_at = NOW()
+       WHERE phone IN (${buildInPlaceholders(candidates.length, 2)})
+       RETURNING id`,
+      [passwordHash, ...candidates]
+    );
+  })();
   if (updated.rowCount === 0) {
     throw new NotFoundError('Account not found.');
   }
