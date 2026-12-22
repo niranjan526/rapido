@@ -15,6 +15,17 @@ export const authController = {
     res.json(result);
   },
 
+  async getOtpStatus(req: Request, res: Response) {
+    const result = await authService.getOtpStatus(
+      req.query as {
+        target: string;
+        channel: 'sms' | 'email';
+        purpose: 'signup' | 'login' | 'reset_password';
+      }
+    );
+    res.json(result);
+  },
+
   async verifyOtp(req: Request, res: Response) {
     const result = await authService.verifyOtp(req.body, {
       ipAddress: req.ip,

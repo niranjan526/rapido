@@ -1,4 +1,8 @@
-import { CUSTOMER_API_BASE_URL, DRIVER_API_BASE_URL } from '@/config/api';
+import {
+  CUSTOMER_API_BASE_URL,
+  DRIVER_API_BASE_URL,
+  IS_DRIVER_API_CONFIGURED,
+} from '@/config/api';
 import { authApi, normalizeDigitsPhone } from '@/services/authApi';
 import {
   confirmFirebasePhoneOtp,
@@ -237,8 +241,10 @@ export function setBackendAuthToken(token: string | null): void {
 }
 
 export const backendConfig = {
-  apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL ?? '',
-  isConfigured: Boolean(process.env.EXPO_PUBLIC_API_BASE_URL),
+  apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL || DRIVER_API_BASE_URL,
+  isConfigured: Boolean(
+    process.env.EXPO_PUBLIC_API_BASE_URL || IS_DRIVER_API_CONFIGURED
+  ),
 };
 
 export const customerBackendConfig = {
@@ -397,7 +403,7 @@ export const rideOtpService: RideOtpBackendContract = {
         verified: false,
         status: 'backend_not_configured',
         message:
-          'Ride OTP verification failed: backend service is not configured (EXPO_PUBLIC_API_BASE_URL missing). Server validation is required before starting a ride.',
+          'Ride OTP verification failed: driver backend service is not configured. Server validation is required before starting a ride.',
       };
     }
 
@@ -409,6 +415,9 @@ export const rideOtpService: RideOtpBackendContract = {
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
+            ...(backendAuthToken
+              ? { Authorization: `Bearer ${backendAuthToken}` }
+              : {}),
           },
           body: JSON.stringify({
             otp: otp.trim(),
@@ -421,13 +430,21 @@ export const rideOtpService: RideOtpBackendContract = {
         }
       );
 
-      const data = (await response.json().catch(() => ({}))) as Partial<VerifyRideOtpResult>;
+      const data = (await response.json().catch(() => ({}))) as Partial<VerifyRideOtpResult> & {
+        error?: {
+          message?: string;
+          details?: { attemptsRemaining?: number };
+        };
+      };
+      const serverMessage = data.error?.message || data.message;
+      const attemptsRemaining =
+        data.attemptsRemaining ?? data.error?.details?.attemptsRemaining;
 
       if (response.ok && data.verified) {
         return {
           verified: true,
           status: 'verified',
-          message: data.message ?? 'OTP verified. Ride started.',
+          message: serverMessage ?? 'OTP verified. Ride started.',
           verifiedAtIso: data.verifiedAtIso,
           rideStatus: 'in_progress',
         };
@@ -437,7 +454,7 @@ export const rideOtpService: RideOtpBackendContract = {
         return {
           verified: false,
           status: 'expired',
-          message: data.message ?? 'This ride OTP has expired and cannot start the ride.',
+          message: serverMessage ?? 'This ride OTP has expired and cannot start the ride.',
         };
       }
 
@@ -447,7 +464,7 @@ export const rideOtpService: RideOtpBackendContract = {
           status: 'locked',
           attemptsRemaining: 0,
           message:
-            data.message ??
+            serverMessage ??
             'Maximum OTP attempts exceeded. Request dispatcher assistance.',
         };
       }
@@ -457,7 +474,7 @@ export const rideOtpService: RideOtpBackendContract = {
           verified: false,
           status: 'unauthorized',
           message:
-            data.message ??
+            serverMessage ??
             'You are no longer the assigned rider for this booking.',
         };
       }
@@ -467,7 +484,7 @@ export const rideOtpService: RideOtpBackendContract = {
           verified: false,
           status: 'cancelled',
           message:
-            data.message ??
+            serverMessage ??
             'This ride was cancelled or already started.',
         };
       }
@@ -475,11 +492,11 @@ export const rideOtpService: RideOtpBackendContract = {
       return {
         verified: false,
         status: data.status ?? 'incorrect',
-        attemptsRemaining: data.attemptsRemaining,
+        attemptsRemaining,
         message:
-          data.message ??
-          (typeof data.attemptsRemaining === 'number'
-            ? `Incorrect OTP. ${data.attemptsRemaining} attempt(s) remaining.`
+          serverMessage ??
+          (typeof attemptsRemaining === 'number'
+            ? `Incorrect OTP. ${attemptsRemaining} attempt(s) remaining.`
             : 'Incorrect OTP. Please ask the customer to verify the code.'),
       };
     } catch {
@@ -521,18 +538,29 @@ async function requestCustomerJson<T>(path: string, init?: RequestInit): Promise
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   if (!backendConfig.isConfigured) {
-    throw new BackendNotConfiguredError('Distance Pass & Ride Ledger API');
+    throw new BackendNotConfiguredError('Rider Captain Backend API');
   }
+  const isFormData =
+    typeof FormData !== 'undefined' && init?.body instanceof FormData;
   const response = await fetch(buildApiUrl(path), {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
       ...(backendAuthToken ? { Authorization: `Bearer ${backendAuthToken}` } : {}),
       ...(init?.headers ?? {}),
     },
   });
   if (!response.ok) {
-    throw new Error(`Distance Pass API error (${response.status})`);
+    const errPayload = (await response.json().catch(() => ({}))) as {
+      message?: string;
+      error?: { message?: string };
+    };
+    throw new Error(
+      errPayload.error?.message ||
+        errPayload.message ||
+        `Driver API error (${response.status})`
+    );
   }
   return (await response.json()) as T;
 }
@@ -758,63 +786,345 @@ export interface RiderDashboardBackendContract {
   }): Promise<RiderDashboardRideDto>;
 }
 
+function mapPaymentModeLabel(
+  mode: unknown
+): RiderDashboardRideDto['paymentMode'] {
+  const m = String(mode ?? 'Cash').toLowerCase();
+  if (m === 'upi') return 'UPI';
+  if (m === 'wallet') return 'Wallet';
+  if (m === 'distance_pass' || m === 'distance pass') return 'Distance Pass';
+  if (m === 'ultra_pass' || m === 'route_pass' || m === 'ultra pass') {
+    return 'Ultra Pass';
+  }
+  return 'Cash';
+}
+
+function mapVehicleLabel(category: VehicleId): string {
+  switch (category) {
+    case 'bike_lite':
+      return 'Bike Lite';
+    case 'auto':
+      return 'Auto';
+    case 'car':
+      return 'Cab';
+    case 'maxi_cab':
+      return 'Maxi Cab';
+    case 'travels_van':
+      return 'Travels Van';
+    default:
+      return 'Bike';
+  }
+}
+
+function maskCustomerPhone(phone: unknown): string {
+  if (typeof phone !== 'string' || !phone.trim()) return '+91 ••••• •••••';
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 4) return '+91 ••••• •••••';
+  return `+91 ••••• ${digits.slice(-4)}`;
+}
+
+function mapDriverRideStatus(
+  status: unknown
+): RiderDashboardRideDto['status'] {
+  const s = String(status ?? 'requested').toLowerCase();
+  if (s === 'accepted' || s === 'arrived' || s === 'active') return 'active';
+  if (s === 'in_progress') return 'in_progress';
+  if (s === 'completed') return 'completed';
+  if (s === 'cancelled') return 'cancelled';
+  if (s === 'upcoming') return 'upcoming';
+  return 'requested';
+}
+
+function mapDriverRideToDto(raw: Record<string, any>): RiderDashboardRideDto {
+  const vehicleId = (raw.vehicleId ?? raw.vehicleCategory ?? 'bike') as VehicleId;
+  const bookingType = (raw.bookingType ?? 'standard') as BookingType;
+  const status = mapDriverRideStatus(raw.status);
+  const distanceNum = Number(
+    raw.actualDistanceKm ?? raw.estimatedDistanceKm ?? raw.distanceKm ?? 0
+  );
+  const etaNum = Number(
+    raw.estimatedDurationMins ?? raw.actualDurationMins ?? raw.etaMinutes ?? 0
+  );
+  const fareNum = Number(
+    raw.finalFareInr ?? raw.estimatedFareInr ?? raw.fareInr ?? 0
+  );
+  const customer = raw.customer as Record<string, any> | undefined;
+  const pass = raw.pass as Record<string, any> | undefined;
+
+  return {
+    id: String(raw.id),
+    customerName: String(raw.customerName ?? customer?.fullName ?? 'Customer'),
+    customerRating:
+      raw.customerRating !== undefined
+        ? Number(raw.customerRating)
+        : customer?.ratingAvg !== undefined
+          ? Number(customer.ratingAvg)
+          : null,
+    maskedPhone:
+      typeof raw.maskedPhone === 'string'
+        ? raw.maskedPhone
+        : maskCustomerPhone(customer?.phone),
+    pickupAddress: String(raw.pickupAddress ?? ''),
+    dropAddress: String(raw.dropAddress ?? ''),
+    distanceKm: Number.isFinite(distanceNum) ? distanceNum.toFixed(1) : '0.0',
+    etaMinutes: Number.isFinite(etaNum) ? String(Math.round(etaNum)) : '0',
+    pickupDistanceKm:
+      raw.pickupDistanceKm !== undefined && raw.pickupDistanceKm !== null
+        ? Number(raw.pickupDistanceKm).toFixed(1)
+        : undefined,
+    dateLabel:
+      raw.dateLabel ??
+      (status === 'in_progress'
+        ? 'In Progress • Heading to drop-off'
+        : status === 'active'
+          ? raw.arrivedAt
+            ? 'Arrived at pickup • Enter OTP'
+            : 'Accepted • Head to pickup'
+          : raw.scheduledDateIso || 'Now'),
+    fareInr: Number.isFinite(fareNum) ? fareNum : 0,
+    bonusInr: Number(raw.bonusInr ?? 0),
+    tipInr: raw.tipInr !== undefined ? Number(raw.tipInr) : undefined,
+    paymentMode: mapPaymentModeLabel(raw.paymentMode),
+    bookingType,
+    isPassRide: Boolean(raw.isPassRide ?? bookingType !== 'standard'),
+    passTypeLabel:
+      raw.passTypeLabel ??
+      (bookingType === 'distance_pass'
+        ? 'Distance Pass'
+        : bookingType === 'route_pass'
+          ? 'Route Pass'
+          : undefined),
+    passId: raw.passId ?? pass?.id ?? undefined,
+    passTitle: raw.passTitle ?? pass?.title ?? undefined,
+    scheduledAtIso: raw.scheduledAtIso ?? raw.scheduledDateIso ?? undefined,
+    journeySlot: raw.journeySlot ?? undefined,
+    requestExpiresAtIso: raw.requestExpiresAtIso ?? raw.requestExpiresAt ?? undefined,
+    arrivedAtPickup: Boolean(
+      raw.arrivedAtPickup ?? (String(raw.status) === 'arrived' || raw.arrivedAt)
+    ),
+    assignedRiderId: raw.assignedRiderId ?? raw.assignedDriverId ?? undefined,
+    assignedRiderName: raw.assignedRiderName ?? undefined,
+    vehicleId,
+    vehicleLabel: String(raw.vehicleLabel ?? mapVehicleLabel(vehicleId)),
+    status,
+    notes: raw.notes ?? undefined,
+  };
+}
+
+function mapDriverNotificationToDto(
+  raw: Record<string, any>
+): RiderNotificationDto {
+  const kindRaw = String(raw.kind ?? 'request').toLowerCase();
+  const kind: RiderNotificationDto['kind'] =
+    kindRaw === 'ride_accepted' || kindRaw === 'acceptance'
+      ? 'acceptance'
+      : kindRaw === 'cancelled'
+        ? 'cancelled'
+        : kindRaw === 'schedule'
+          ? 'schedule'
+          : kindRaw === 'assignment'
+            ? 'assignment'
+            : kindRaw === 'earnings' || kindRaw === 'earning'
+              ? 'earnings'
+              : kindRaw === 'wallet'
+                ? 'wallet'
+                : kindRaw === 'kyc'
+                  ? 'kyc'
+                  : 'request';
+  return {
+    id: String(raw.id),
+    rideId: raw.rideId ?? undefined,
+    title: String(raw.title ?? 'Notification'),
+    detail: String(raw.detail ?? ''),
+    timestampLabel: raw.timestampLabel
+      ? String(raw.timestampLabel)
+      : raw.createdAt
+        ? new Date(String(raw.createdAt)).toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : 'Now',
+    kind,
+    isUnread: raw.isUnread !== undefined ? Boolean(raw.isUnread) : !raw.isRead,
+  };
+}
+
 export const riderDashboardService: RiderDashboardBackendContract = {
-  async fetchDashboardSnapshot(riderId) {
-    const query = riderId ? `?riderId=${encodeURIComponent(riderId)}` : '';
-    return requestJson<RiderDashboardSnapshotDto>(`/rider/dashboard${query}`, {
-      method: 'GET',
-    });
+  async fetchDashboardSnapshot() {
+    const [dashboard, ridesRes, notificationsRes, colleaguesRes] =
+      await Promise.all([
+        requestJson<Record<string, any>>('/dashboard', { method: 'GET' }),
+        requestJson<{ items?: Record<string, any>[] }>('/rides?limit=25', {
+          method: 'GET',
+        }).catch(() => ({ items: [] })),
+        requestJson<{ items?: Record<string, any>[] }>(
+          '/notifications?limit=20',
+          { method: 'GET' }
+        ).catch(() => ({ items: [] })),
+        requestJson<{ colleagues?: RiderColleagueDto[] }>(
+          '/passes/eligible-colleagues',
+          { method: 'GET' }
+        ).catch(() => ({ colleagues: [] })),
+      ]);
+
+    const driver = (dashboard.driver ?? {}) as Record<string, any>;
+    const dashSummary = (dashboard.summary ?? {}) as Record<string, any>;
+    const passStats = (dashboard.passStats ?? {}) as Record<string, any>;
+
+    const ridesMap = new Map<string, RiderDashboardRideDto>();
+    for (const item of ridesRes.items ?? []) {
+      const dto = mapDriverRideToDto(item);
+      ridesMap.set(dto.id, dto);
+    }
+    if (dashboard.activeRide) {
+      const activeDto = mapDriverRideToDto(
+        dashboard.activeRide as Record<string, any>
+      );
+      ridesMap.set(activeDto.id, activeDto);
+    }
+
+    const incomingRequests = Array.isArray(dashboard.incomingRequests)
+      ? dashboard.incomingRequests.map((r: Record<string, any>) =>
+          mapDriverRideToDto(r)
+        )
+      : [];
+
+    return {
+      summary: {
+        isOnline: Boolean(driver.isOnline),
+        currentZone: String(driver.operatingZone ?? 'Hyderabad'),
+        todayEarningsInr:
+          dashSummary.todayEarningsInr !== undefined
+            ? Number(dashSummary.todayEarningsInr)
+            : null,
+        completedCount:
+          dashSummary.completedCountToday !== undefined
+            ? Number(dashSummary.completedCountToday)
+            : null,
+        acceptedCount: ridesMap.size,
+        totalDistanceKm:
+          dashSummary.totalDistanceTodayKm !== undefined
+            ? Number(dashSummary.totalDistanceTodayKm)
+            : null,
+        riderRating:
+          driver.rating !== undefined ? Number(driver.rating) : null,
+        passesAcceptedToday:
+          passStats.acceptedToday !== undefined
+            ? Number(passStats.acceptedToday)
+            : null,
+        passesAcceptedMonth:
+          passStats.thisMonth !== undefined ? Number(passStats.thisMonth) : null,
+        passesAcceptedTotal:
+          passStats.allTime !== undefined ? Number(passStats.allTime) : null,
+        lowWalletBalanceInr:
+          dashSummary.walletBalanceInr !== undefined
+            ? Number(dashSummary.walletBalanceInr)
+            : null,
+      },
+      incomingRequests,
+      rides: Array.from(ridesMap.values()),
+      notifications: (notificationsRes.items ?? []).map(
+        mapDriverNotificationToDto
+      ),
+      eligibleColleagues: colleaguesRes.colleagues ?? [],
+    };
   },
   async setAvailability(isOnline) {
-    return requestJson<{ isOnline: boolean }>('/rider/availability', {
-      method: 'POST',
-      body: JSON.stringify({ isOnline }),
-    });
+    const res = await requestJson<{ isOnline?: boolean; availabilityStatus?: string }>(
+      '/availability',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ isOnline }),
+      }
+    );
+    return {
+      isOnline:
+        res.isOnline ??
+        (res.availabilityStatus !== undefined
+          ? res.availabilityStatus !== 'offline'
+          : isOnline),
+    };
   },
   async acceptRideRequest(requestId) {
-    return requestJson<RiderDashboardRideDto>(
-      `/rider/requests/${encodeURIComponent(requestId)}/accept`,
+    const res = await requestJson<Record<string, any>>(
+      `/rides/${encodeURIComponent(requestId)}/accept`,
       { method: 'POST' }
     );
+    return mapDriverRideToDto((res.ride ?? res) as Record<string, any>);
   },
   async rejectRideRequest(requestId) {
-    return requestJson<{ requestId: string; rejected: boolean }>(
-      `/rider/requests/${encodeURIComponent(requestId)}/reject`,
-      { method: 'POST' }
+    const res = await requestJson<{ rideId?: string; rejected?: boolean }>(
+      `/rides/${encodeURIComponent(requestId)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }
     );
+    return {
+      requestId: res.rideId ?? requestId,
+      rejected: Boolean(res.rejected ?? true),
+    };
   },
   async markArrivedAtPickup(rideId) {
-    return requestJson<RiderDashboardRideDto>(
-      `/rider/rides/${encodeURIComponent(rideId)}/arrive`,
+    const res = await requestJson<Record<string, any>>(
+      `/rides/${encodeURIComponent(rideId)}/arrived`,
       { method: 'POST' }
     );
+    return mapDriverRideToDto((res.ride ?? res) as Record<string, any>);
   },
-  async completeAssignedRide(rideId, payload) {
-    return requestJson<RiderDashboardRideDto>(
-      `/rider/rides/${encodeURIComponent(rideId)}/complete`,
+  async completeAssignedRide(rideId) {
+    const res = await requestJson<Record<string, any>>(
+      `/rides/${encodeURIComponent(rideId)}/complete`,
       {
         method: 'POST',
-        body: JSON.stringify(payload ?? {}),
+        body: JSON.stringify({
+          idempotencyKey: `app-complete-${rideId}-${Date.now()}`,
+        }),
       }
     );
+    return mapDriverRideToDto((res.ride ?? res) as Record<string, any>);
   },
   async cancelAssignedRide(rideId, reason) {
-    return requestJson<RiderDashboardRideDto>(
-      `/rider/rides/${encodeURIComponent(rideId)}/cancel`,
+    const res = await requestJson<Record<string, any>>(
+      `/rides/${encodeURIComponent(rideId)}/cancel`,
       {
         method: 'POST',
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify({
+          reason: reason?.trim() || 'Cancelled by rider',
+          cancelledBy: 'driver',
+        }),
       }
     );
+    return mapDriverRideToDto((res.ride ?? res) as Record<string, any>);
   },
   async requestPassReassignment(payload) {
-    return requestJson<RiderDashboardRideDto>(
-      `/rider/rides/${encodeURIComponent(payload.rideId)}/reassign`,
+    const rideDetail = await requestJson<Record<string, any>>(
+      `/rides/${encodeURIComponent(payload.rideId)}`,
+      { method: 'GET' }
+    );
+    const passId = String(rideDetail.passId ?? payload.rideId);
+    await requestJson<Record<string, any>>(
+      `/passes/${encodeURIComponent(passId)}/reassignment`,
       {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          rideId: payload.rideId,
+          mode: payload.mode,
+          ...(payload.targetRiderId ? { targetRiderId: payload.targetRiderId } : {}),
+          unavailableWindow: payload.unavailableDate,
+          reason: payload.reason,
+          ...(payload.note ? { note: payload.note } : {}),
+        }),
       }
     );
+    const updated = await requestJson<Record<string, any>>(
+      `/rides/${encodeURIComponent(payload.rideId)}`,
+      { method: 'GET' }
+    );
+    return {
+      ...mapDriverRideToDto(updated),
+      assignmentStatus: 'reassigned',
+    };
   },
 };
 
@@ -937,42 +1247,297 @@ export interface RiderProfileBackendContract {
   }): Promise<{ ticketId: string; createdAtLabel: string }>;
 }
 
+function mapProfileResponseToDto(
+  raw: Record<string, any>
+): RiderProfileDetailsDto {
+  return {
+    fullName: String(raw.fullName ?? ''),
+    phone: String(raw.phone ?? ''),
+    email: String(raw.email ?? ''),
+    gender: String(raw.gender ?? 'Male'),
+    dob: String(raw.dob ?? ''),
+    languagesSpoken: String(raw.languagesSpoken ?? 'English'),
+    emergencyContact: String(raw.emergencyContact ?? ''),
+    captainId: String(raw.captainId ?? raw.captainCode ?? ''),
+    accountStatus: String(raw.accountStatus ?? 'pending_verification'),
+    rating: raw.rating !== undefined ? Number(raw.rating) : null,
+    ordersCount: raw.ordersCount !== undefined ? Number(raw.ordersCount) : null,
+    yearsActive: String(raw.yearsActive ?? '1+ yrs'),
+    bloodGroup: String(raw.bloodGroup ?? ''),
+    validUpto: String(raw.validUpto ?? ''),
+    avatarUri: raw.avatarUrl ?? raw.avatarUri ?? undefined,
+    autoAcceptRides: Boolean(raw.autoAcceptRides ?? true),
+  };
+}
+
+function mapDriverDocumentToDto(
+  raw: Record<string, any>
+): RiderDocumentDto {
+  const docType = String(raw.docType ?? '');
+  const key: RiderDocumentDto['key'] =
+    docType === 'profilePhoto' || docType === 'selfieId'
+      ? 'selfieId'
+      : docType === 'vehicleRc'
+        ? 'vehicleRc'
+        : docType === 'insurance'
+          ? 'insurance'
+          : docType === 'aadhaarCard'
+            ? 'aadhaarCard'
+            : 'drivingLicence';
+  const titleMap: Record<RiderDocumentDto['key'], string> = {
+    drivingLicence: 'Driving Licence',
+    vehicleRc: 'Vehicle RC',
+    insurance: 'Vehicle Insurance',
+    aadhaarCard: 'Aadhaar Card',
+    selfieId: 'Captain Selfie / Profile Photo',
+  };
+  const statusRaw = String(raw.verificationStatus ?? 'not_submitted');
+  const status: RiderDocumentDto['status'] =
+    statusRaw === 'verified' ||
+    statusRaw === 'pending_review' ||
+    statusRaw === 'action_required'
+      ? statusRaw
+      : 'not_submitted';
+  return {
+    key,
+    title: titleMap[key],
+    maskedNumber: String(raw.documentNumberMasked ?? 'Submitted'),
+    subtitle: String(raw.fileName ?? 'Uploaded document'),
+    expiryLabel: raw.expiryDate
+      ? new Date(String(raw.expiryDate)).toLocaleDateString('en-IN')
+      : 'No expiry',
+    status,
+    fileName: raw.fileName ?? undefined,
+  };
+}
+
+function mapWalletTxToDto(raw: Record<string, any>): RiderWalletTxDto {
+  const statusRaw = String(raw.status ?? 'completed').toLowerCase();
+  const status: RiderWalletTxDto['status'] =
+    statusRaw === 'failed' || statusRaw === 'rejected'
+      ? 'Failed'
+      : statusRaw === 'pending' || statusRaw === 'processing'
+        ? 'Pending'
+        : 'Completed';
+  return {
+    id: String(raw.id),
+    title: String(raw.title ?? 'Wallet Transaction'),
+    subtitle: String(raw.subtitle ?? ''),
+    dateGroup: 'TODAY',
+    amountInr: Number(raw.amountInr ?? 0),
+    type: raw.txType === 'debit' ? 'debit' : 'credit',
+    status,
+  };
+}
+
 export const riderProfileService: RiderProfileBackendContract = {
-  async fetchProfileSnapshot(riderId) {
-    const query = riderId ? `?riderId=${encodeURIComponent(riderId)}` : '';
-    return requestJson<RiderProfileSnapshotDto>(`/rider/profile${query}`, {
-      method: 'GET',
-    });
+  async fetchProfileSnapshot() {
+    const [profileRaw, summaryRaw, ordersRaw, walletTxRaw] = await Promise.all([
+      requestJson<Record<string, any>>('/profile', { method: 'GET' }),
+      requestJson<Record<string, any>>('/financial-summary', {
+        method: 'GET',
+      }).catch(() => ({})),
+      requestJson<{ items?: Record<string, any>[] }>('/orders?limit=25', {
+        method: 'GET',
+      }).catch(() => ({ items: [] })),
+      requestJson<{ items?: Record<string, any>[] }>(
+        '/wallet/transactions?limit=25',
+        { method: 'GET' }
+      ).catch(() => ({ items: [] })),
+    ]);
+
+    const rawVehicle = profileRaw.vehicle as Record<string, any> | null;
+    const vehicleCategory = (rawVehicle?.vehicleCategory ?? 'bike') as VehicleId;
+    const rcStatusRaw = String(rawVehicle?.approvalStatus ?? '');
+    const vehicle: RiderVehicleDto | null = rawVehicle
+      ? {
+          vehicleType: vehicleCategory,
+          vehicleLabel: `${rawVehicle.make ?? ''} ${rawVehicle.model ?? ''}`.trim() || mapVehicleLabel(vehicleCategory),
+          vehicleMake: String(rawVehicle.make ?? ''),
+          vehicleModel: String(rawVehicle.model ?? ''),
+          vehicleNumber: String(rawVehicle.plateNumber ?? ''),
+          vehicleColor: String(rawVehicle.color ?? ''),
+          vehicleYear: String(rawVehicle.manufactureYear ?? ''),
+          seatingCapacity: String(rawVehicle.seatingCapacity ?? '1 Pillion'),
+          operatingZone: String(rawVehicle.operatingZone ?? ''),
+          rcStatus:
+            rcStatusRaw === 'approved'
+              ? 'Verified'
+              : rcStatusRaw === 'rejected'
+                ? 'Action Required'
+                : rcStatusRaw === 'pending_review'
+                  ? 'Pending'
+                  : 'Not Submitted',
+          insurancePolicy: String(rawVehicle.insurancePolicy ?? ''),
+          insuranceValidUntil: rawVehicle.insuranceValidUntil
+            ? String(rawVehicle.insuranceValidUntil)
+            : '',
+        }
+      : null;
+
+    const earningsSummary = (summaryRaw as Record<string, any>).earnings as
+      | Record<string, any>
+      | undefined;
+    const walletSummary = (summaryRaw as Record<string, any>).wallet as
+      | Record<string, any>
+      | undefined;
+
+    const orders: RiderOrderEarningDto[] = (ordersRaw.items ?? []).map(
+      (item) => {
+        const cat = String(item.vehicleCategory ?? 'bike').toLowerCase();
+        const vehicleName: RiderOrderEarningDto['vehicle'] =
+          cat === 'auto' ? 'Auto' : cat === 'car' || cat === 'maxi_cab' ? 'Cab' : 'Bike';
+        return {
+          id: String(item.id),
+          orderCode: String(item.orderCode ?? item.id),
+          vehicle: vehicleName,
+          dateGroup: 'Today',
+          dateTime: item.createdAtIso
+            ? new Date(String(item.createdAtIso)).toLocaleString('en-IN')
+            : '',
+          pickup: String(item.pickupAddress ?? ''),
+          drop: String(item.dropAddress ?? ''),
+          distanceKm: Number(item.distanceKm ?? 0),
+          durationMins: Number(item.durationMins ?? 0),
+          baseFareInr: Number(item.baseFareInr ?? 0),
+          bonusInr: Number(item.bonusInr ?? 0),
+          platformFeeInr: Number(item.platformFeeInr ?? 0),
+          netEarningInr: Number(item.netEarningInr ?? 0),
+          paymentMode: mapPaymentModeLabel(item.paymentMode),
+          status: item.status === 'cancelled' ? 'Cancelled' : 'Done',
+          cancelNote: item.cancelReason ?? undefined,
+        };
+      }
+    );
+
+    const earnings: RiderEarningsBreakdownDto | null =
+      earningsSummary || walletSummary
+        ? {
+            todayEarningsInr:
+              earningsSummary?.daily !== undefined
+                ? Number(earningsSummary.daily)
+                : null,
+            weeklyEarningsInr:
+              earningsSummary?.weekly !== undefined
+                ? Number(earningsSummary.weekly)
+                : null,
+            monthlyEarningsInr:
+              earningsSummary?.monthly !== undefined
+                ? Number(earningsSummary.monthly)
+                : null,
+            totalEarningsInr:
+              earningsSummary?.lifetime !== undefined
+                ? Number(earningsSummary.lifetime)
+                : null,
+            completedRidesToday: null,
+            completedRidesTotal:
+              profileRaw.ordersCount !== undefined
+                ? Number(profileRaw.ordersCount)
+                : null,
+            incentivesEarnedInr:
+              earningsSummary?.totalBonusesAndIncentivesInr !== undefined
+                ? Number(earningsSummary.totalBonusesAndIncentivesInr)
+                : null,
+            commissionTotalInr:
+              earningsSummary?.totalPlatformCommissionInr !== undefined
+                ? Number(earningsSummary.totalPlatformCommissionInr)
+                : null,
+            walletBalanceInr:
+              walletSummary?.balanceInr !== undefined
+                ? Number(walletSummary.balanceInr)
+                : profileRaw.walletBalanceInr !== undefined
+                  ? Number(profileRaw.walletBalanceInr)
+                  : null,
+            transfersRemaining: null,
+            payoutAccountLabel: String(
+              walletSummary?.linkedPayoutAccountLabel ?? 'Add UPI or Bank Account'
+            ),
+          }
+        : null;
+
+    return {
+      profile: mapProfileResponseToDto(profileRaw),
+      vehicle,
+      documents: Array.isArray(profileRaw.documents)
+        ? profileRaw.documents.map((d: Record<string, any>) =>
+            mapDriverDocumentToDto(d)
+          )
+        : [],
+      earnings,
+      orders,
+      walletTransactions: (walletTxRaw.items ?? []).map(mapWalletTxToDto),
+    };
   },
   async updateProfile(patch) {
-    return requestJson<RiderProfileDetailsDto>('/rider/profile', {
+    const res = await requestJson<Record<string, any>>('/profile', {
       method: 'PATCH',
       body: JSON.stringify(patch),
     });
+    return mapProfileResponseToDto(res);
   },
   async uploadDocument(payload) {
-    return requestJson<RiderDocumentDto>('/rider/documents', {
+    const docType = payload.key === 'selfieId' ? 'profilePhoto' : payload.key;
+    const form = new FormData();
+    form.append('docType', docType);
+    form.append('file', {
+      uri: payload.fileUri ?? '',
+      name: payload.fileName,
+      type: 'image/jpeg',
+    } as unknown as Blob);
+    const res = await requestJson<Record<string, any>>('/documents', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: form,
     });
+    return mapDriverDocumentToDto(res);
   },
   async requestWithdrawal(payload) {
-    return requestJson<{ transaction: RiderWalletTxDto; walletBalanceInr: number }>(
-      '/rider/wallet/withdraw',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    );
+    const idempotencyKey = `app-payout-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const res = await requestJson<Record<string, any>>('/payouts', {
+      method: 'POST',
+      body: JSON.stringify({
+        amountInr: payload.amountInr,
+        destinationLabel: payload.destinationLabel,
+        idempotencyKey,
+      }),
+    });
+    const payoutReq = (res.payoutRequest ?? res) as Record<string, any>;
+    const wallet = await requestJson<Record<string, any>>('/wallet', {
+      method: 'GET',
+    }).catch(() => ({}));
+    return {
+      transaction: {
+        id: String(payoutReq.id ?? idempotencyKey),
+        title: 'Wallet Withdrawal',
+        subtitle: payload.destinationLabel,
+        dateGroup: 'TODAY',
+        amountInr: Number(payoutReq.amountInr ?? payload.amountInr),
+        type: 'debit',
+        status: payoutReq.status === 'settled' ? 'Completed' : 'Pending',
+      },
+      walletBalanceInr: Number(
+        (wallet as Record<string, any>).balanceInr ?? 0
+      ),
+    };
   },
   async submitSupportTicket(payload) {
-    return requestJson<{ ticketId: string; createdAtLabel: string }>(
-      '/rider/support/tickets',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    );
+    const parsedAmount = Number(payload.amountInr);
+    const res = await requestJson<Record<string, any>>('/support/tickets', {
+      method: 'POST',
+      body: JSON.stringify({
+        issueCategory: payload.issueType,
+        ...(payload.txnId ? { txnReference: payload.txnId } : {}),
+        ...(Number.isFinite(parsedAmount) && parsedAmount >= 0
+          ? { disputedAmountInr: parsedAmount }
+          : {}),
+        description: payload.description,
+      }),
+    });
+    return {
+      ticketId: String(res.ticketCode ?? res.id ?? ''),
+      createdAtLabel: res.createdAt
+        ? new Date(String(res.createdAt)).toLocaleString('en-IN')
+        : 'Just now',
+    };
   },
 };
 

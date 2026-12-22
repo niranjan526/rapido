@@ -103,6 +103,9 @@ export const profileService = {
           ...(patch.city !== undefined ? { city: String(patch.city) } : {}),
           ...(patch.state !== undefined ? { state: String(patch.state) } : {}),
           ...(patch.postalCode !== undefined ? { postalCode: String(patch.postalCode) } : {}),
+          ...(patch.autoAcceptRides !== undefined
+            ? { autoAcceptRides: Boolean(patch.autoAcceptRides) }
+            : {}),
         },
       });
     });

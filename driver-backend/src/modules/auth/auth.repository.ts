@@ -101,6 +101,21 @@ export const authRepository = {
     });
   },
 
+  findLatestOtpAnyStatus(target: string, channel: string, purpose: string) {
+    const normalized = normalizeAuthIdentifier(target);
+    return getPrisma().otpVerification.findFirst({
+      where: {
+        target:
+          channel === 'sms'
+            ? { in: getPhoneLookupCandidates(normalized) }
+            : normalized,
+        channel,
+        purpose,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  },
+
   countRecentResends(target: string, channel: string, purpose: string, since: Date) {
     const normalized = normalizeAuthIdentifier(target);
     return getPrisma().otpVerification.count({
