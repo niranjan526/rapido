@@ -28,6 +28,15 @@ export const sendOtpSchema = z.object({
   purpose: z.enum(['signup', 'login', 'reset_password']).default('signup'),
 });
 
+export const otpStatusQuerySchema = z.object({
+  target: z.string().trim().min(3),
+  channel: z.enum(['sms', 'email']).default('sms'),
+  purpose: z
+    .enum(['signup', 'login', 'reset_password', 'reset'])
+    .default('signup')
+    .transform((v) => (v === 'reset' ? 'reset_password' : v)),
+});
+
 export const verifyOtpSchema = z.object({
   target: z.string().trim().min(3),
   code: z.string().trim().regex(/^\d{4}$/, 'Enter a valid 4-digit OTP.'),

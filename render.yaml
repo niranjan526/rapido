@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: ultra-rapido-driver-backend
+    runtime: node
+    region: singapore
+    rootDir: driver-backend
+    plan: free
+    healthCheckPath: /health
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build
+    startCommand: npx prisma migrate deploy && npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: API_PREFIX
+        value: /api/driver
+      # Set to ultra-rapido-customer-db Internal Database URL with ?schema=driver appended
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
+      - key: OAUTH_ALLOW_UNVERIFIED_DEV_TOKENS
+        value: "false"
+      - key: GOOGLE_CLIENT_IDS
+        sync: false
+      - key: APPLE_CLIENT_IDS
+        sync: false
+      - key: STORAGE_PROVIDER
+        value: local
+      - key: UPLOAD_DIR
+        value: ./uploads
+      - key: STORAGE_PUBLIC_BASE_URL
+        sync: false

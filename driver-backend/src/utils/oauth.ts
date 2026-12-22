@@ -78,7 +78,10 @@ function verifyRs256Signature(signingInput: string, signatureB64Url: string, jwk
 }
 
 function validateAudience(aud: string | string[] | undefined, allowedClientIds: string[]): boolean {
-  if (allowedClientIds.length === 0) return true;
+  if (allowedClientIds.length === 0) {
+    // Fail closed in production so tokens from arbitrary OAuth client apps are never accepted
+    return env.NODE_ENV !== 'production';
+  }
   if (!aud) return false;
   const values = Array.isArray(aud) ? aud : [aud];
   return values.some((item) => allowedClientIds.includes(item));

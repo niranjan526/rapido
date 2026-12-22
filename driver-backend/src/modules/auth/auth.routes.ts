@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.js';
-import { validateBody } from '../../middlewares/validate.js';
+import { validateBody, validateQuery } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { authController } from './auth.controller.js';
 import {
@@ -10,6 +10,7 @@ import {
   oauthAppleSchema,
   oauthGoogleSchema,
   oauthUnifiedSchema,
+  otpStatusQuerySchema,
   refreshSessionSchema,
   registerDriverSchema,
   resetPasswordSchema,
@@ -23,6 +24,7 @@ export const authRouter = Router();
 authRouter.post('/register', validateBody(registerDriverSchema), asyncHandler(authController.register));
 authRouter.post('/send-otp', validateBody(sendOtpSchema), asyncHandler(authController.sendOtp));
 authRouter.post('/resend-otp', validateBody(sendOtpSchema), asyncHandler(authController.sendOtp));
+authRouter.get('/otp/status', validateQuery(otpStatusQuerySchema), asyncHandler(authController.getOtpStatus));
 authRouter.post('/verify-otp', validateBody(verifyOtpSchema), asyncHandler(authController.verifyOtp));
 authRouter.post('/signup/verify-otp', validateBody(signupVerifyOtpSchema), asyncHandler(authController.verifySignupOtps));
 authRouter.post('/google', validateBody(oauthGoogleSchema), asyncHandler(authController.googleAuth));

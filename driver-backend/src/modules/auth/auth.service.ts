@@ -27,6 +27,54 @@ import {
   normalizeAuthIdentifier,
 } from './auth.repository.js';
 
+function buildCaptainIdentifiers(firstName: string) {
+  const year = new Date().getFullYear();
+  const rand = crypto.randomInt(100000, 999999);
+  const prefix = firstName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'CAP';
+  return {
+    captainCode: `UR-CAP-${rand}`,
+    applicationId: `UR-CAP-${year}-${rand}`,
+    referralCode: `${prefix}${rand}`,
+  };
+}
+
+function buildDefaultDriverServices(driverId: string) {
+  return [
+    {
+      driverId,
+      serviceKey: 'svc-bike',
+      name: 'Bike Taxi',
+      description: 'Standard commuter rides in your operating zone',
+      enabled: true,
+      locked: false,
+    },
+    {
+      driverId,
+      serviceKey: 'svc-pass',
+      name: 'Ultra Pass Commutes',
+      description: 'Scheduled daily/weekly/monthly pass bookings',
+      enabled: true,
+      locked: false,
+    },
+    {
+      driverId,
+      serviceKey: 'svc-parcel',
+      name: 'Parcel Delivery',
+      description: 'Local package & document drop-offs up to 5 kg',
+      enabled: true,
+      locked: false,
+    },
+    {
+      driverId,
+      serviceKey: 'svc-auto',
+      name: 'Auto / Cab Upgrades',
+      description: 'Requires 3-wheeler or 4-wheeler RC verification',
+      enabled: false,
+      locked: true,
+    },
+  ];
+}
+
 function validateMinimumAge18(dob: string): boolean {
   const m = dob.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
   if (!m) return false;
@@ -173,11 +221,7 @@ export const authService = {
     }
 
     const passwordHash = input.password ? await hashPassword(input.password) : null;
-    const year = new Date().getFullYear();
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    const captainCode = `UR-CAP-${rand}`;
-    const applicationId = `UR-CAP-${year}-${rand}`;
-    const referralCode = `${input.firstName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)}${rand}`;
+    const { captainCode, applicationId, referralCode } = buildCaptainIdentifiers(input.firstName);
     const fullName = `${input.firstName.trim()} ${input.lastName.trim()}`;
 
     const created = await getPrisma().$transaction(async (tx) => {
@@ -218,40 +262,7 @@ export const authService = {
       });
 
       await tx.driverService.createMany({
-        data: [
-          {
-            driverId: user.id,
-            serviceKey: 'svc-bike',
-            name: 'Bike Taxi',
-            description: 'Standard commuter rides in your operating zone',
-            enabled: true,
-            locked: false,
-          },
-          {
-            driverId: user.id,
-            serviceKey: 'svc-pass',
-            name: 'Ultra Pass Commutes',
-            description: 'Scheduled daily/weekly/monthly pass bookings',
-            enabled: true,
-            locked: false,
-          },
-          {
-            driverId: user.id,
-            serviceKey: 'svc-parcel',
-            name: 'Parcel Delivery',
-            description: 'Local package & document drop-offs up to 5 kg',
-            enabled: true,
-            locked: false,
-          },
-          {
-            driverId: user.id,
-            serviceKey: 'svc-auto',
-            name: 'Auto / Cab Upgrades',
-            description: 'Requires 3-wheeler or 4-wheeler RC verification',
-            enabled: false,
-            locked: true,
-          },
-        ],
+        data: buildDefaultDriverServices(user.id),
       });
 
       return { user, driver };
@@ -308,6 +319,42 @@ export const authService = {
   }) {
     const user = await authRepository.findUserByIdentifier(input.target);
     return issueOtpChallenge(input.target, input.channel, input.purpose, user?.id);
+  },
+
+  async getOtpStatus(input: {
+    target: string;
+    channel: 'sms' | 'email';
+    purpose: 'signup' | 'login' | 'reset_password';
+  }) {
+    const record = await authRepository.findLatestOtpAnyStatus(
+      input.target,
+      input.channel,
+      input.purpose
+    );
+    const nowMs = Date.now();
+    const expired = Boolean(
+      record && (record.status === 'expired' || record.expiresAt.getTime() < nowMs)
+    );
+    const verified = record?.status === 'verified';
+    const hasActiveChallenge = Boolean(
+      record && record.status === 'active' && !expired
+    );
+    const resendCooldownMs = 30_000;
+    const elapsedMs = record ? nowMs - record.createdAt.getTime() : resendCooldownMs;
+    const resendAvailableInSeconds =
+      hasActiveChallenge && elapsedMs < resendCooldownMs
+        ? Math.ceil((resendCooldownMs - elapsedMs) / 1000)
+        : 0;
+
+    return {
+      channel: input.channel,
+      hasActiveChallenge,
+      verified,
+      expired,
+      ...(record ? { expiresAtIso: record.expiresAt.toISOString() } : {}),
+      resendAvailableInSeconds,
+      codeLength: 4,
+    };
   },
 
   async verifyOtp(input: {
@@ -569,11 +616,7 @@ export const authService = {
     const derivedFullName =
       profile.fullName ?? `${derivedFirstName} ${derivedLastName}`.trim();
 
-    const year = new Date().getFullYear();
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    const captainCode = `UR-CAP-${rand}`;
-    const applicationId = `UR-CAP-${year}-${rand}`;
-    const referralCode = `${derivedFirstName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'CAP'}${rand}`;
+    const { captainCode, applicationId, referralCode } = buildCaptainIdentifiers(derivedFirstName);
 
     const created = await getPrisma().$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -619,40 +662,7 @@ export const authService = {
       });
 
       await tx.driverService.createMany({
-        data: [
-          {
-            driverId: user.id,
-            serviceKey: 'svc-bike',
-            name: 'Bike Taxi',
-            description: 'Standard commuter rides in your operating zone',
-            enabled: true,
-            locked: false,
-          },
-          {
-            driverId: user.id,
-            serviceKey: 'svc-pass',
-            name: 'Ultra Pass Commutes',
-            description: 'Scheduled daily/weekly/monthly pass bookings',
-            enabled: true,
-            locked: false,
-          },
-          {
-            driverId: user.id,
-            serviceKey: 'svc-parcel',
-            name: 'Parcel Delivery',
-            description: 'Local package & document drop-offs up to 5 kg',
-            enabled: true,
-            locked: false,
-          },
-          {
-            driverId: user.id,
-            serviceKey: 'svc-auto',
-            name: 'Auto / Cab Upgrades',
-            description: 'Requires 3-wheeler or 4-wheeler RC verification',
-            enabled: false,
-            locked: true,
-          },
-        ],
+        data: buildDefaultDriverServices(user.id),
       });
 
       return { user, driver };

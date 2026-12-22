@@ -284,14 +284,12 @@ export function LoginScreen({ navigation, route }: Props) {
               <Text style={styles.rememberText}>Remember me</Text>
             </Pressable>
 
-            {role === 'captain' ? (
-              <Pressable
-                onPress={() => navigation.navigate('ResetPassword', { role })}
-                hitSlop={8}
-              >
-                <Text style={styles.forgotText}>Forgot Password?</Text>
-              </Pressable>
-            ) : null}
+            <Pressable
+              onPress={() => navigation.navigate('ResetPassword', { role })}
+              hitSlop={8}
+            >
+              <Text style={styles.forgotText}>Forgot Password?</Text>
+            </Pressable>
           </View>
 
           <PrimaryButton
@@ -389,7 +387,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   roleToggle: {
-    marginBottom: SPACING.xl,
+    marginBottom: SPACING.xxl,
   },
   noticeBanner: {
     flexDirection: 'row',
@@ -581,134 +579,5 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.8,
-  },
-  fieldLabel: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 13,
-    color: COLORS.textSecondary,
-    marginBottom: 6,
-  },
-  phoneBox: {
-    minHeight: 54,
-    backgroundColor: COLORS.canvasLight,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    borderRadius: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: SPACING.md,
-    gap: 10,
-  },
-  phoneBoxFocused: {
-    borderColor: COLORS.brandYellow,
-    backgroundColor: COLORS.white,
-  },
-  phoneBoxError: {
-    borderColor: COLORS.dangerRed,
-  },
-  countryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: RADII.sm,
-    paddingHorizontal: 7,
-    paddingVertical: 5,
-  },
-  flagBadge: {
-    backgroundColor: COLORS.creamTag,
-    borderRadius: 4,
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-  },
-  flagBadgeText: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 9.5,
-    color: COLORS.brandGoldText,
-  },
-  countryCodeText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 13,
-    color: COLORS.textPrimary,
-  },
-  phoneDivider: {
-    width: 1,
-    height: 22,
-    backgroundColor: COLORS.borderLight,
-  },
-  phoneInput: {
-    flex: 1,
-    minWidth: 0,
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 15,
-    color: COLORS.textPrimary,
-    paddingVertical: 10,
-  },
-  phoneHelper: {
-    marginTop: 6,
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
-    color: COLORS.textMuted,
-  },
-  fieldError: {
-    marginTop: 6,
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 12,
-    color: COLORS.dangerRed,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: SPACING.xl,
-  },
-  modalSheet: {
-    width: '100%',
-    maxWidth: 380,
-    backgroundColor: COLORS.white,
-    borderRadius: 20,
-    padding: SPACING.xl,
-    gap: SPACING.sm,
-    ...SHADOWS.card,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: SPACING.xs,
-  },
-  modalTitle: {
-    fontFamily: FONT_FAMILIES.poppinsBold,
-    fontSize: 16,
-    color: COLORS.textPrimary,
-  },
-  countryOptionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: SPACING.sm,
-    paddingHorizontal: SPACING.md,
-    borderRadius: RADII.sm,
-  },
-  countryOptionSelected: {
-    backgroundColor: COLORS.creamTag,
-  },
-  countryOptionLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  countryLabel: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 14,
-    color: COLORS.textPrimary,
-  },
-  countryDialText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 14,
-    color: COLORS.brandGoldText,
   },
 });
