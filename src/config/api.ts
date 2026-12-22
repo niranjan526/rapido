@@ -57,10 +57,18 @@ export const DRIVER_API_BASE_URL = (
   process.env.EXPO_PUBLIC_DRIVER_API_URL || `${API_HOST}/api/driver`
 ).replace(/\/+$/, '');
 
+const DEFAULT_GOOGLE_WEB_CLIENT_ID =
+  '773263489880-00kbaaa45hj4vpuae4j5v1jnughu8q9a.apps.googleusercontent.com';
+const DEFAULT_GOOGLE_IOS_CLIENT_ID =
+  '773263489880-bfc9tc2dg9i7v99cpp0qh0rptecsaa5g.apps.googleusercontent.com';
+const DEFAULT_GOOGLE_ANDROID_CLIENT_ID =
+  '773263489880-ge5k111bf5lirh12t43pm82ott4qahv2.apps.googleusercontent.com';
+
 export const GOOGLE_OAUTH_CONFIG = {
-  webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '',
-  iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || '',
-  androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '',
+  webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || DEFAULT_GOOGLE_WEB_CLIENT_ID,
+  iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || DEFAULT_GOOGLE_IOS_CLIENT_ID,
+  androidClientId:
+    process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || DEFAULT_GOOGLE_ANDROID_CLIENT_ID,
 };
 
 export function hasGoogleOAuthClientId(): boolean {

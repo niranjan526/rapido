@@ -3,6 +3,10 @@ import { z } from 'zod';
 
 dotenv.config();
 
+const DEFAULT_GOOGLE_CLIENT_IDS =
+  '773263489880-00kbaaa45hj4vpuae4j5v1jnughu8q9a.apps.googleusercontent.com,773263489880-bfc9tc2dg9i7v99cpp0qh0rptecsaa5g.apps.googleusercontent.com,773263489880-ge5k111bf5lirh12t43pm82ott4qahv2.apps.googleusercontent.com';
+const DEFAULT_APPLE_CLIENT_IDS = 'com.ultrarapido.app,host.exp.Exponent';
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -37,9 +41,9 @@ const envSchema = z.object({
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(300),
   OTP_MAX_RESENDS: z.coerce.number().int().positive().default(5),
-  FIREBASE_PROJECT_ID: z.string().default(''),
-  GOOGLE_CLIENT_IDS: z.string().default(''),
-  APPLE_CLIENT_IDS: z.string().default(''),
+  FIREBASE_PROJECT_ID: z.string().default('super-rapido-auth'),
+  GOOGLE_CLIENT_IDS: z.string().default(DEFAULT_GOOGLE_CLIENT_IDS),
+  APPLE_CLIENT_IDS: z.string().default(DEFAULT_APPLE_CLIENT_IDS),
   OAUTH_ALLOW_UNVERIFIED_DEV_TOKENS: z
     .string()
     .default('true')
