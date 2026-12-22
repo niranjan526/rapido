@@ -30,6 +30,7 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
   const [otpLength, setOtpLength] = useState<number>(initialOtpLength ?? (isPhoneTarget ? 6 : 4));
   const [otpCode, setOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(resendCooldownSeconds);
@@ -60,6 +61,10 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
       setFeedback({ tone: 'error', text: 'New password must be at least 6 characters.' });
       return;
     }
+    if (confirmPassword !== newPassword) {
+      setFeedback({ tone: 'error', text: 'Passwords do not match.' });
+      return;
+    }
     setFeedback(null);
     setSubmitting(true);
     try {
@@ -69,7 +74,10 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
         code: cleanCode,
         newPassword,
       });
-      navigation.navigate('Login', { role: scope });
+      navigation.navigate('Login', {
+        role: scope,
+        notice: 'Password updated successfully. Please log in with your new password.',
+      });
     } catch (err) {
       setFeedback({
         tone: 'error',
@@ -103,6 +111,7 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
   return (
     <ScreenContainer
       scrollable
+      keyboardAvoiding
       maxWidth={authMaxWidth}
       backgroundColor={COLORS.white}
     >
@@ -141,6 +150,7 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
               value={otpCode}
               onChangeText={(text) => setOtpCode(text.replace(/\D/g, ''))}
               placeholder={`${otpLength}-digit OTP code`}
+              leftIconName="key-outline"
               keyboardType="number-pad"
               maxLength={isPhoneTarget ? 8 : 4}
             />
@@ -148,6 +158,16 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
               value={newPassword}
               onChangeText={setNewPassword}
               placeholder="New password (min 6 chars)"
+              leftIconName="lock-closed-outline"
+              autoCapitalize="none"
+              isPassword
+            />
+            <TextField
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              placeholder="Confirm new password"
+              leftIconName="lock-closed-outline"
+              autoCapitalize="none"
               isPassword
             />
           </View>

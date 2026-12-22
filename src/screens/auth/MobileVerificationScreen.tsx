@@ -17,13 +17,21 @@ function maskPhone(phone: string): string {
   return `${dialCode} ******${tail}`;
 }
 
+function maskEmail(email: string): string {
+  const [name, domain] = email.split('@');
+  if (!name || !domain) return email;
+  return `${name.length > 2 ? `${name.slice(0, 2)}***` : `${name[0]}***`}@${domain}`;
+}
+
 /**
- * Mobile OTP verification screen matching Figma `c-mobile verification` (`119:299`).
+ * Shared Mobile SMS & Email OTP verification screen matching Figma
+ * `c-mobile verification` (`119:299`) & `c-mail verification`.
  */
 export function MobileVerificationScreen({ navigation, route }: Props) {
   const {
     phone,
-    email,
+    target: targetParam,
+    channel = 'sms',
     fullName,
     nextRoute,
     scope = 'customer',
@@ -34,22 +42,28 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
     resendCooldownSeconds = 30,
     rememberMe,
   } = route.params;
+  const isEmailOtp = channel === 'email';
+  const target = targetParam ?? phone ?? '';
   const { completeCustomerSignUp, pendingCustomerSignUp, resendAuthOtp, verifyAuthOtp } =
     useAppState();
   const [devOtpHint, setDevOtpHint] = useState<string | undefined>(
-    initialHint ?? pendingCustomerSignUp?.devSmsOtp
+    initialHint ?? (isEmailOtp ? undefined : pendingCustomerSignUp?.devSmsOtp)
   );
   const [otpLength, setOtpLength] = useState<number>(
-    initialOtpLength ?? pendingCustomerSignUp?.smsOtpLength ?? 4
+    initialOtpLength ?? (!isEmailOtp ? pendingCustomerSignUp?.smsOtpLength : undefined) ?? 4
   );
   const [notice, setNotice] = useState<string | undefined>(
-    initialNotice ?? pendingCustomerSignUp?.smsNotice
+    initialNotice ?? (!isEmailOtp ? pendingCustomerSignUp?.smsNotice : undefined)
   );
 
   return (
     <VerificationCodeView
-      title="Verify Phone"
-      subtitle={`Enter the ${otpLength}-digit SMS code sent to ${maskPhone(phone)}`}
+      title={isEmailOtp ? 'Verify Email' : 'Verify Phone'}
+      subtitle={
+        isEmailOtp
+          ? `Enter the ${otpLength}-digit email code sent to ${maskEmail(target)}`
+          : `Enter the ${otpLength}-digit SMS code sent to ${maskPhone(target)}`
+      }
       otpLength={otpLength}
       initialCooldownSeconds={resendCooldownSeconds}
       devOtpHint={devOtpHint}
@@ -58,51 +72,37 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
       onResend={async () => {
         const res = await resendAuthOtp({
           scope,
-          target: phone,
-          channel: 'sms',
+          target,
+          channel,
           purpose,
         });
-        if (res.otpLength) {
-          setOtpLength(res.otpLength);
+        const nextLen = res.codeLength ?? res.otpLength;
+        if (nextLen) {
+          setOtpLength(nextLen);
         }
         if (res.notice !== undefined) {
           setNotice(res.notice);
         }
         if (res.devOtpCode !== undefined) {
           setDevOtpHint(res.devOtpCode);
-        } else if (res.otpLength === 6) {
+        } else if (nextLen === 6) {
           setDevOtpHint(undefined);
         }
-        if (res.codeLength ?? res.otpLength) {
-          setOtpLength(res.codeLength ?? res.otpLength ?? 4);
-        }
         return {
-          otpLength: res.codeLength ?? res.otpLength,
+          otpLength: nextLen,
           resendCooldownSeconds: res.resendCooldownSeconds,
         };
       }}
       onVerified={async (code) => {
         const result = await verifyAuthOtp({
           scope,
-          target: phone,
+          target,
           code,
-          channel: 'sms',
+          channel,
           purpose,
           rememberMe,
         });
 
-        if (nextRoute === 'EmailVerification' && !result.signupCompleted) {
-          navigation.navigate('EmailVerification', {
-            email: email ?? 'your email address',
-            fullName,
-            phone,
-            scope,
-            purpose,
-            devOtpHint: pendingCustomerSignUp?.devEmailOtp,
-            nextRoute: scope === 'captain' ? 'RiderDocumentUpload' : 'MainTabs',
-          });
-          return;
-        }
         if (nextRoute === 'RiderDocumentUpload') {
           navigation.navigate('RiderDocumentUpload');
           return;
@@ -111,10 +111,13 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
           navigation.navigate('Login', { role: scope });
           return;
         }
-        if (scope === 'customer' && result.signupCompleted) {
+        if (purpose === 'login' || result.authenticated) {
           return;
         }
-        await completeCustomerSignUp({ email, fullName, phone });
+        if (scope === 'customer') {
+          return;
+        }
+        await completeCustomerSignUp({ fullName, phone: phone ?? target });
       }}
     />
   );

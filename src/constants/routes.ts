@@ -3,7 +3,6 @@ export const AUTH_ROUTES = {
   Login: 'Login',
   SignUp: 'SignUp',
   MobileVerification: 'MobileVerification',
-  EmailVerification: 'EmailVerification',
   VerificationComplete: 'VerificationComplete',
   ResetPassword: 'ResetPassword',
   ResetLinkSent: 'ResetLinkSent',

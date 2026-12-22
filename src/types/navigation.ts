@@ -8,7 +8,7 @@ import type {
 
 export type AuthStackParamList = {
   Welcome: undefined;
-  Login: { role?: 'customer' | 'captain' } | undefined;
+  Login: { role?: 'customer' | 'captain'; notice?: string } | undefined;
   SignUp: undefined;
   RiderWelcome: undefined;
   RiderProfileSetup: undefined;
@@ -16,7 +16,9 @@ export type AuthStackParamList = {
   RiderVehicleDetails: undefined;
   RiderVerificationStatus: undefined;
   MobileVerification: {
-    phone: string;
+    phone?: string;
+    target?: string;
+    channel?: 'sms' | 'email';
     email?: string;
     fullName?: string;
     scope?: 'customer' | 'captain';
@@ -26,19 +28,10 @@ export type AuthStackParamList = {
     notice?: string;
     resendCooldownSeconds?: number;
     rememberMe?: boolean;
-    nextRoute?: 'EmailVerification' | 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
-  };
-  EmailVerification: {
-    email: string;
-    fullName?: string;
-    phone?: string;
-    scope?: 'customer' | 'captain';
-    purpose?: 'signup' | 'login' | 'reset';
-    devOtpHint?: string;
     nextRoute?: 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
   };
   VerificationComplete: { mode: 'signup' | 'login' };
-  ResetPassword: { role?: 'customer' | 'captain' } | undefined;
+  ResetPassword: { role?: 'customer' | 'captain'; identifier?: string } | undefined;
   ResetLinkSent: {
     target: string;
     scope?: 'customer' | 'captain';

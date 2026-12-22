@@ -13,6 +13,7 @@ import {
   refreshTokenSchema,
   registerSchema,
   sendOtpSchema,
+  signupEmailUpdateSchema,
   signupVerifyOtpSchema,
   unifiedOAuthSchema,
   verifyOtpSchema,
@@ -34,7 +35,12 @@ authRouter.post(
   '/login',
   validateBody(loginSchema),
   asyncHandler(async (req, res) => {
-    const result = await authService.loginUser(req.body);
+    const result = await authService.loginUser({
+      identifier: req.body.identifier ?? req.body.phone,
+      phone: req.body.phone,
+      password: req.body.password,
+      role: req.body.role,
+    });
     res.json(result);
   })
 );
@@ -80,6 +86,18 @@ authRouter.post(
   validateBody(signupVerifyOtpSchema),
   asyncHandler(async (req, res) => {
     const result = await authService.verifySignupOtps(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/signup/email',
+  validateBody(signupEmailUpdateSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.updateSignupEmail(
+      req.body.signupToken,
+      req.body.email
+    );
     res.json(result);
   })
 );

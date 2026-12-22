@@ -36,11 +36,13 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.2",
+    "nodemailer": "^10.6.10",
     "pg": "^8.13.3",
     "typescript": "^5.7.3",
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^6.0.2",
     "pg-mem": "^3.0.3",
     "supertest": "^7.0.0",

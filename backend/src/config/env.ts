@@ -53,6 +53,16 @@ const envSchema = z.object({
     .optional()
     .default('false')
     .transform((v) => v === 'true'),
+  SMTP_HOST: z.string().trim().optional().default(''),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_SECURE: z
+    .string()
+    .optional()
+    .default('false')
+    .transform((v) => v === 'true'),
+  SMTP_USER: z.string().trim().optional().default(''),
+  SMTP_PASSWORD: z.string().optional().default(''),
+  EMAIL_FROM: z.string().trim().optional().default(''),
   STRICT_PHONE_DELIVERY: z
     .string()
     .optional()

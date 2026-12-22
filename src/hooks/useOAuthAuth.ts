@@ -34,6 +34,7 @@ export function useOAuthAuth() {
   const inFlightRef = useRef(false);
 
   const [request, , promptGoogleAsync] = Google.useIdTokenAuthRequest({
+    shouldAutoExchangeCode: false,
     webClientId:
       GOOGLE_OAUTH_CONFIG.webClientId || 'unconfigured-web.apps.googleusercontent.com',
     iosClientId:
