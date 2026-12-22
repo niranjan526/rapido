@@ -39,62 +39,58 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(res.body.service).toBe('ultra-rapido-customer-backend');
   });
 
-  it('registers customer with phone number ONLY, enforces SMS OTP verification before issuing tokens, enforces resend cooldown, and updates settings', async () => {
+  it('signs up without email and logs in directly with phone and password', async () => {
     const reg = await request(app).post('/api/v1/auth/register').send({
-      fullName: 'Ananya Sharma',
+      fullName: 'Phone Only Customer',
       phone: '9876543211',
+      password: 'phonepass123',
       role: 'customer',
     });
-    expect(reg.status).toBe(201);
-    expect(reg.body.accessToken).toBeUndefined();
-    expect(reg.body.refreshToken).toBeUndefined();
-    expect(reg.body.user.email).toBeUndefined();
-    expect(reg.body.signupOtpRequired).toBe(true);
-    expect(reg.body.verification.sms.devOtpCode).toMatch(/^\d{4}$/);
-    expect(reg.body.verification.email).toBeUndefined();
-
-    // Immediate resend is blocked by cooldown (429)
-    const cooldownBlocked = await request(app).post('/api/v1/auth/otp/resend').send({
-      target: '9876543211',
-      channel: 'sms',
-      purpose: 'signup',
-    });
-    expect(cooldownBlocked.status).toBe(429);
-    expect(cooldownBlocked.body.error.details.retryAfterSeconds).toBeGreaterThan(0);
-
-    // Advance past cooldown window and verify resend succeeds
-    await query(
-      `UPDATE otp_challenges SET created_at = NOW() - INTERVAL '60 seconds'
-       WHERE target = '9876543211' AND channel = 'sms'`
+    expect(reg.status, JSON.stringify(reg.body)).toBe(201);
+    expect(reg.body.user.email).toBeNull();
+    expect(reg.body.user.isEmailVerified).toBe(false);
+    expect(reg.body.verification).toBeUndefined();
+    expect(reg.body.signupOtpRequired).toBe(false);
+    expect(reg.body.accessToken).toBeTruthy();
+    expect(reg.body.refreshToken).toBeTruthy();
+    expect(reg.body.user.passwordHash).toBeUndefined();
+    const smsChallenge = await query(
+      `SELECT id FROM otp_challenges
+       WHERE target = '9876543211' AND purpose = 'signup'`
     );
-    const resendSms = await request(app).post('/api/v1/auth/otp/resend').send({
+    expect(smsChallenge.rowCount).toBe(0);
+
+    const phoneLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: '9876543211',
+      password: 'phonepass123',
+      role: 'customer',
+    });
+    expect(phoneLogin.status).toBe(200);
+    expect(phoneLogin.body.accessToken).toBeTruthy();
+
+    const wrongPassword = await request(app).post('/api/v1/auth/login').send({
+      identifier: '9876543211',
+      password: 'incorrect123',
+      role: 'customer',
+    });
+    expect(wrongPassword.status).toBe(401);
+
+    const otpLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: '9876543211',
+      role: 'customer',
+    });
+    expect(otpLogin.status).toBe(400);
+
+    const loginOtpSend = await request(app).post('/api/v1/auth/otp/send').send({
       target: '9876543211',
       channel: 'sms',
-      purpose: 'signup',
+      purpose: 'login',
     });
-    expect(resendSms.status).toBe(200);
-
-    // Wrong OTP -> 400
-    const badVerify = await request(app).post('/api/v1/auth/signup/verify-otp').send({
-      phone: '9876543211',
-      smsCode: '0000',
-    });
-    expect(badVerify.status).toBe(400);
-
-    // Correct SMS OTP verifies signup and issues tokens
-    const verifySms = await request(app).post('/api/v1/auth/signup/verify-otp').send({
-      phone: '9876543211',
-      smsCode: resendSms.body.devOtpCode,
-    });
-    expect(verifySms.status).toBe(200);
-    expect(verifySms.body.verificationStatus.isPhoneVerified).toBe(true);
-    expect(verifySms.body.verificationStatus.signupCompleted).toBe(true);
-    expect(verifySms.body.accessToken).toBeTruthy();
-    expect(verifySms.body.refreshToken).toBeTruthy();
+    expect(loginOtpSend.status).toBe(400);
 
     const settingsPatch = await request(app)
       .patch('/api/v1/users/me/settings')
-      .set('Authorization', `Bearer ${verifySms.body.accessToken}`)
+      .set('Authorization', `Bearer ${phoneLogin.body.accessToken}`)
       .send({
         selectedLanguageCode: 'te',
         notificationPrefs: { promoOffers: false, safetyAlerts: false },
@@ -102,6 +98,131 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(settingsPatch.status).toBe(200);
     expect(settingsPatch.body.notificationPrefs.safetyAlerts).toBe(true);
     expect(settingsPatch.body.notificationPrefs.promoOffers).toBe(false);
+  });
+
+  it('requires email OTP for signup and allows password login by verified phone or email', async () => {
+    const invalidEmail = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Invalid Email',
+      email: 'not-an-email',
+      phone: '9876543212',
+      password: 'validpass123',
+      role: 'customer',
+    });
+    expect(invalidEmail.status).toBe(400);
+
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Email Customer',
+      email: 'ananya@example.com',
+      phone: '9876543212',
+      password: 'emailpass123',
+      role: 'customer',
+    });
+    expect(reg.status, JSON.stringify(reg.body)).toBe(201);
+    expect(reg.body.verification.sms).toBeUndefined();
+    expect(reg.body.verification.email.devOtpCode).toMatch(/^\d{4}$/);
+    expect(reg.body.accessToken).toBeUndefined();
+    expect(reg.body.user.isEmailVerified).toBe(false);
+
+    const emailLoginBeforeVerification = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'ananya@example.com',
+      password: 'emailpass123',
+      role: 'customer',
+    });
+    expect(emailLoginBeforeVerification.status).toBe(403);
+    expect(emailLoginBeforeVerification.body.error.code).toBe('EMAIL_NOT_VERIFIED');
+
+    const phoneLoginBeforeVerification = await request(app).post('/api/v1/auth/login').send({
+      identifier: '9876543212',
+      password: 'emailpass123',
+      role: 'customer',
+    });
+    expect(phoneLoginBeforeVerification.status).toBe(403);
+
+    const immediateResend = await request(app).post('/api/v1/auth/otp/resend').send({
+      target: 'ananya@example.com',
+      channel: 'email',
+      purpose: 'signup',
+    });
+    expect(immediateResend.status).toBe(429);
+    expect(immediateResend.body.error.details.retryAfterSeconds).toBeGreaterThan(0);
+
+    const wrongCode =
+      reg.body.verification.email.devOtpCode === '0000' ? '0001' : '0000';
+    const invalidOtp = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: 'ananya@example.com',
+      code: wrongCode,
+      channel: 'email',
+      purpose: 'signup',
+    });
+    expect(invalidOtp.status).toBe(400);
+
+    await query(
+      `UPDATE otp_challenges SET expires_at = NOW() - INTERVAL '1 minute'
+       WHERE LOWER(target) = 'ananya@example.com' AND channel = 'email'`
+    );
+    const expiredOtp = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: 'ananya@example.com',
+      code: reg.body.verification.email.devOtpCode,
+      channel: 'email',
+      purpose: 'signup',
+    });
+    expect(expiredOtp.status).toBe(410);
+
+    await query(
+      `UPDATE otp_challenges SET created_at = NOW() - INTERVAL '60 seconds'
+              WHERE LOWER(target) = 'ananya@example.com' AND channel = 'email'`
+    );
+    const resentOtp = await request(app).post('/api/v1/auth/otp/resend').send({
+      target: 'ananya@example.com',
+      channel: 'email',
+      purpose: 'signup',
+    });
+    expect(resentOtp.status).toBe(200);
+    expect(resentOtp.body.devOtpCode).toMatch(/^\d{4}$/);
+
+    const verifyEmail = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: 'ananya@example.com',
+      code: resentOtp.body.devOtpCode,
+      channel: 'email',
+      purpose: 'signup',
+    });
+    expect(verifyEmail.status).toBe(200);
+    expect(verifyEmail.body.verificationStatus.isEmailVerified).toBe(true);
+    expect(verifyEmail.body.verificationStatus.signupCompleted).toBe(true);
+    expect(verifyEmail.body.accessToken).toBeTruthy();
+
+    for (const identifier of ['ananya@example.com', '9876543212']) {
+      const login = await request(app).post('/api/v1/auth/login').send({
+        identifier,
+        password: 'emailpass123',
+        role: 'customer',
+      });
+      expect(login.status).toBe(200);
+      expect(login.body.accessToken).toBeTruthy();
+    }
+
+    const duplicatePhone = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Duplicate Phone',
+      phone: '9876543211',
+      password: 'duplicate123',
+      role: 'customer',
+    });
+    expect(duplicatePhone.status).toBe(409);
+
+    const duplicateEmail = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Duplicate Email',
+      email: 'ananya@example.com',
+      phone: '9876543213',
+      password: 'duplicate123',
+      role: 'customer',
+    });
+    expect(duplicateEmail.status).toBe(409);
+
+    const noPassword = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'ananya@example.com',
+      role: 'customer',
+    });
+    expect(noPassword.status).toBe(400);
   });
 
   it('rejects email-based customer login, email OTP, email password reset, and OAuth endpoints', async () => {
@@ -422,27 +543,24 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       role: 'customer',
     });
     expect(reg.status).toBe(201);
-    expect(reg.body.accessToken).toBeUndefined();
-
-    // Verify SMS using bare 10-digit phone (format differs from stored +919876540011)
-    const verifySms = await request(app).post('/api/v1/auth/otp/verify').send({
-      target: '9876540011',
-      code: reg.body.verification.sms.devOtpCode,
-      channel: 'sms',
+    const verifyEmail = await request(app).post('/api/v1/auth/otp/verify').send({
+      target: 'Kiran-Rao@Example.com',
+      code: reg.body.verification.email.devOtpCode,
+      channel: 'email',
       purpose: 'signup',
     });
-    expect(verifySms.status).toBe(200);
-    expect(verifySms.body.verificationStatus.signupCompleted).toBe(true);
-    expect(verifySms.body.accessToken).toBeTruthy();
+    expect(verifyEmail.status).toBe(200);
+    expect(verifyEmail.body.verificationStatus.signupCompleted).toBe(true);
 
-    // Login via bare 10-digit and +91 phone
-    for (const phone of ['9876540011', '+91 98765-40011']) {
-      await query(
-        `UPDATE otp_challenges SET created_at = NOW() - INTERVAL '60 seconds'
-         WHERE target IN ('9876540011', '+919876540011') AND channel = 'sms'`
-      );
-      const otpReq = await request(app).post('/api/v1/auth/login').send({
-        phone,
+    // Login via hyphenated email (case-insensitive), bare 10-digit phone, and +91 phone
+    for (const identifier of [
+      'Kiran-Rao@Example.com',
+      '9876540011',
+      '+91 98765-40011',
+    ]) {
+      const ok = await request(app).post('/api/v1/auth/login').send({
+        identifier,
+        password: 'password123',
         role: 'customer',
       });
       expect(otpReq.status).toBe(200);
@@ -491,6 +609,14 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     try {
+      const providerCheckSignup = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Provider Config Check',
+        phone: '9876512346',
+        password: 'providerpass123',
+        role: 'customer',
+      });
+      expect(providerCheckSignup.status).toBe(201);
+
       // 1. Production mode without Twilio Verify fails closed (503) instead of faking SMS
       env.NODE_ENV = 'production';
       env.TWILIO_ACCOUNT_SID = '';
@@ -498,7 +624,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
       env.TWILIO_VERIFY_SERVICE_SID = '';
 
       const missingProviderRes = await request(app).post('/api/v1/auth/otp/send').send({
-        target: '9876512345',
+        target: '9876512346',
         channel: 'sms',
         purpose: 'signup',
       });
@@ -547,12 +673,17 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
         role: 'customer',
       });
       expect(reg.status).toBe(201);
-      expect(reg.body.accessToken).toBeUndefined();
-      expect(reg.body.user.email).toBeUndefined();
-      expect(reg.body.verification.sms.provider).toBe('twilio-verify');
-      expect(reg.body.verification.sms.delivered).toBe(true);
-      expect(reg.body.verification.sms.codeLength).toBe(6);
-      expect(reg.body.verification.sms.devOtpCode).toBeUndefined();
+      expect(reg.body.verification.sms).toBeUndefined();
+      const smsChallenge = await request(app).post('/api/v1/auth/otp/send').send({
+        target: '9876512345',
+        channel: 'sms',
+        purpose: 'signup',
+      });
+      expect(smsChallenge.status).toBe(200);
+      expect(smsChallenge.body.provider).toBe('twilio-verify');
+      expect(smsChallenge.body.delivered).toBe(true);
+      expect(smsChallenge.body.codeLength).toBe(6);
+      expect(smsChallenge.body.devOtpCode).toBeUndefined();
 
       // Verify Twilio Verify API called with E.164 +91 phone
       const startCall = fetchSpy.mock.calls.find(([u]) => String(u).endsWith('/Verifications'));
@@ -612,6 +743,52 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
         purpose: 'signup',
       });
       expect(reuseOtp.status).toBe(409);
+
+      // Verify email OTP preserves existing 4-digit flow
+      const emailOk = await request(app).post('/api/v1/auth/otp/verify').send({
+        target: 'meera-twilio@example.com',
+        code: reg.body.verification.email.devOtpCode,
+        channel: 'email',
+        purpose: 'signup',
+      });
+      expect(emailOk.status).toBe(200);
+      expect(emailOk.body.verificationStatus.signupCompleted).toBe(true);
+
+      // Nonexistent phone on password reset returns identical response shape (no enumeration)
+      const anonReset = await request(app).post('/api/v1/auth/password-reset/request').send({
+        target: '9876599999',
+      });
+      expect(anonReset.status).toBe(200);
+      expect(anonReset.body.channel).toBe('sms');
+      expect(anonReset.body.codeLength).toBe(6);
+
+      // Registered phone password reset via Twilio Verify 6-digit OTP
+      const resetReq = await request(app).post('/api/v1/auth/password-reset/request').send({
+        target: '9876512345',
+      });
+      expect(resetReq.status).toBe(200);
+      expect(resetReq.body.provider).toBe('twilio-verify');
+
+      const resetConfirm = await request(app).post('/api/v1/auth/password-reset/confirm').send({
+        target: '9876512345',
+        code: '123456',
+        newPassword: 'newStrongPassword42',
+      });
+      expect(resetConfirm.status).toBe(200);
+
+      // Old refresh token was revoked by password reset
+      const oldRefresh = await request(app).post('/api/v1/auth/refresh').send({
+        refreshToken: emailOk.body.refreshToken,
+      });
+      expect(oldRefresh.status).toBe(401);
+
+      // Login with new password succeeds
+      const newLogin = await request(app).post('/api/v1/auth/login').send({
+        identifier: '9876512345',
+        password: 'newStrongPassword42',
+        role: 'customer',
+      });
+      expect(newLogin.status).toBe(200);
 
       // Changing registered phone resets isPhoneVerified to false & flags re-verification
       const changePhone = await request(app)

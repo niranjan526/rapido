@@ -127,18 +127,9 @@ interface AppStateValue {
     fullName: string;
     countryCode: string;
     phone: string;
+    password: string;
+    email?: string;
   }) => Promise<CustomerSignupResponse>;
-  requestCustomerLoginOtp: (payload: {
-    countryCode: string;
-    phone: string;
-    rememberMe?: boolean;
-  }) => Promise<{
-    phone: string;
-    purpose: 'signup' | 'login';
-    devOtpCode?: string;
-    codeLength?: number;
-    resendCooldownSeconds?: number;
-  }>;
   verifyAuthOtp: (payload: {
     scope: 'customer' | 'captain';
     target: string;
@@ -149,6 +140,8 @@ interface AppStateValue {
   }) => Promise<{
     verified: boolean;
     signupCompleted?: boolean;
+    isPhoneVerified?: boolean;
+    isEmailVerified?: boolean;
   }>;
   resendAuthOtp: (payload: {
     scope: 'customer' | 'captain';
@@ -598,48 +591,42 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   };
 
   const registerCustomerWithBackend: AppStateValue['registerCustomerWithBackend'] =
-    async ({ fullName, countryCode, phone }) => {
+    async ({ fullName, countryCode, phone, password, email }) => {
       const cleanPhone = normalizeDigitsPhone(countryCode, phone);
       const formattedPhone =
         countryCode === '+91' ? cleanPhone : `${countryCode}${cleanPhone}`;
       const res = await authApi.registerCustomer({
         fullName: fullName.trim(),
         phone: formattedPhone,
+        password,
+        ...(email?.trim() ? { email: email.trim().toLowerCase() } : {}),
       });
 
       const nextUser = mapBackendUser(res.user);
       setUser(nextUser);
-      setPendingCustomerSignUp({
-        fullName: nextUser.fullName,
-        phone: `${countryCode} ${cleanPhone}`,
-        devSmsOtp: res.verification?.sms?.devOtpCode,
-        rememberMe: true,
-      });
+      if (res.accessToken && res.refreshToken) {
+        setBackendAuthToken(res.accessToken);
+        setAppRole('customer');
+        setAccessToken(res.accessToken);
+        setRefreshToken(res.refreshToken);
+        setPendingCustomerSignUp(null);
+        setIsAuthenticated(true);
+        await persistSession(
+          nextUser,
+          'customer',
+          res.accessToken,
+          res.refreshToken
+        );
+        void Promise.all([refreshDistancePasses(), refreshRoutePasses()]);
+      } else {
+        setPendingCustomerSignUp({
+          fullName: nextUser.fullName,
+          phone: `${countryCode} ${cleanPhone}`,
+          rememberMe: true,
+        });
+      }
 
       return res;
-    };
-
-  const requestCustomerLoginOtp: AppStateValue['requestCustomerLoginOtp'] =
-    async ({ countryCode, phone, rememberMe = true }) => {
-      const cleanPhone = normalizeDigitsPhone(countryCode, phone);
-      const requestPhone =
-        countryCode === '+91' ? cleanPhone : `${countryCode}${cleanPhone}`;
-      const res = await authApi.requestCustomerLoginOtp({
-        phone: requestPhone,
-      });
-      setPendingCustomerSignUp({
-        fullName: user.fullName,
-        phone: `${countryCode} ${cleanPhone}`,
-        devSmsOtp: res.verification?.devOtpCode,
-        rememberMe,
-      });
-      return {
-        phone: res.phone,
-        purpose: res.purpose,
-        devOtpCode: res.verification?.devOtpCode,
-        codeLength: res.verification?.codeLength,
-        resendCooldownSeconds: res.verification?.resendCooldownSeconds,
-      };
     };
 
   const verifyAuthOtp: AppStateValue['verifyAuthOtp'] = async ({
@@ -702,6 +689,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     return {
       verified: res.verified,
       signupCompleted: res.verificationStatus?.signupCompleted,
+      isPhoneVerified: res.verificationStatus?.isPhoneVerified,
+      isEmailVerified: res.verificationStatus?.isEmailVerified,
     };
   };
 
@@ -1497,7 +1486,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         pendingCustomerSignUp,
         setPendingCustomerSignUp,
         registerCustomerWithBackend,
-        requestCustomerLoginOtp,
         verifyAuthOtp,
         resendAuthOtp,
         signInCustomer,

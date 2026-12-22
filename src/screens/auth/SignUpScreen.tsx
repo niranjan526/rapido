@@ -18,63 +18,67 @@ import {
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
-import { ApiRequestError } from '@/services/authApi';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
-import { validateFullName, validatePhone } from '@/utils/validation';
+import {
+  validateEmail,
+  validateFullName,
+  validatePhone,
+} from '@/utils/validation';
 import { AuthBrandLockup } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'SignUp'>;
 
-interface CountryOption {
-  code: string;
-  iso: string;
-  label: string;
+interface FormErrors {
+  fullName?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  password?: string | null;
+  confirmPassword?: string | null;
+  terms?: string | null;
+  notice?: string | null;
 }
 
-const COUNTRY_CODES: CountryOption[] = [
+const COUNTRY_CODES = [
   { code: '+91', iso: 'IN', label: 'India' },
   { code: '+1', iso: 'US', label: 'United States' },
   { code: '+44', iso: 'GB', label: 'United Kingdom' },
   { code: '+971', iso: 'AE', label: 'United Arab Emirates' },
   { code: '+65', iso: 'SG', label: 'Singapore' },
-];
+] as const;
 
-interface FormErrors {
-  fullName?: string | null;
-  phone?: string | null;
-  terms?: string | null;
-  notice?: string | null;
-}
-
-/**
- * Customer sign-up screen — phone number & SMS OTP only.
- */
 export function SignUpScreen({ navigation }: Props) {
   const { horizontalPadding, authMaxWidth } = useResponsiveLayout();
   const { registerCustomerWithBackend } = useAppState();
   const [submitting, setSubmitting] = useState(false);
   const [fullName, setFullName] = useState('');
-  const [countryCode, setCountryCode] = useState<CountryOption>(
-    COUNTRY_CODES[0]
-  );
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [countryCode, setCountryCode] = useState<(typeof COUNTRY_CODES)[number]>(COUNTRY_CODES[0]);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [phoneFocused, setPhoneFocused] = useState(false);
-  const [phone, setPhone] = useState('');
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [termsModalOpen, setTermsModalOpen] = useState(false);
   const [errors, setErrors] = useState<FormErrors>({});
 
-  const cleanPhoneTrimmed = phone.trim();
-  const phoneErrorLive =
-    cleanPhoneTrimmed.length > 0 ? validatePhone(phone, countryCode.code) : null;
-  const isPhoneReady = cleanPhoneTrimmed.length > 0 && !phoneErrorLive;
-
-  const handleSignUp = async () => {
+  const handleSignup = async () => {
     if (submitting) return;
     const nextErrors: FormErrors = {
       fullName: validateFullName(fullName),
       phone: validatePhone(phone, countryCode.code),
+      email: email.trim() ? validateEmail(email) : null,
+      password:
+        password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)
+          ? 'Password must be at least 8 characters and include a letter and a number.'
+          : null,
+      confirmPassword:
+        confirmPassword.length === 0
+          ? 'Please confirm your password.'
+          : confirmPassword !== password
+            ? 'Passwords do not match.'
+            : null,
       terms: agreedTerms ? null : 'Please agree to the Terms & Conditions.',
     };
 
@@ -86,7 +90,6 @@ export function SignUpScreen({ navigation }: Props) {
 
     setErrors({});
     setSubmitting(true);
-    const formattedPhone = `${countryCode.code} ${phone.trim()}`;
     const trimmedName = fullName.trim();
 
     try {
@@ -94,29 +97,32 @@ export function SignUpScreen({ navigation }: Props) {
         fullName: trimmedName,
         countryCode: countryCode.code,
         phone: phone.trim(),
+        password,
+        ...(email.trim() ? { email: email.trim().toLowerCase() } : {}),
       });
-
-      navigation.navigate('MobileVerification', {
-        phone: formattedPhone,
-        fullName: trimmedName,
-        scope: 'customer',
-        purpose: 'signup',
-        devOtpHint: res.verification?.sms?.devOtpCode,
-        otpLength: res.verification?.sms?.codeLength,
-        resendCooldownSeconds: res.verification?.sms?.resendCooldownSeconds,
-        rememberMe: true,
-        nextRoute: 'MainTabs',
-      });
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        setErrors({
-          notice: err.message,
-        });
-      } else {
-        setErrors({
-          notice: err instanceof Error ? err.message : 'Unable to create account right now.',
+      if (res.signupOtpRequired) {
+        const emailChallenge = res.verification?.email;
+        if (!emailChallenge) {
+          throw new Error('Email verification could not be started. Please try again.');
+        }
+        navigation.navigate('MobileVerification', {
+          target: emailChallenge.target,
+          email: emailChallenge.target,
+          channel: 'email',
+          scope: 'customer',
+          purpose: 'signup',
+          devOtpHint: emailChallenge.devOtpCode,
+          otpLength: emailChallenge.codeLength,
+          resendCooldownSeconds: emailChallenge.resendCooldownSeconds,
+          fullName: trimmedName,
+          phone: `${countryCode.code} ${phone.trim()}`,
+          nextRoute: 'MainTabs',
         });
       }
+    } catch (err) {
+      setErrors({
+        notice: err instanceof Error ? err.message : 'Unable to create account right now.',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -124,7 +130,7 @@ export function SignUpScreen({ navigation }: Props) {
 
   return (
     <ScreenContainer
-      scrollable={false}
+      scrollable
       keyboardAvoiding
       maxWidth={authMaxWidth}
       backgroundColor={COLORS.white}
@@ -162,14 +168,14 @@ export function SignUpScreen({ navigation }: Props) {
           style={styles.heroCompact}
         />
 
-        {/* 2-Step Phone OTP Registration Strip */}
+        {/* Signup details and verification */}
         <View style={styles.stepsStrip}>
           <View style={[styles.stepPill, styles.stepPillActive]}>
             <Text style={styles.stepPillTextActive}>1. Details</Text>
           </View>
           <Ionicons name="chevron-forward" size={11} color={COLORS.textMuted} />
           <View style={styles.stepPill}>
-            <Text style={styles.stepPillText}>2. Mobile OTP</Text>
+            <Text style={styles.stepPillText}>2. Verify Email (if provided)</Text>
           </View>
         </View>
 
@@ -187,7 +193,6 @@ export function SignUpScreen({ navigation }: Props) {
             error={errors.fullName}
           />
 
-          {/* Phone Number with Country Code Selector */}
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>Phone Number</Text>
             <View
@@ -201,70 +206,82 @@ export function SignUpScreen({ navigation }: Props) {
                 onPress={() => setCountryPickerOpen(true)}
                 accessibilityRole="button"
                 accessibilityLabel="Select country code"
-                style={({ pressed }) => [
-                  styles.countryBtn,
-                  pressed && styles.pressed,
-                ]}
+                style={({ pressed }) => [styles.countryBtn, pressed && styles.pressed]}
               >
                 <View style={styles.flagBadge}>
                   <Text style={styles.flagBadgeText}>{countryCode.iso}</Text>
                 </View>
                 <Text style={styles.countryCodeText}>{countryCode.code}</Text>
-                <Ionicons
-                  name="chevron-down"
-                  size={13}
-                  color={COLORS.textMuted}
-                />
+                <Ionicons name="chevron-down" size={13} color={COLORS.textMuted} />
               </Pressable>
-
               <View style={styles.phoneDivider} />
-
               <TextInput
                 value={phone}
                 onChangeText={(text) => {
                   const maxLen = countryCode.code === '+91' ? 10 : 13;
-                  const digitsOnly = text.replace(/\D/g, '').slice(0, maxLen);
-                  setPhone(digitsOnly);
-                  if (errors.phone) setErrors((p) => ({ ...p, phone: null }));
+                  setPhone(text.replace(/\D/g, '').slice(0, maxLen));
+                  if (errors.phone) setErrors((previous) => ({ ...previous, phone: null }));
                 }}
-                placeholder={
-                  countryCode.code === '+91'
-                    ? '10-digit mobile (6–9...)'
-                    : 'Enter mobile number'
-                }
+                placeholder="Enter your phone number"
                 placeholderTextColor={COLORS.textPlaceholder}
                 keyboardType="phone-pad"
                 maxLength={countryCode.code === '+91' ? 10 : 13}
                 onFocus={() => setPhoneFocused(true)}
-                onBlur={() => {
-                  setPhoneFocused(false);
-                  if (phone.trim().length > 0) {
-                    const blurErr = validatePhone(phone, countryCode.code);
-                    if (blurErr) {
-                      setErrors((p) => ({ ...p, phone: blurErr }));
-                    }
-                  }
-                }}
+                onBlur={() => setPhoneFocused(false)}
                 style={styles.phoneInput}
               />
-
-              {isPhoneReady ? (
-                <View style={styles.validChip}>
-                  <Ionicons
-                    name="checkmark-circle"
-                    size={14}
-                    color={COLORS.successGreen}
-                  />
-                  <Text style={styles.validChipText}>Valid</Text>
-                </View>
-              ) : phone.length > 0 && countryCode.code === '+91' ? (
-                <Text style={styles.digitCounter}>{`${phone.length}/10`}</Text>
-              ) : null}
             </View>
             {errors.phone ? (
               <Text style={styles.errorText}>{errors.phone}</Text>
             ) : null}
           </View>
+
+          <TextField
+            compact
+            label="Email Address (Optional)"
+            leftIconName="mail-outline"
+            value={email}
+            onChangeText={(text) => {
+              setEmail(text);
+              if (errors.email) setErrors((previous) => ({ ...previous, email: null }));
+            }}
+            placeholder="Enter your email address (optional)"
+            keyboardType="email-address"
+            autoCapitalize="none"
+            error={errors.email}
+          />
+
+          <TextField
+            compact
+            label="Create Password"
+            leftIconName="lock-closed-outline"
+            value={password}
+            onChangeText={(text) => {
+              setPassword(text);
+              if (errors.password) setErrors((previous) => ({ ...previous, password: null }));
+            }}
+            placeholder="Create your password"
+            autoCapitalize="none"
+            isPassword
+            error={errors.password}
+          />
+
+          <TextField
+            compact
+            label="Confirm Password"
+            leftIconName="lock-closed-outline"
+            value={confirmPassword}
+            onChangeText={(text) => {
+              setConfirmPassword(text);
+              if (errors.confirmPassword) {
+                setErrors((previous) => ({ ...previous, confirmPassword: null }));
+              }
+            }}
+            placeholder="Confirm your password"
+            autoCapitalize="none"
+            isPassword
+            error={errors.confirmPassword}
+          />
 
           {/* Highlighted Terms & Conditions Card */}
           <View>
@@ -308,9 +325,9 @@ export function SignUpScreen({ navigation }: Props) {
 
         <View style={styles.bottomSection}>
         <PrimaryButton
-          label={submitting ? 'Sending OTP...' : 'Sign Up & Send OTP'}
+          label={submitting ? 'Creating Account...' : 'Create Account'}
           onPress={() => {
-            void handleSignUp();
+            void handleSignup();
           }}
           disabled={submitting}
           rightIcon={
@@ -339,12 +356,11 @@ export function SignUpScreen({ navigation }: Props) {
         </View>
 
         <Text style={styles.safetyNote}>
-          Protected with OTP verification & live ride PIN security
+          Email OTP verification applies when an email address is provided.
         </Text>
         </View>
       </View>
 
-      {/* Country Code Picker Modal */}
       <MobileFrameModal
         visible={countryPickerOpen}
         transparent
@@ -355,44 +371,34 @@ export function SignUpScreen({ navigation }: Props) {
           style={styles.modalBackdrop}
           onPress={() => setCountryPickerOpen(false)}
         >
-          <Pressable
-            style={styles.modalSheet}
-            onPress={() => undefined}
-          >
+          <Pressable style={styles.modalSheet} onPress={() => undefined}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Select Country Code</Text>
-              <Pressable
-                onPress={() => setCountryPickerOpen(false)}
-                hitSlop={8}
-                accessibilityLabel="Close"
-              >
+              <Pressable onPress={() => setCountryPickerOpen(false)} hitSlop={8}>
                 <Ionicons name="close" size={20} color={COLORS.textPrimary} />
               </Pressable>
             </View>
-            {COUNTRY_CODES.map((opt) => {
-              const selected = opt.code === countryCode.code;
-              return (
-                <Pressable
-                  key={opt.code}
-                  onPress={() => {
-                    setCountryCode(opt);
-                    setCountryPickerOpen(false);
-                  }}
-                  style={[
-                    styles.countryOptionRow,
-                    selected && styles.countryOptionSelected,
-                  ]}
-                >
-                  <View style={styles.countryOptionLeft}>
-                    <View style={styles.flagBadge}>
-                      <Text style={styles.flagBadgeText}>{opt.iso}</Text>
-                    </View>
-                    <Text style={styles.countryLabel}>{opt.label}</Text>
+            {COUNTRY_CODES.map((option) => (
+              <Pressable
+                key={option.code}
+                onPress={() => {
+                  setCountryCode(option);
+                  setCountryPickerOpen(false);
+                }}
+                style={[
+                  styles.countryOptionRow,
+                  countryCode.code === option.code && styles.countryOptionSelected,
+                ]}
+              >
+                <View style={styles.countryOptionLeft}>
+                  <View style={styles.flagBadge}>
+                    <Text style={styles.flagBadgeText}>{option.iso}</Text>
                   </View>
-                  <Text style={styles.countryDialText}>{opt.code}</Text>
-                </Pressable>
-              );
-            })}
+                  <Text style={styles.countryLabel}>{option.label}</Text>
+                </View>
+                <Text style={styles.countryDialText}>{option.code}</Text>
+              </Pressable>
+            ))}
           </Pressable>
         </Pressable>
       </MobileFrameModal>
@@ -579,6 +585,31 @@ const styles = StyleSheet.create({
   },
   fieldGroup: {
     width: '100%',
+  },
+  otpSection: {
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.xs,
+  },
+  emailOtpButton: {
+    minHeight: 40,
+    borderRadius: 11,
+  },
+  otpResendText: {
+    alignSelf: 'center',
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12,
+    color: COLORS.brandGoldText,
+  },
+  verifiedText: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 12,
+    color: COLORS.successGreen,
+  },
+  devOtpText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 11,
+    color: COLORS.textMuted,
+    textAlign: 'center',
   },
   fieldLabel: {
     fontFamily: FONT_FAMILIES.poppinsMedium,

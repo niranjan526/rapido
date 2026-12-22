@@ -16,7 +16,9 @@ export type AuthStackParamList = {
   RiderVehicleDetails: undefined;
   RiderVerificationStatus: undefined;
   MobileVerification: {
-    phone: string;
+    phone?: string;
+    target?: string;
+    channel?: 'sms' | 'email';
     email?: string;
     fullName?: string;
     scope?: 'customer' | 'captain';
