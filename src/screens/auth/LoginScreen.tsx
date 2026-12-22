@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -54,7 +54,16 @@ export function LoginScreen({ navigation, route }: Props) {
     identifier?: string | null;
     password?: string | null;
     notice?: string | null;
-  }>({});
+  }>(() => (route.params?.notice ? { notice: route.params.notice } : {}));
+
+  useEffect(() => {
+    if (route.params?.role) {
+      setRole(route.params.role === 'captain' ? 'captain' : 'customer');
+    }
+    if (route.params?.notice) {
+      setErrors((prev) => ({ ...prev, notice: route.params?.notice ?? null }));
+    }
+  }, [route.params?.role, route.params?.notice]);
 
   const handleLogin = async () => {
     if (submitting) return;
@@ -284,14 +293,19 @@ export function LoginScreen({ navigation, route }: Props) {
               <Text style={styles.rememberText}>Remember me</Text>
             </Pressable>
 
-            {role === 'captain' ? (
-              <Pressable
-                onPress={() => navigation.navigate('ResetPassword', { role })}
-                hitSlop={8}
-              >
-                <Text style={styles.forgotText}>Forgot Password?</Text>
-              </Pressable>
-            ) : null}
+            <Pressable
+              onPress={() =>
+                navigation.navigate('ResetPassword', {
+                  role,
+                  identifier: identifier.trim() || undefined,
+                })
+              }
+              hitSlop={8}
+              accessibilityRole="button"
+              testID="login-forgot-password-btn"
+            >
+              <Text style={styles.forgotText}>Forgot Password?</Text>
+            </Pressable>
           </View>
 
           <PrimaryButton
