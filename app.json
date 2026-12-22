@@ -2,12 +2,17 @@
   "expo": {
     "name": "Ultra Rapido",
     "slug": "ultra-rapido",
-    "scheme": "ultrarapido",
+    "scheme": [
+      "ultrarapido",
+      "com.ultrarapido.app",
+      "com.ultrarapido.customer"
+    ],
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
+      "bundleIdentifier": "com.ultrarapido.app",
       "supportsTablet": true,
       "usesAppleSignIn": true
     },

@@ -20,9 +20,10 @@ model User {
   countryCode     String   @default("+91") @map("country_code")
   phone           String?  @unique
   passwordHash    String?  @map("password_hash")
-  authProvider    String   @default("local") @map("auth_provider") // 'local' | 'google' | 'apple'
+  authProvider    String   @default("local") @map("auth_provider") // 'local' | 'google' | 'apple' | 'firebase'
   googleId        String?  @unique @map("google_id")
   appleId         String?  @unique @map("apple_id")
+  firebaseUid     String?  @unique @map("firebase_uid")
   role            String   @default("captain") // 'customer' | 'captain' | 'admin'
   isPhoneVerified Boolean  @default(false) @map("is_phone_verified")
   isEmailVerified Boolean  @default(false) @map("is_email_verified")

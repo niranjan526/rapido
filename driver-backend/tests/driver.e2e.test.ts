@@ -245,6 +245,7 @@ describe('Ultra Rapido Production Driver Backend E2E Suite', () => {
       JSON.stringify({
         sub: 'apple-cap-992',
         iss: 'https://appleid.apple.com',
+        aud: 'com.ultrarapido.app',
         email: 'neha.apple@ultrarapido.in',
         email_verified: true,
         exp: Math.floor(Date.now() / 1000) + 3600,
@@ -266,6 +267,7 @@ describe('Ultra Rapido Production Driver Backend E2E Suite', () => {
       JSON.stringify({
         sub: 'apple-cap-992',
         iss: 'https://appleid.apple.com',
+        aud: 'com.ultrarapido.app',
         exp: Math.floor(Date.now() / 1000) + 3600,
       })
     ).toString('base64url');
@@ -275,6 +277,123 @@ describe('Ultra Rapido Production Driver Backend E2E Suite', () => {
     expect(appleRepeat.status).toBe(200);
     expect(appleRepeat.body.isNewUser).toBe(false);
     expect(appleRepeat.body.user.id).toBe(appleSignup.body.user.id);
+  });
+
+  it('verifies Firebase Phone OTP for signup, rejects mismatched phone numbers, and signs in via Firebase OAuth', async () => {
+    const signup = await request(httpServer).post('/api/driver/auth/register').send({
+      firstName: 'Kiran',
+      lastName: 'Reddy',
+      dob: '10/08/1996',
+      email: 'kiran.firebase@ultrarapido.in',
+      countryCode: '+91',
+      phone: '9876543218',
+      password: 'Password@123',
+      city: 'Hyderabad',
+    });
+    expect(signup.status).toBe(201);
+    const emailCode = signup.body.otpVerifications.email.devOtpCode;
+
+    // Phone mismatch is rejected
+    const mismatch = await request(httpServer)
+      .post('/api/driver/auth/firebase/phone/verify')
+      .send({
+        firebaseIdToken: 'dev-firebase:fb-cap-phone-1|phone=+919999999999',
+        phone: '9876543218',
+        email: 'kiran.firebase@ultrarapido.in',
+      });
+    expect(mismatch.status).toBe(400);
+
+    // Matching Firebase phone ID token marks phone verified + email OTP completes signup verification
+    const fbPhone = await request(httpServer)
+      .post('/api/driver/auth/firebase/phone/verify')
+      .send({
+        firebaseIdToken: 'dev-firebase:fb-cap-phone-1|phone=+919876543218',
+        phone: '9876543218',
+        email: 'kiran.firebase@ultrarapido.in',
+      });
+    expect(fbPhone.status).toBe(200);
+    expect(fbPhone.body.verified).toBe(true);
+    expect(fbPhone.body.provider).toBe('firebase');
+    expect(fbPhone.body.firebaseUid).toBe('fb-cap-phone-1');
+    expect(fbPhone.body.verificationStatus.isPhoneVerified).toBe(true);
+
+    const emailVerify = await request(httpServer)
+      .post('/api/driver/auth/verify-otp')
+      .send({
+        target: 'kiran.firebase@ultrarapido.in',
+        code: emailCode,
+        channel: 'email',
+        purpose: 'signup',
+      });
+    expect(emailVerify.status).toBe(200);
+    expect(emailVerify.body.verificationStatus.signupCompleted).toBe(true);
+
+    const login = await request(httpServer).post('/api/driver/auth/login').send({
+      identifier: '9876543218',
+      password: 'Password@123',
+      rememberMe: true,
+    });
+    expect(login.status).toBe(200);
+    expect(login.body.accessToken).toBeTruthy();
+
+    // New Captain sign-up via Firebase OAuth + repeat sign-in
+    const fbOAuthSignup = await request(httpServer)
+      .post('/api/driver/auth/firebase/oauth')
+      .send({
+        firebaseIdToken: 'dev-firebase:fb-cap-oauth-2|email=surya.firebase@ultrarapido.in',
+        fullName: 'Surya Teja',
+      });
+    expect(fbOAuthSignup.status).toBe(201);
+    expect(fbOAuthSignup.body.isNewUser).toBe(true);
+    expect(fbOAuthSignup.body.user.authProvider).toBe('firebase');
+
+    const fbOAuthRepeat = await request(httpServer)
+      .post('/api/driver/auth/firebase/oauth')
+      .send({
+        firebaseIdToken: 'dev-firebase:fb-cap-oauth-2|email=surya.firebase@ultrarapido.in',
+      });
+    expect(fbOAuthRepeat.status).toBe(200);
+    expect(fbOAuthRepeat.body.isNewUser).toBe(false);
+    expect(fbOAuthRepeat.body.user.id).toBe(fbOAuthSignup.body.user.id);
+
+    // Passwordless Captain Phone OTP login issues JWT tokens + driver session
+    const otpLoginReq = await request(httpServer)
+      .post('/api/driver/auth/send-otp')
+      .send({
+        target: '9876543218',
+        channel: 'sms',
+        purpose: 'login',
+      });
+    expect(otpLoginReq.status).toBe(200);
+    expect(otpLoginReq.body.devOtpCode).toMatch(/^\d{4}$/);
+
+    const otpLoginVerify = await request(httpServer)
+      .post('/api/driver/auth/verify-otp')
+      .send({
+        target: '9876543218',
+        code: otpLoginReq.body.devOtpCode,
+        channel: 'sms',
+        purpose: 'login',
+      });
+    expect(otpLoginVerify.status).toBe(200);
+    expect(otpLoginVerify.body.verified).toBe(true);
+    expect(otpLoginVerify.body.accessToken).toBeTruthy();
+    expect(otpLoginVerify.body.user.role).toBe('captain');
+
+    const otpProfileCheck = await request(httpServer)
+      .get('/api/driver/profile')
+      .set('Authorization', `Bearer ${otpLoginVerify.body.accessToken}`);
+    expect(otpProfileCheck.status).toBe(200);
+
+    // Unknown Captain phone OTP login returns 404
+    const missingCapOtp = await request(httpServer)
+      .post('/api/driver/auth/send-otp')
+      .send({
+        target: '9988776611',
+        channel: 'sms',
+        purpose: 'login',
+      });
+    expect(missingCapOtp.status).toBe(404);
   });
 
   it('handles Driver profile, KYC uploads, vehicle registration, Admin verification & availability toggling', async () => {

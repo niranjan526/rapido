@@ -157,7 +157,10 @@ export async function verifyOAuthIdToken(input: {
     throw new AppError(401, 'INVALID_OAUTH_AUDIENCE', `Invalid ${provider} token audience`);
   }
 
-  const requireJwksVerification = !allowDevTokens || allowedAudiences.length > 0;
+  const skipTestDevsigJwks =
+    env.NODE_ENV === 'test' && allowDevTokens && signaturePart === 'devsig';
+  const requireJwksVerification =
+    !skipTestDevsigJwks && (!allowDevTokens || allowedAudiences.length > 0);
   if (requireJwksVerification) {
     const jwksUrl =
       provider === 'google'

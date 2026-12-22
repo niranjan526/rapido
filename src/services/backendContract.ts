@@ -3,7 +3,13 @@ import {
   DRIVER_API_BASE_URL,
   IS_DRIVER_API_CONFIGURED,
 } from '@/config/api';
-import { normalizeDigitsPhone } from '@/services/authApi';
+import { authApi, normalizeDigitsPhone } from '@/services/authApi';
+import {
+  confirmFirebasePhoneOtp,
+  hasPendingFirebasePhoneConfirmation,
+  isFirebasePhoneAuthWebAvailable,
+  sendFirebasePhoneOtp,
+} from '@/services/firebasePhoneAuth';
 import type {
   ActivePass,
   BookingType,
@@ -1545,6 +1551,7 @@ export interface SendRiderSignupOtpResult {
   expiresInSeconds?: number;
   verificationToken?: string;
   devOtpCode?: string;
+  otpLength?: 4 | 6;
 }
 
 export interface VerifyRiderSignupOtpResult {
@@ -1589,6 +1596,19 @@ export const riderSignupOtpService: RiderSignupOtpBackendContract = {
     const backendChannel = channel === 'phone' ? 'sms' : 'email';
     const target = normalizeRiderOtpTarget(channel, destination);
 
+    if (channel === 'phone' && isFirebasePhoneAuthWebAvailable()) {
+      const fbRes = await sendFirebasePhoneOtp(destination);
+      if (fbRes.sent) {
+        return {
+          sent: true,
+          status: 'sent',
+          message: `6-digit SMS OTP sent via Firebase to ${fbRes.e164Phone}.`,
+          resendCooldownSeconds: 30,
+          otpLength: 6,
+        };
+      }
+    }
+
     try {
       const response = await fetch(`${DRIVER_API_BASE_URL}/auth/send-otp`, {
         method: 'POST',
@@ -1622,6 +1642,7 @@ export const riderSignupOtpService: RiderSignupOtpBackendContract = {
           expiresInSeconds: data.expiresInSeconds,
           verificationToken: data.verificationToken,
           devOtpCode: data.devOtpCode,
+          otpLength: 4,
         };
       }
 
@@ -1674,12 +1695,43 @@ export const riderSignupOtpService: RiderSignupOtpBackendContract = {
     otp,
   }): Promise<VerifyRiderSignupOtpResult> {
     const cleanedOtp = otp.replace(/\D/g, '');
-    if (!/^\d{4}$/.test(cleanedOtp)) {
+    const isFirebasePending =
+      channel === 'phone' && hasPendingFirebasePhoneConfirmation(destination);
+    const expectedDigits = isFirebasePending ? 6 : 4;
+
+    if (cleanedOtp.length !== expectedDigits) {
       return {
         verified: false,
         status: 'incorrect',
-        message: 'Enter the 4-digit verification code.',
+        message: `Enter the ${expectedDigits}-digit verification code.`,
       };
+    }
+
+    if (isFirebasePending) {
+      try {
+        const confirmed = await confirmFirebasePhoneOtp(destination, cleanedOtp);
+        await authApi.verifyFirebasePhoneOtp({
+          scope: 'captain',
+          firebaseIdToken: confirmed.firebaseIdToken,
+          phone: normalizeDigitsPhone('+91', destination),
+          purpose: 'signup',
+        });
+        return {
+          verified: true,
+          status: 'verified',
+          message: 'Mobile number verified via Firebase.',
+          verifiedAtIso: new Date().toISOString(),
+        };
+      } catch (err) {
+        return {
+          verified: false,
+          status: 'incorrect',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Incorrect Firebase SMS code. Please try again.',
+        };
+      }
     }
 
     const backendChannel = channel === 'phone' ? 'sms' : 'email';

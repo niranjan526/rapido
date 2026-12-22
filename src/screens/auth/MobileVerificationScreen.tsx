@@ -24,7 +24,8 @@ function maskEmail(email: string): string {
 }
 
 /**
- * Mobile OTP verification screen matching Figma `c-mobile verification` (`119:299`).
+ * Shared Mobile SMS & Email OTP verification screen matching Figma
+ * `c-mobile verification` (`119:299`) & `c-mail verification`.
  */
 export function MobileVerificationScreen({ navigation, route }: Props) {
   const {
@@ -37,17 +38,23 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
     purpose = 'signup',
     devOtpHint: initialHint,
     otpLength: initialOtpLength,
+    notice: initialNotice,
     resendCooldownSeconds = 30,
     rememberMe,
   } = route.params;
-  const target = targetParam ?? phone ?? '';
   const isEmailOtp = channel === 'email';
+  const target = targetParam ?? phone ?? '';
   const { completeCustomerSignUp, pendingCustomerSignUp, resendAuthOtp, verifyAuthOtp } =
     useAppState();
   const [devOtpHint, setDevOtpHint] = useState<string | undefined>(
-    initialHint ?? pendingCustomerSignUp?.devSmsOtp
+    initialHint ?? (isEmailOtp ? undefined : pendingCustomerSignUp?.devSmsOtp)
   );
-  const [otpLength, setOtpLength] = useState<number>(initialOtpLength ?? 4);
+  const [otpLength, setOtpLength] = useState<number>(
+    initialOtpLength ?? (!isEmailOtp ? pendingCustomerSignUp?.smsOtpLength : undefined) ?? 4
+  );
+  const [notice, setNotice] = useState<string | undefined>(
+    initialNotice ?? (!isEmailOtp ? pendingCustomerSignUp?.smsNotice : undefined)
+  );
 
   return (
     <VerificationCodeView
@@ -60,6 +67,7 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
       otpLength={otpLength}
       initialCooldownSeconds={resendCooldownSeconds}
       devOtpHint={devOtpHint}
+      notice={notice}
       onBackPress={() => navigation.goBack()}
       onResend={async () => {
         const res = await resendAuthOtp({
@@ -68,19 +76,25 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
           channel,
           purpose,
         });
-        if (res.devOtpCode) {
-          setDevOtpHint(res.devOtpCode);
+        const nextLen = res.codeLength ?? res.otpLength;
+        if (nextLen) {
+          setOtpLength(nextLen);
         }
-        if (res.codeLength) {
-          setOtpLength(res.codeLength);
+        if (res.notice !== undefined) {
+          setNotice(res.notice);
+        }
+        if (res.devOtpCode !== undefined) {
+          setDevOtpHint(res.devOtpCode);
+        } else if (nextLen === 6) {
+          setDevOtpHint(undefined);
         }
         return {
-          otpLength: res.codeLength,
+          otpLength: nextLen,
           resendCooldownSeconds: res.resendCooldownSeconds,
         };
       }}
       onVerified={async (code) => {
-        await verifyAuthOtp({
+        const result = await verifyAuthOtp({
           scope,
           target,
           code,
@@ -97,9 +111,10 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
           navigation.navigate('Login', { role: scope });
           return;
         }
+        if (purpose === 'login' || result.authenticated) {
+          return;
+        }
         if (scope === 'customer') {
-          // verifyAuthOtp already sets authenticated session when backend returns tokens;
-          // completeCustomerSignUp is a safe no-op fallback only if no tokens were returned.
           return;
         }
         await completeCustomerSignUp({ fullName, phone: phone ?? target });

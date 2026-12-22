@@ -31,7 +31,8 @@ const ROLE_OPTIONS = [
 ] as const;
 
 /**
- * Customer login screen matching Figma `layout0.1` (`90:68`) & `layout0.2` (`91:133`).
+ * Customer & Captain login screen matching Figma `layout0.1` (`90:68`) & `layout0.2` (`91:133`).
+ * Supports Password login, Google OAuth, and iOS Apple Sign-In.
  */
 export function LoginScreen({ navigation, route }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
@@ -43,8 +44,15 @@ export function LoginScreen({ navigation, route }: Props) {
     signInWithOAuth,
   } = useAppState();
   const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
+
+  const routeRole = route.params?.role;
+  const routeNotice = route.params?.notice;
+  const [prevRouteParams, setPrevRouteParams] = useState<{
+    role?: 'customer' | 'captain';
+    notice?: string;
+  }>({ role: routeRole, notice: routeNotice });
   const [role, setRole] = useState<RoleMode>(
-    route.params?.role === 'captain' ? 'captain' : 'customer'
+    routeRole === 'captain' ? 'captain' : 'customer'
   );
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -54,7 +62,17 @@ export function LoginScreen({ navigation, route }: Props) {
     identifier?: string | null;
     password?: string | null;
     notice?: string | null;
-  }>({});
+  }>(() => (routeNotice ? { notice: routeNotice } : {}));
+
+  if (prevRouteParams.role !== routeRole || prevRouteParams.notice !== routeNotice) {
+    setPrevRouteParams({ role: routeRole, notice: routeNotice });
+    if (routeRole) {
+      setRole(routeRole === 'captain' ? 'captain' : 'customer');
+    }
+    if (routeNotice) {
+      setErrors((prev) => ({ ...prev, notice: routeNotice }));
+    }
+  }
 
   const handleLogin = async () => {
     if (submitting) return;
@@ -86,16 +104,52 @@ export function LoginScreen({ navigation, route }: Props) {
         });
       }
     } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        (err.code === 'EMAIL_NOT_VERIFIED' ||
+          err.code === 'SIGNUP_EMAIL_VERIFICATION_REQUIRED')
+      ) {
+        const pendingEmail =
+          typeof err.details?.email === 'string' ? err.details.email : '';
+        if (pendingEmail) {
+          const otp = await resendAuthOtp({
+            scope: 'customer',
+            target: pendingEmail,
+            channel: 'email',
+            purpose: 'signup',
+          }).catch(() => ({
+            devOtpCode: undefined,
+            codeLength: undefined,
+            resendCooldownSeconds: undefined,
+          }));
+          navigation.navigate('MobileVerification', {
+            target: pendingEmail,
+            email: pendingEmail,
+            channel: 'email',
+            scope: 'customer',
+            purpose: 'signup',
+            devOtpHint: otp.devOtpCode,
+            otpLength: otp.codeLength,
+            resendCooldownSeconds: otp.resendCooldownSeconds,
+            rememberMe,
+            nextRoute: 'MainTabs',
+          });
+          return;
+        }
+      }
+
       if (err instanceof ApiRequestError && err.code === 'SIGNUP_OTP_VERIFICATION_REQUIRED') {
         const pendingChannels = Array.isArray(err.details?.pendingChannels)
           ? (err.details.pendingChannels as ('sms' | 'email')[])
           : [];
         const pendingPhone =
           typeof err.details?.phone === 'string' ? err.details.phone : '';
+        const pendingEmail =
+          typeof err.details?.email === 'string' ? err.details.email : '';
 
         if (pendingChannels.includes('sms') && pendingPhone) {
           const otp = await resendAuthOtp({
-            scope: 'captain',
+            scope: role,
             target: pendingPhone,
             channel: 'sms',
             purpose: 'signup',
@@ -106,7 +160,36 @@ export function LoginScreen({ navigation, route }: Props) {
           }));
           navigation.navigate('MobileVerification', {
             phone: pendingPhone,
-            scope: 'captain',
+            target: pendingPhone,
+            channel: 'sms',
+            email: pendingEmail || undefined,
+            scope: role,
+            purpose: 'signup',
+            devOtpHint: otp.devOtpCode,
+            otpLength: otp.codeLength,
+            resendCooldownSeconds: otp.resendCooldownSeconds,
+            nextRoute: 'Login',
+          });
+          return;
+        }
+
+        if (pendingChannels.includes('email') && pendingEmail) {
+          const otp = await resendAuthOtp({
+            scope: role,
+            target: pendingEmail,
+            channel: 'email',
+            purpose: 'signup',
+          }).catch(() => ({
+            devOtpCode: undefined,
+            codeLength: undefined,
+            resendCooldownSeconds: undefined,
+          }));
+          navigation.navigate('MobileVerification', {
+            target: pendingEmail,
+            email: pendingEmail,
+            phone: pendingPhone || undefined,
+            channel: 'email',
+            scope: role,
             purpose: 'signup',
             devOtpHint: otp.devOtpCode,
             otpLength: otp.codeLength,
@@ -138,6 +221,7 @@ export function LoginScreen({ navigation, route }: Props) {
         provider: cred.provider,
         role,
         idToken: cred.idToken,
+        firebaseIdToken: cred.firebaseIdToken,
         authorizationCode: cred.authorizationCode,
         email: cred.email,
         fullName: cred.fullName,
@@ -285,8 +369,15 @@ export function LoginScreen({ navigation, route }: Props) {
             </Pressable>
 
             <Pressable
-              onPress={() => navigation.navigate('ResetPassword', { role })}
+              onPress={() =>
+                navigation.navigate('ResetPassword', {
+                  role,
+                  identifier: identifier.trim() || undefined,
+                })
+              }
               hitSlop={8}
+              accessibilityRole="button"
+              testID="login-forgot-password-btn"
             >
               <Text style={styles.forgotText}>Forgot Password?</Text>
             </Pressable>
@@ -319,6 +410,9 @@ export function LoginScreen({ navigation, route }: Props) {
                 void handleSocialLogin('google');
               }}
               disabled={submitting}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
+              testID="login-google-btn"
               style={({ pressed }) => [
                 styles.socialGoogle,
                 pressed && styles.pressed,
@@ -332,6 +426,9 @@ export function LoginScreen({ navigation, route }: Props) {
                 void handleSocialLogin('apple');
               }}
               disabled={submitting}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Apple"
+              testID="login-apple-btn"
               style={({ pressed }) => [
                 styles.socialApple,
                 pressed && styles.pressed,
@@ -363,7 +460,6 @@ export function LoginScreen({ navigation, route }: Props) {
           </View>
         </View>
       </View>
-
     </ScreenContainer>
   );
 }

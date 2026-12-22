@@ -19,12 +19,20 @@ export async function startPrismaTestDatabase(port = 54341): Promise<TestDbHandl
   const db = new PGlite();
   await db.waitReady;
 
-  const migrationPath = path.resolve(
-    __dirname,
-    '../prisma/migrations/0001_init/migration.sql'
-  );
-  const rawSql = fs.readFileSync(migrationPath, 'utf8').replace(/^\uFEFF/, '');
-  await db.exec(rawSql);
+  const migrationsRoot = path.resolve(__dirname, '../prisma/migrations');
+  const migrationDirs = fs
+    .readdirSync(migrationsRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
+  for (const dir of migrationDirs) {
+    const migrationPath = path.join(migrationsRoot, dir, 'migration.sql');
+    if (fs.existsSync(migrationPath)) {
+      const rawSql = fs.readFileSync(migrationPath, 'utf8').replace(/^\uFEFF/, '');
+      await db.exec(rawSql);
+    }
+  }
 
   const socketServer = new PGLiteSocketServer({
     db,

@@ -24,13 +24,15 @@ export function ResetPasswordScreen({ navigation, route }: Props) {
   const { authMaxWidth, horizontalPadding, isShortScreen } =
     useResponsiveLayout();
   const scope = route.params?.role ?? 'customer';
-  const [target, setTarget] = useState('');
+  const initialIdentifier = route.params?.identifier?.trim() ?? '';
+  const [target, setTarget] = useState(initialIdentifier);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async () => {
     if (submitting) return;
-    const validationError = validatePhoneOrEmail(target);
+    const trimmedTarget = target.trim();
+    const validationError = validatePhoneOrEmail(trimmedTarget);
     if (validationError) {
       setError(validationError);
       return;
@@ -38,7 +40,9 @@ export function ResetPasswordScreen({ navigation, route }: Props) {
     setError(null);
     setSubmitting(true);
     try {
-      const cleanTarget = target.trim();
+      const cleanTarget = trimmedTarget.includes('@')
+        ? trimmedTarget.toLowerCase()
+        : trimmedTarget.replace(/[\s-]/g, '');
       const res = await authApi.requestPasswordReset({
         scope,
         target: cleanTarget,
@@ -89,9 +93,7 @@ export function ResetPasswordScreen({ navigation, route }: Props) {
         >
           <Text style={styles.heading}>Forgot Password</Text>
           <Text style={styles.description}>
-            {
-              "Enter your email address or phone number and we'll send you a link to reset your password."
-            }
+            {"Enter your registered email address or phone number and we'll send you an OTP code to reset your password."}
           </Text>
         </View>
 
@@ -110,7 +112,7 @@ export function ResetPasswordScreen({ navigation, route }: Props) {
           />
 
           <PrimaryButton
-            label={submitting ? 'Sending...' : 'Send Reset Link'}
+            label={submitting ? 'Sending...' : 'Send Reset OTP'}
             onPress={() => {
               void handleSubmit();
             }}
@@ -121,7 +123,7 @@ export function ResetPasswordScreen({ navigation, route }: Props) {
         </View>
 
         <Pressable
-          onPress={() => navigation.navigate('Login')}
+          onPress={() => navigation.navigate('Login', { role: scope })}
           hitSlop={8}
           style={styles.backLoginWrap}
         >

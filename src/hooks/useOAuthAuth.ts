@@ -1,6 +1,8 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
+import * as AuthSession from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
+import { GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import { useCallback, useRef } from 'react';
 import { Platform } from 'react-native';
 
@@ -9,12 +11,14 @@ import {
   GOOGLE_OAUTH_CONFIG,
   hasGoogleOAuthClientId,
 } from '@/config/api';
+import { getFirebaseAuth, isFirebaseConfigured } from '@/config/firebase';
 
 WebBrowser.maybeCompleteAuthSession();
 
 export interface OAuthCredentialResult {
   provider: 'google' | 'apple';
   idToken: string;
+  firebaseIdToken?: string;
   authorizationCode?: string;
   email?: string;
   fullName?: string;
@@ -23,15 +27,14 @@ export interface OAuthCredentialResult {
 }
 
 /**
- * Shared Google & Apple OAuth hook compatible with Expo SDK 58.
- * Uses real OIDC/native flows when client IDs / iOS Apple Sign-In are available,
- * and falls back cleanly to dev OAuth tokens only when configured for development testing.
+ * Shared Google & Apple OAuth hook compatible with Expo SDK 58 and Firebase Auth.
  */
 export function useOAuthAuth() {
   const isGoogleConfigured = hasGoogleOAuthClientId();
   const inFlightRef = useRef(false);
 
   const [request, , promptGoogleAsync] = Google.useIdTokenAuthRequest({
+    shouldAutoExchangeCode: false,
     webClientId:
       GOOGLE_OAUTH_CONFIG.webClientId || 'unconfigured-web.apps.googleusercontent.com',
     iosClientId:
@@ -49,6 +52,42 @@ export function useOAuthAuth() {
       if (inFlightRef.current) return null;
       inFlightRef.current = true;
       try {
+        if (Platform.OS === 'web' && isFirebaseConfigured()) {
+          const auth = getFirebaseAuth();
+          if (auth) {
+            try {
+              const provider = new GoogleAuthProvider();
+              const result = await signInWithPopup(auth, provider);
+              const firebaseIdToken = await result.user.getIdToken();
+              const displayName = result.user.displayName ?? undefined;
+              const email = result.user.email ?? undefined;
+              await signOut(auth).catch(() => undefined);
+              return {
+                provider: 'google',
+                idToken: firebaseIdToken,
+                firebaseIdToken,
+                email,
+                fullName: displayName,
+              };
+            } catch (err: unknown) {
+              const code =
+                typeof err === 'object' && err !== null && 'code' in err
+                  ? String((err as { code?: unknown }).code)
+                  : '';
+              if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+                return null;
+              }
+              if (code === 'auth/unauthorized-domain' || code === 'auth/operation-not-allowed') {
+                throw err;
+              }
+              // If popup blocked on web or offline, fall through to AuthSession / dev fallback
+              if (!isGoogleConfigured && !ALLOW_DEV_OAUTH_FALLBACK) {
+                throw err;
+              }
+            }
+          }
+        }
+
         if (!isGoogleConfigured) {
           if (!ALLOW_DEV_OAUTH_FALLBACK) {
             throw new Error(
@@ -75,8 +114,27 @@ export function useOAuthAuth() {
           throw new Error('Google Sign-In did not complete. Please try again.');
         }
 
-        const idToken =
+        let idToken =
           result.params?.id_token || result.authentication?.idToken;
+        if (!idToken && result.params?.code && request.codeVerifier) {
+          const nativeClientId = Platform.select({
+            ios: GOOGLE_OAUTH_CONFIG.iosClientId || GOOGLE_OAUTH_CONFIG.webClientId,
+            android: GOOGLE_OAUTH_CONFIG.androidClientId || GOOGLE_OAUTH_CONFIG.webClientId,
+            default: GOOGLE_OAUTH_CONFIG.webClientId,
+          });
+          if (nativeClientId) {
+            const exchanged = await AuthSession.exchangeCodeAsync(
+              {
+                clientId: nativeClientId,
+                code: result.params.code,
+                redirectUri: request.redirectUri,
+                extraParams: { code_verifier: request.codeVerifier },
+              },
+              Google.discovery
+            );
+            idToken = exchanged.idToken ?? undefined;
+          }
+        }
         if (!idToken) {
           throw new Error('Google Sign-In succeeded but no ID token was returned.');
         }

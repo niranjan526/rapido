@@ -1,8 +1,11 @@
 import { Router } from 'express';
-import { authenticate } from '../../middlewares/auth.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import {
+  appleOAuthSchema,
+  firebaseOAuthSchema,
+  firebasePhoneVerifySchema,
+  googleOAuthSchema,
   loginSchema,
   otpStatusQuerySchema,
   passwordResetConfirmSchema,
@@ -10,12 +13,12 @@ import {
   refreshTokenSchema,
   registerSchema,
   sendOtpSchema,
-  signupVerifyOtpSchema,
   signupEmailUpdateSchema,
+  signupVerifyOtpSchema,
+  unifiedOAuthSchema,
   verifyOtpSchema,
 } from './auth.schemas.js';
 import * as authService from './auth.service.js';
-import { BadRequestError } from '../../utils/errors.js';
 
 export const authRouter = Router();
 
@@ -32,16 +35,9 @@ authRouter.post(
   '/login',
   validateBody(loginSchema),
   asyncHandler(async (req, res) => {
-    const identifier = req.body.identifier ?? req.body.phone;
-    if (!identifier) {
-      throw new BadRequestError('Email or phone number is required.');
-    }
-    if (!req.body.password) {
-      throw new BadRequestError('Password is required for login.');
-    }
-
     const result = await authService.loginUser({
-      identifier,
+      identifier: req.body.identifier ?? req.body.phone,
+      phone: req.body.phone,
       password: req.body.password,
       role: req.body.role,
     });
@@ -103,6 +99,52 @@ authRouter.post(
       req.body.email
     );
     res.json(result);
+  })
+);
+
+authRouter.post(
+  '/firebase/phone/verify',
+  validateBody(firebasePhoneVerifySchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.verifyFirebasePhoneOtp(req.body);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/firebase/oauth',
+  validateBody(firebaseOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.firebaseOAuthSignIn(req.body);
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
+  '/google',
+  validateBody(googleOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.oauthSignInOrSignUp('google', req.body);
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
+  '/apple',
+  validateBody(appleOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.oauthSignInOrSignUp('apple', req.body);
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  })
+);
+
+authRouter.post(
+  '/oauth',
+  validateBody(unifiedOAuthSchema),
+  asyncHandler(async (req, res) => {
+    const { provider, ...rest } = req.body;
+    const result = await authService.oauthSignInOrSignUp(provider, rest);
+    res.status(result.isNewUser ? 201 : 200).json(result);
   })
 );
 
