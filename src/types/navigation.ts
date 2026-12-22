@@ -25,6 +25,7 @@ export type AuthStackParamList = {
     purpose?: 'signup' | 'login' | 'reset';
     devOtpHint?: string;
     otpLength?: number;
+    notice?: string;
     resendCooldownSeconds?: number;
     rememberMe?: boolean;
     nextRoute?: 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';

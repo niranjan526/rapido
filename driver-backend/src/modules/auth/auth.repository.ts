@@ -78,6 +78,13 @@ export const authRepository = {
     });
   },
 
+  findUserByFirebaseUid(firebaseUid: string) {
+    return getPrisma().user.findUnique({
+      where: { firebaseUid },
+      include: { driver: true },
+    });
+  },
+
   findLatestOtp(target: string, channel: string, purpose: string) {
     const normalized = normalizeAuthIdentifier(target);
     return getPrisma().otpVerification.findFirst({

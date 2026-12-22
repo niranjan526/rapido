@@ -25,23 +25,14 @@ export function ResetPasswordScreen({ navigation, route }: Props) {
     useResponsiveLayout();
   const scope = route.params?.role ?? 'customer';
   const initialIdentifier = route.params?.identifier?.trim() ?? '';
-  const [target, setTarget] = useState(() =>
-    scope === 'customer' && initialIdentifier.includes('@') ? '' : initialIdentifier
-  );
+  const [target, setTarget] = useState(initialIdentifier);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async () => {
     if (submitting) return;
     const trimmedTarget = target.trim();
-    const validationError =
-      scope === 'customer'
-        ? !trimmedTarget
-          ? 'Phone number is required.'
-          : trimmedTarget.includes('@')
-            ? 'Enter your registered phone number to reset your password.'
-            : validatePhoneOrEmail(trimmedTarget)
-        : validatePhoneOrEmail(trimmedTarget);
+    const validationError = validatePhoneOrEmail(trimmedTarget);
     if (validationError) {
       setError(validationError);
       return;
@@ -102,9 +93,7 @@ export function ResetPasswordScreen({ navigation, route }: Props) {
         >
           <Text style={styles.heading}>Forgot Password</Text>
           <Text style={styles.description}>
-            {scope === 'customer'
-              ? "Enter your registered phone number and we'll send you an OTP code to reset your password."
-              : "Enter your email address or phone number and we'll send you a code to reset your password."}
+            {"Enter your registered email address or phone number and we'll send you an OTP code to reset your password."}
           </Text>
         </View>
 
@@ -115,23 +104,15 @@ export function ResetPasswordScreen({ navigation, route }: Props) {
               setTarget(text);
               if (error) setError(null);
             }}
-            placeholder={
-              scope === 'customer' ? 'Phone Number' : 'Email or Phone Number'
-            }
-            leftIconName={scope === 'customer' ? 'call-outline' : 'mail-outline'}
-            keyboardType={scope === 'customer' ? 'phone-pad' : 'email-address'}
+            placeholder="Email or Phone Number"
+            leftIconName="mail-outline"
+            keyboardType="email-address"
             autoCapitalize="none"
             error={error}
           />
 
           <PrimaryButton
-            label={
-              submitting
-                ? 'Sending...'
-                : scope === 'customer'
-                  ? 'Send Reset OTP'
-                  : 'Send Reset Link'
-            }
+            label={submitting ? 'Sending...' : 'Send Reset OTP'}
             onPress={() => {
               void handleSubmit();
             }}

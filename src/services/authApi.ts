@@ -71,7 +71,7 @@ export interface AuthSessionResponse {
   otpVerification?: OtpChallengeDto;
   otpVerifications?: {
     sms: OtpChallengeDto;
-    email: OtpChallengeDto;
+    email?: OtpChallengeDto;
   };
   isNewUser?: boolean;
   provider?: 'google' | 'apple';
@@ -265,7 +265,7 @@ export const authApi = {
   async login(payload: {
     scope: AuthScope;
     identifier: string;
-    password: string;
+    password?: string;
     rememberMe?: boolean;
   }): Promise<AuthSessionResponse> {
     if (payload.scope === 'captain') {
@@ -283,8 +283,35 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({
         identifier: payload.identifier,
-        password: payload.password,
+        ...(payload.password !== undefined ? { password: payload.password } : {}),
         role: 'customer',
+      }),
+    });
+  },
+
+  async requestLoginOtp(payload: {
+    scope: AuthScope;
+    target: string;
+    channel?: 'sms' | 'email';
+  }): Promise<OtpChallengeDto> {
+    const channel = payload.channel ?? 'sms';
+    if (payload.scope === 'captain') {
+      assertDriverApiConfigured();
+      return requestJson<OtpChallengeDto>(`${DRIVER_API_BASE_URL}/auth/send-otp`, {
+        method: 'POST',
+        body: JSON.stringify({
+          target: payload.target,
+          channel,
+          purpose: 'login',
+        }),
+      });
+    }
+    return requestJson<OtpChallengeDto>(`${CUSTOMER_API_BASE_URL}/auth/otp/send`, {
+      method: 'POST',
+      body: JSON.stringify({
+        target: payload.target,
+        channel,
+        purpose: 'login',
       }),
     });
   },
@@ -325,6 +352,8 @@ export const authApi = {
     verified: boolean;
     verificationStatus?: AuthVerificationStatusDto;
     user?: AuthUserDto;
+    driver?: AuthSessionResponse['driver'];
+    riderProfile?: AuthSessionResponse['riderProfile'];
     accessToken?: string;
     refreshToken?: string;
     tokenType?: string;
@@ -397,6 +426,53 @@ export const authApi = {
     });
   },
 
+  async verifyFirebasePhoneOtp(payload: {
+    scope: AuthScope;
+    firebaseIdToken: string;
+    phone?: string;
+    email?: string;
+    purpose?: 'signup' | 'login' | 'reset';
+  }): Promise<{
+    verified: boolean;
+    provider: 'firebase';
+    firebaseUid: string;
+    phoneNumber: string;
+    verificationStatus: AuthVerificationStatusDto;
+    user?: AuthUserDto;
+    accessToken?: string;
+    refreshToken?: string;
+  }> {
+    return requestJson(`${getBaseUrl(payload.scope)}/auth/firebase/phone/verify`, {
+      method: 'POST',
+      body: JSON.stringify({
+        firebaseIdToken: payload.firebaseIdToken,
+        ...(payload.phone ? { phone: payload.phone } : {}),
+        ...(payload.email ? { email: payload.email } : {}),
+        purpose: payload.purpose ?? 'signup',
+      }),
+    });
+  },
+
+  async firebaseOAuthSignIn(payload: {
+    scope: AuthScope;
+    firebaseIdToken: string;
+    phone?: string;
+    fullName?: string;
+  }): Promise<AuthSessionResponse> {
+    return requestJson<AuthSessionResponse>(
+      `${getBaseUrl(payload.scope)}/auth/firebase/oauth`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          firebaseIdToken: payload.firebaseIdToken,
+          ...(payload.phone ? { phone: payload.phone } : {}),
+          ...(payload.fullName ? { fullName: payload.fullName } : {}),
+          ...(payload.scope === 'customer' ? { role: 'customer' } : {}),
+        }),
+      }
+    );
+  },
+
   async getOtpStatus(payload: {
     scope: AuthScope;
     target: string;
@@ -413,7 +489,6 @@ export const authApi = {
       method: 'GET',
     });
   },
-
   async requestPasswordReset(payload: {
     scope: AuthScope;
     target: string;

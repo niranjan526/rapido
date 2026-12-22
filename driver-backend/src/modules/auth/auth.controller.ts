@@ -16,7 +16,10 @@ export const authController = {
   },
 
   async verifyOtp(req: Request, res: Response) {
-    const result = await authService.verifyOtp(req.body);
+    const result = await authService.verifyOtp(req.body, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
     res.json(result);
   },
 
@@ -35,6 +38,22 @@ export const authController = {
 
   async appleAuth(req: Request, res: Response) {
     const result = await authService.oauthSignInOrSignUp('apple', req.body, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    res.status(result.isNewUser ? 201 : 200).json(result);
+  },
+
+  async firebasePhoneVerify(req: Request, res: Response) {
+    const result = await authService.verifyFirebasePhoneOtp(req.body, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    res.json(result);
+  },
+
+  async firebaseOAuth(req: Request, res: Response) {
+    const result = await authService.firebaseOAuthSignIn(req.body, {
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
     });

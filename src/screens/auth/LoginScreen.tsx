@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
+  MobileFrameModal,
   PrimaryButton,
   ScreenContainer,
   SegmentedToggle,
@@ -18,55 +19,129 @@ import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import {
   validatePassword,
+  validatePhone,
   validatePhoneOrEmail,
 } from '@/utils/validation';
 import { AuthBrandLockup, GoogleIcon } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
 type RoleMode = 'customer' | 'captain';
+type LoginMethod = 'password' | 'otp';
 
 const ROLE_OPTIONS = [
   { key: 'customer', label: 'Customer' },
   { key: 'captain', label: 'Rider Captain' },
 ] as const;
 
+const LOGIN_METHOD_OPTIONS = [
+  { key: 'password', label: 'Password' },
+  { key: 'otp', label: 'Phone OTP' },
+] as const;
+
+const COUNTRY_CODES = [
+  { code: '+91', iso: 'IN', label: 'India' },
+  { code: '+1', iso: 'US', label: 'United States' },
+  { code: '+44', iso: 'GB', label: 'United Kingdom' },
+  { code: '+971', iso: 'AE', label: 'United Arab Emirates' },
+  { code: '+65', iso: 'SG', label: 'Singapore' },
+] as const;
+
 /**
- * Customer login screen matching Figma `layout0.1` (`90:68`) & `layout0.2` (`91:133`).
+ * Customer & Captain login screen matching Figma `layout0.1` (`90:68`) & `layout0.2` (`91:133`).
+ * Supports Password login, Phone OTP login, Google OAuth, and iOS Apple Sign-In.
  */
 export function LoginScreen({ navigation, route }: Props) {
   const { isVeryCompact, isShortScreen, horizontalPadding, authMaxWidth } =
     useResponsiveLayout();
   const {
     resendAuthOtp,
+    requestLoginOtp,
     signInCustomer,
     signInRider,
     signInWithOAuth,
   } = useAppState();
   const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
+
+  const routeRole = route.params?.role;
+  const routeNotice = route.params?.notice;
+  const [prevRouteParams, setPrevRouteParams] = useState<{
+    role?: 'customer' | 'captain';
+    notice?: string;
+  }>({ role: routeRole, notice: routeNotice });
   const [role, setRole] = useState<RoleMode>(
-    route.params?.role === 'captain' ? 'captain' : 'customer'
+    routeRole === 'captain' ? 'captain' : 'customer'
   );
+  const [loginMethod, setLoginMethod] = useState<LoginMethod>('password');
+  const [countryCode, setCountryCode] = useState<(typeof COUNTRY_CODES)[number]>(
+    COUNTRY_CODES[0]
+  );
+  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
+  const [phoneFocused, setPhoneFocused] = useState(false);
+  const [otpPhone, setOtpPhone] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<{
     identifier?: string | null;
+    phone?: string | null;
     password?: string | null;
     notice?: string | null;
-  }>(() => (route.params?.notice ? { notice: route.params.notice } : {}));
+  }>(() => (routeNotice ? { notice: routeNotice } : {}));
 
-  useEffect(() => {
-    if (route.params?.role) {
-      setRole(route.params.role === 'captain' ? 'captain' : 'customer');
+  if (prevRouteParams.role !== routeRole || prevRouteParams.notice !== routeNotice) {
+    setPrevRouteParams({ role: routeRole, notice: routeNotice });
+    if (routeRole) {
+      setRole(routeRole === 'captain' ? 'captain' : 'customer');
     }
-    if (route.params?.notice) {
-      setErrors((prev) => ({ ...prev, notice: route.params?.notice ?? null }));
+    if (routeNotice) {
+      setErrors((prev) => ({ ...prev, notice: routeNotice }));
     }
-  }, [route.params?.role, route.params?.notice]);
+  }
 
   const handleLogin = async () => {
     if (submitting) return;
+
+    if (loginMethod === 'otp') {
+      const phoneError = validatePhone(otpPhone, countryCode.code);
+      if (phoneError) {
+        setErrors({ phone: phoneError, notice: null });
+        return;
+      }
+      setErrors({});
+      setSubmitting(true);
+      try {
+        const res = await requestLoginOtp({
+          role,
+          countryCode: countryCode.code,
+          phone: otpPhone.trim(),
+          rememberMe,
+        });
+        navigation.navigate('MobileVerification', {
+          phone: res.phone,
+          target: res.phone,
+          channel: 'sms',
+          scope: role,
+          purpose: 'login',
+          devOtpHint: res.devOtpCode,
+          otpLength: res.codeLength,
+          notice: res.notice,
+          resendCooldownSeconds: res.resendCooldownSeconds,
+          rememberMe,
+          nextRoute: 'MainTabs',
+        });
+      } catch (err) {
+        setErrors({
+          notice:
+            err instanceof Error
+              ? err.message
+              : 'Unable to send OTP. Please try again.',
+        });
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
 
     const identifierError = validatePhoneOrEmail(identifier);
     const passwordError = validatePassword(password);
@@ -95,16 +170,52 @@ export function LoginScreen({ navigation, route }: Props) {
         });
       }
     } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        (err.code === 'EMAIL_NOT_VERIFIED' ||
+          err.code === 'SIGNUP_EMAIL_VERIFICATION_REQUIRED')
+      ) {
+        const pendingEmail =
+          typeof err.details?.email === 'string' ? err.details.email : '';
+        if (pendingEmail) {
+          const otp = await resendAuthOtp({
+            scope: 'customer',
+            target: pendingEmail,
+            channel: 'email',
+            purpose: 'signup',
+          }).catch(() => ({
+            devOtpCode: undefined,
+            codeLength: undefined,
+            resendCooldownSeconds: undefined,
+          }));
+          navigation.navigate('MobileVerification', {
+            target: pendingEmail,
+            email: pendingEmail,
+            channel: 'email',
+            scope: 'customer',
+            purpose: 'signup',
+            devOtpHint: otp.devOtpCode,
+            otpLength: otp.codeLength,
+            resendCooldownSeconds: otp.resendCooldownSeconds,
+            rememberMe,
+            nextRoute: 'MainTabs',
+          });
+          return;
+        }
+      }
+
       if (err instanceof ApiRequestError && err.code === 'SIGNUP_OTP_VERIFICATION_REQUIRED') {
         const pendingChannels = Array.isArray(err.details?.pendingChannels)
           ? (err.details.pendingChannels as ('sms' | 'email')[])
           : [];
         const pendingPhone =
           typeof err.details?.phone === 'string' ? err.details.phone : '';
+        const pendingEmail =
+          typeof err.details?.email === 'string' ? err.details.email : '';
 
         if (pendingChannels.includes('sms') && pendingPhone) {
           const otp = await resendAuthOtp({
-            scope: 'captain',
+            scope: role,
             target: pendingPhone,
             channel: 'sms',
             purpose: 'signup',
@@ -115,7 +226,36 @@ export function LoginScreen({ navigation, route }: Props) {
           }));
           navigation.navigate('MobileVerification', {
             phone: pendingPhone,
-            scope: 'captain',
+            target: pendingPhone,
+            channel: 'sms',
+            email: pendingEmail || undefined,
+            scope: role,
+            purpose: 'signup',
+            devOtpHint: otp.devOtpCode,
+            otpLength: otp.codeLength,
+            resendCooldownSeconds: otp.resendCooldownSeconds,
+            nextRoute: 'Login',
+          });
+          return;
+        }
+
+        if (pendingChannels.includes('email') && pendingEmail) {
+          const otp = await resendAuthOtp({
+            scope: role,
+            target: pendingEmail,
+            channel: 'email',
+            purpose: 'signup',
+          }).catch(() => ({
+            devOtpCode: undefined,
+            codeLength: undefined,
+            resendCooldownSeconds: undefined,
+          }));
+          navigation.navigate('MobileVerification', {
+            target: pendingEmail,
+            email: pendingEmail,
+            phone: pendingPhone || undefined,
+            channel: 'email',
+            scope: role,
             purpose: 'signup',
             devOtpHint: otp.devOtpCode,
             otpLength: otp.codeLength,
@@ -147,6 +287,7 @@ export function LoginScreen({ navigation, route }: Props) {
         provider: cred.provider,
         role,
         idToken: cred.idToken,
+        firebaseIdToken: cred.firebaseIdToken,
         authorizationCode: cred.authorizationCode,
         email: cred.email,
         fullName: cred.fullName,
@@ -202,6 +343,16 @@ export function LoginScreen({ navigation, route }: Props) {
             style={styles.roleToggle}
           />
 
+          <SegmentedToggle
+            options={LOGIN_METHOD_OPTIONS}
+            selectedKey={loginMethod}
+            onSelect={(nextMethod) => {
+              setLoginMethod(nextMethod);
+              setErrors((prev) => ({ notice: prev.notice }));
+            }}
+            style={styles.methodToggle}
+          />
+
           {role === 'captain' ? (
             <View style={styles.captainCard}>
               <View style={styles.captainCardBody}>
@@ -242,40 +393,104 @@ export function LoginScreen({ navigation, route }: Props) {
           ) : null}
 
           <View style={styles.inputsStack}>
-            <TextField
-              label={role === 'customer' ? 'Phone Number or Email' : 'Email Address or Phone Number'}
-              value={identifier}
-              onChangeText={(text) => {
-                setIdentifier(text);
-                if (errors.identifier) {
-                  setErrors((previous) => ({ ...previous, identifier: null }));
-                }
-              }}
-              placeholder={
-                role === 'customer'
-                  ? 'Enter phone number or email address'
-                  : 'Enter your email or phone number'
-              }
-              leftIconName="person-outline"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              error={errors.identifier}
-            />
+            {loginMethod === 'otp' ? (
+              <View>
+                <Text style={styles.fieldLabel}>Phone Number</Text>
+                <View
+                  style={[
+                    styles.phoneBox,
+                    phoneFocused && styles.phoneBoxFocused,
+                    Boolean(errors.phone) && styles.phoneBoxError,
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => setCountryPickerOpen(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Select country code"
+                    style={({ pressed }) => [
+                      styles.countryBtn,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <View style={styles.flagBadge}>
+                      <Text style={styles.flagBadgeText}>{countryCode.iso}</Text>
+                    </View>
+                    <Text style={styles.countryCodeText}>{countryCode.code}</Text>
+                    <Ionicons
+                      name="chevron-down"
+                      size={13}
+                      color={COLORS.textMuted}
+                    />
+                  </Pressable>
+                  <View style={styles.phoneDivider} />
+                  <TextInput
+                    value={otpPhone}
+                    onChangeText={(text) => {
+                      const maxLen = countryCode.code === '+91' ? 10 : 13;
+                      setOtpPhone(text.replace(/\D/g, '').slice(0, maxLen));
+                      if (errors.phone) {
+                        setErrors((prev) => ({ ...prev, phone: null }));
+                      }
+                    }}
+                    placeholder={
+                      countryCode.code === '+91'
+                        ? 'Enter 10-digit mobile number'
+                        : 'Enter registered phone number'
+                    }
+                    placeholderTextColor={COLORS.textPlaceholder}
+                    keyboardType="phone-pad"
+                    maxLength={countryCode.code === '+91' ? 10 : 13}
+                    onFocus={() => setPhoneFocused(true)}
+                    onBlur={() => setPhoneFocused(false)}
+                    style={styles.phoneInput}
+                  />
+                </View>
+                {errors.phone ? (
+                  <Text style={styles.fieldError}>{errors.phone}</Text>
+                ) : (
+                  <Text style={styles.phoneHelper}>
+                    {"We'll send a verification OTP to your registered mobile number."}
+                  </Text>
+                )}
+              </View>
+            ) : (
+              <>
+                <TextField
+                  label={role === 'customer' ? 'Phone Number or Email' : 'Email Address or Phone Number'}
+                  value={identifier}
+                  onChangeText={(text) => {
+                    setIdentifier(text);
+                    if (errors.identifier) {
+                      setErrors((previous) => ({ ...previous, identifier: null }));
+                    }
+                  }}
+                  placeholder={
+                    role === 'customer'
+                      ? 'Enter phone number or email address'
+                      : 'Enter your email or phone number'
+                  }
+                  leftIconName="person-outline"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  error={errors.identifier}
+                />
 
-            <TextField
-              label="Password"
-              value={password}
-              onChangeText={(text) => {
-                setPassword(text);
-                if (errors.password) {
-                  setErrors((previous) => ({ ...previous, password: null }));
-                }
-              }}
-              placeholder="Enter your password"
-              leftIconName="lock-closed-outline"
-              isPassword
-              error={errors.password}
-            />
+                <TextField
+                  label="Password"
+                  value={password}
+                  onChangeText={(text) => {
+                    setPassword(text);
+                    if (errors.password) {
+                      setErrors((previous) => ({ ...previous, password: null }));
+                    }
+                  }}
+                  placeholder="Enter your password"
+                  leftIconName="lock-closed-outline"
+                  isPassword
+                  error={errors.password}
+                />
+              </>
+            )}
           </View>
 
           <View style={styles.optionsRow}>
@@ -293,23 +508,33 @@ export function LoginScreen({ navigation, route }: Props) {
               <Text style={styles.rememberText}>Remember me</Text>
             </Pressable>
 
-            <Pressable
-              onPress={() =>
-                navigation.navigate('ResetPassword', {
-                  role,
-                  identifier: identifier.trim() || undefined,
-                })
-              }
-              hitSlop={8}
-              accessibilityRole="button"
-              testID="login-forgot-password-btn"
-            >
-              <Text style={styles.forgotText}>Forgot Password?</Text>
-            </Pressable>
+            {loginMethod === 'password' ? (
+              <Pressable
+                onPress={() =>
+                  navigation.navigate('ResetPassword', {
+                    role,
+                    identifier: identifier.trim() || undefined,
+                  })
+                }
+                hitSlop={8}
+                accessibilityRole="button"
+                testID="login-forgot-password-btn"
+              >
+                <Text style={styles.forgotText}>Forgot Password?</Text>
+              </Pressable>
+            ) : null}
           </View>
 
           <PrimaryButton
-            label={submitting ? 'Signing In...' : 'Login'}
+            label={
+              loginMethod === 'otp'
+                ? submitting
+                  ? 'Sending OTP...'
+                  : 'Send OTP'
+                : submitting
+                  ? 'Signing In...'
+                  : 'Login'
+            }
             onPress={() => {
               void handleLogin();
             }}
@@ -335,6 +560,9 @@ export function LoginScreen({ navigation, route }: Props) {
                 void handleSocialLogin('google');
               }}
               disabled={submitting}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
+              testID="login-google-btn"
               style={({ pressed }) => [
                 styles.socialGoogle,
                 pressed && styles.pressed,
@@ -348,6 +576,9 @@ export function LoginScreen({ navigation, route }: Props) {
                 void handleSocialLogin('apple');
               }}
               disabled={submitting}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Apple"
+              testID="login-apple-btn"
               style={({ pressed }) => [
                 styles.socialApple,
                 pressed && styles.pressed,
@@ -380,6 +611,47 @@ export function LoginScreen({ navigation, route }: Props) {
         </View>
       </View>
 
+      <MobileFrameModal
+        visible={countryPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCountryPickerOpen(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setCountryPickerOpen(false)}
+        >
+          <Pressable style={styles.modalSheet} onPress={() => undefined}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Select Country Code</Text>
+              <Pressable onPress={() => setCountryPickerOpen(false)} hitSlop={8}>
+                <Ionicons name="close" size={20} color={COLORS.textPrimary} />
+              </Pressable>
+            </View>
+            {COUNTRY_CODES.map((option) => (
+              <Pressable
+                key={option.code}
+                onPress={() => {
+                  setCountryCode(option);
+                  setCountryPickerOpen(false);
+                }}
+                style={[
+                  styles.countryOptionRow,
+                  countryCode.code === option.code && styles.countryOptionSelected,
+                ]}
+              >
+                <View style={styles.countryOptionLeft}>
+                  <View style={styles.flagBadge}>
+                    <Text style={styles.flagBadgeText}>{option.iso}</Text>
+                  </View>
+                  <Text style={styles.countryLabel}>{option.label}</Text>
+                </View>
+                <Text style={styles.countryDialText}>{option.code}</Text>
+              </Pressable>
+            ))}
+          </Pressable>
+        </Pressable>
+      </MobileFrameModal>
     </ScreenContainer>
   );
 }
@@ -403,7 +675,10 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   roleToggle: {
-    marginBottom: SPACING.xl,
+    marginBottom: SPACING.md,
+  },
+  methodToggle: {
+    marginBottom: SPACING.md,
   },
   noticeBanner: {
     flexDirection: 'row',

@@ -17,6 +17,7 @@ import {
 } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
+import { useOAuthAuth } from '@/hooks/useOAuthAuth';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
@@ -25,7 +26,7 @@ import {
   validateFullName,
   validatePhone,
 } from '@/utils/validation';
-import { AuthBrandLockup } from './AuthBrandLockup';
+import { AuthBrandLockup, GoogleIcon } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'SignUp'>;
 
@@ -47,9 +48,14 @@ const COUNTRY_CODES = [
   { code: '+65', iso: 'SG', label: 'Singapore' },
 ] as const;
 
+/**
+ * Customer sign-up screen matching Figma `signup customer` (`96:268`).
+ * Preserves optional Email OTP verification plus Google & iOS Apple quick sign-up.
+ */
 export function SignUpScreen({ navigation }: Props) {
   const { horizontalPadding, authMaxWidth } = useResponsiveLayout();
-  const { registerCustomerWithBackend } = useAppState();
+  const { registerCustomerWithBackend, signInWithOAuth } = useAppState();
+  const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
   const [submitting, setSubmitting] = useState(false);
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -128,6 +134,39 @@ export function SignUpScreen({ navigation }: Props) {
     }
   };
 
+  const handleSocialSignUp = async (provider: 'google' | 'apple') => {
+    if (submitting) return;
+    setErrors({});
+    setSubmitting(true);
+    try {
+      const cred =
+        provider === 'google'
+          ? await requestGoogleCredential('customer')
+          : await requestAppleCredential('customer');
+      if (!cred) return;
+      await signInWithOAuth({
+        provider: cred.provider,
+        role: 'customer',
+        idToken: cred.idToken,
+        firebaseIdToken: cred.firebaseIdToken,
+        authorizationCode: cred.authorizationCode,
+        email: cred.email,
+        fullName: cred.fullName,
+        firstName: cred.firstName,
+        lastName: cred.lastName,
+      });
+    } catch (err) {
+      setErrors({
+        notice:
+          err instanceof Error
+            ? err.message
+            : `${provider === 'google' ? 'Google' : 'Apple'} sign-up failed.`,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <ScreenContainer
       scrollable
@@ -142,222 +181,265 @@ export function SignUpScreen({ navigation }: Props) {
         ]}
       >
         <View style={styles.topSection}>
-        {/* Top Bar with Back Circle & Mobility Registration Pill */}
-        <View style={styles.topBar}>
-          <Pressable
-            onPress={() => navigation.goBack()}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
-          >
-            <Ionicons name="arrow-back" size={17} color={COLORS.textPrimary} />
-          </Pressable>
-
-          <View style={styles.modeBadge}>
-            <Ionicons name="shield-checkmark" size={11} color={COLORS.brandGoldText} />
-            <Text style={styles.modeBadgeText}>CUSTOMER ACCOUNT</Text>
-          </View>
-
-          <View style={styles.topSpacer} />
-        </View>
-
-        <AuthBrandLockup
-          variant="compact"
-          subtitle="Create your account to ride fast & safe."
-          style={styles.heroCompact}
-        />
-
-        {/* Signup details and verification */}
-        <View style={styles.stepsStrip}>
-          <View style={[styles.stepPill, styles.stepPillActive]}>
-            <Text style={styles.stepPillTextActive}>1. Details</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={11} color={COLORS.textMuted} />
-          <View style={styles.stepPill}>
-            <Text style={styles.stepPillText}>2. Verify Email (if provided)</Text>
-          </View>
-        </View>
-
-        <View style={styles.formStack}>
-          <TextField
-            compact
-            label="Full Name"
-            leftIconName="person-outline"
-            value={fullName}
-            onChangeText={(text) => {
-              setFullName(text);
-              if (errors.fullName) setErrors((p) => ({ ...p, fullName: null }));
-            }}
-            placeholder="Enter your full name"
-            error={errors.fullName}
-          />
-
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Phone Number</Text>
-            <View
-              style={[
-                styles.phoneBox,
-                phoneFocused && styles.phoneBoxFocused,
-                Boolean(errors.phone) && styles.phoneBoxError,
-              ]}
+          {/* Top Bar with Back Circle & Mobility Registration Pill */}
+          <View style={styles.topBar}>
+            <Pressable
+              onPress={() => navigation.goBack()}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+              style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
             >
-              <Pressable
-                onPress={() => setCountryPickerOpen(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Select country code"
-                style={({ pressed }) => [styles.countryBtn, pressed && styles.pressed]}
-              >
-                <View style={styles.flagBadge}>
-                  <Text style={styles.flagBadgeText}>{countryCode.iso}</Text>
-                </View>
-                <Text style={styles.countryCodeText}>{countryCode.code}</Text>
-                <Ionicons name="chevron-down" size={13} color={COLORS.textMuted} />
-              </Pressable>
-              <View style={styles.phoneDivider} />
-              <TextInput
-                value={phone}
-                onChangeText={(text) => {
-                  const maxLen = countryCode.code === '+91' ? 10 : 13;
-                  setPhone(text.replace(/\D/g, '').slice(0, maxLen));
-                  if (errors.phone) setErrors((previous) => ({ ...previous, phone: null }));
-                }}
-                placeholder="Enter your phone number"
-                placeholderTextColor={COLORS.textPlaceholder}
-                keyboardType="phone-pad"
-                maxLength={countryCode.code === '+91' ? 10 : 13}
-                onFocus={() => setPhoneFocused(true)}
-                onBlur={() => setPhoneFocused(false)}
-                style={styles.phoneInput}
-              />
+              <Ionicons name="arrow-back" size={17} color={COLORS.textPrimary} />
+            </Pressable>
+
+            <View style={styles.modeBadge}>
+              <Ionicons name="shield-checkmark" size={11} color={COLORS.brandGoldText} />
+              <Text style={styles.modeBadgeText}>CUSTOMER ACCOUNT</Text>
             </View>
-            {errors.phone ? (
-              <Text style={styles.errorText}>{errors.phone}</Text>
-            ) : null}
+
+            <View style={styles.topSpacer} />
           </View>
 
-          <TextField
-            compact
-            label="Email Address (Optional)"
-            leftIconName="mail-outline"
-            value={email}
-            onChangeText={(text) => {
-              setEmail(text);
-              if (errors.email) setErrors((previous) => ({ ...previous, email: null }));
-            }}
-            placeholder="Enter your email address (optional)"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            error={errors.email}
+          <AuthBrandLockup
+            variant="compact"
+            subtitle="Create your account to ride fast & safe."
+            style={styles.heroCompact}
           />
 
-          <TextField
-            compact
-            label="Create Password"
-            leftIconName="lock-closed-outline"
-            value={password}
-            onChangeText={(text) => {
-              setPassword(text);
-              if (errors.password) setErrors((previous) => ({ ...previous, password: null }));
-            }}
-            placeholder="Create your password"
-            autoCapitalize="none"
-            isPassword
-            error={errors.password}
-          />
+          {/* Signup details and verification */}
+          <View style={styles.stepsStrip}>
+            <View style={[styles.stepPill, styles.stepPillActive]}>
+              <Text style={styles.stepPillTextActive}>1. Details</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={11} color={COLORS.textMuted} />
+            <View style={styles.stepPill}>
+              <Text style={styles.stepPillText}>2. Verify Email (if provided)</Text>
+            </View>
+          </View>
 
-          <TextField
-            compact
-            label="Confirm Password"
-            leftIconName="lock-closed-outline"
-            value={confirmPassword}
-            onChangeText={(text) => {
-              setConfirmPassword(text);
-              if (errors.confirmPassword) {
-                setErrors((previous) => ({ ...previous, confirmPassword: null }));
-              }
-            }}
-            placeholder="Confirm your password"
-            autoCapitalize="none"
-            isPassword
-            error={errors.confirmPassword}
-          />
+          <View style={styles.formStack}>
+            <TextField
+              compact
+              label="Full Name"
+              leftIconName="person-outline"
+              value={fullName}
+              onChangeText={(text) => {
+                setFullName(text);
+                if (errors.fullName) setErrors((p) => ({ ...p, fullName: null }));
+              }}
+              placeholder="Enter your full name"
+              error={errors.fullName}
+            />
 
-          {/* Highlighted Terms & Conditions Card */}
-          <View>
-            <View style={styles.termsCard}>
-              <Pressable
-                onPress={() => {
-                  setAgreedTerms((prev) => !prev);
-                  if (errors.terms) setErrors((p) => ({ ...p, terms: null }));
-                }}
-                style={styles.termsCheckHit}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: agreedTerms }}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>Phone Number</Text>
+              <View
+                style={[
+                  styles.phoneBox,
+                  phoneFocused && styles.phoneBoxFocused,
+                  Boolean(errors.phone) && styles.phoneBoxError,
+                ]}
               >
-                <View
-                  style={[styles.checkbox, agreedTerms && styles.checkboxChecked]}
+                <Pressable
+                  onPress={() => setCountryPickerOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Select country code"
+                  style={({ pressed }) => [styles.countryBtn, pressed && styles.pressed]}
                 >
-                  {agreedTerms ? (
-                    <Ionicons
-                      name="checkmark"
-                      size={14}
-                      color={COLORS.brandDarkOnYellow}
-                    />
-                  ) : null}
-                </View>
-                <Text style={styles.termsText}>I agree to the</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setTermsModalOpen(true)}
-                hitSlop={6}
-                accessibilityRole="button"
-              >
-                <Text style={styles.termsLink}>Terms & Conditions</Text>
-              </Pressable>
+                  <View style={styles.flagBadge}>
+                    <Text style={styles.flagBadgeText}>{countryCode.iso}</Text>
+                  </View>
+                  <Text style={styles.countryCodeText}>{countryCode.code}</Text>
+                  <Ionicons name="chevron-down" size={13} color={COLORS.textMuted} />
+                </Pressable>
+                <View style={styles.phoneDivider} />
+                <TextInput
+                  value={phone}
+                  onChangeText={(text) => {
+                    const maxLen = countryCode.code === '+91' ? 10 : 13;
+                    setPhone(text.replace(/\D/g, '').slice(0, maxLen));
+                    if (errors.phone) setErrors((previous) => ({ ...previous, phone: null }));
+                  }}
+                  placeholder="Enter your phone number"
+                  placeholderTextColor={COLORS.textPlaceholder}
+                  keyboardType="phone-pad"
+                  maxLength={countryCode.code === '+91' ? 10 : 13}
+                  onFocus={() => setPhoneFocused(true)}
+                  onBlur={() => setPhoneFocused(false)}
+                  style={styles.phoneInput}
+                />
+              </View>
+              {errors.phone ? (
+                <Text style={styles.errorText}>{errors.phone}</Text>
+              ) : null}
             </View>
-            {errors.terms ? (
-              <Text style={styles.errorText}>{errors.terms}</Text>
-            ) : null}
+
+            <TextField
+              compact
+              label="Email Address (Optional)"
+              leftIconName="mail-outline"
+              value={email}
+              onChangeText={(text) => {
+                setEmail(text);
+                if (errors.email) setErrors((previous) => ({ ...previous, email: null }));
+              }}
+              placeholder="Enter your email address (optional)"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              error={errors.email}
+            />
+
+            <TextField
+              compact
+              label="Create Password"
+              leftIconName="lock-closed-outline"
+              value={password}
+              onChangeText={(text) => {
+                setPassword(text);
+                if (errors.password) setErrors((previous) => ({ ...previous, password: null }));
+              }}
+              placeholder="Create your password"
+              autoCapitalize="none"
+              isPassword
+              error={errors.password}
+            />
+
+            <TextField
+              compact
+              label="Confirm Password"
+              leftIconName="lock-closed-outline"
+              value={confirmPassword}
+              onChangeText={(text) => {
+                setConfirmPassword(text);
+                if (errors.confirmPassword) {
+                  setErrors((previous) => ({ ...previous, confirmPassword: null }));
+                }
+              }}
+              placeholder="Confirm your password"
+              autoCapitalize="none"
+              isPassword
+              error={errors.confirmPassword}
+            />
+
+            {/* Highlighted Terms & Conditions Card */}
+            <View>
+              <View style={styles.termsCard}>
+                <Pressable
+                  onPress={() => {
+                    setAgreedTerms((prev) => !prev);
+                    if (errors.terms) setErrors((p) => ({ ...p, terms: null }));
+                  }}
+                  style={styles.termsCheckHit}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: agreedTerms }}
+                >
+                  <View
+                    style={[styles.checkbox, agreedTerms && styles.checkboxChecked]}
+                  >
+                    {agreedTerms ? (
+                      <Ionicons
+                        name="checkmark"
+                        size={14}
+                        color={COLORS.brandDarkOnYellow}
+                      />
+                    ) : null}
+                  </View>
+                  <Text style={styles.termsText}>I agree to the</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setTermsModalOpen(true)}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.termsLink}>Terms & Conditions</Text>
+                </Pressable>
+              </View>
+              {errors.terms ? (
+                <Text style={styles.errorText}>{errors.terms}</Text>
+              ) : null}
+            </View>
           </View>
-        </View>
         </View>
 
         <View style={styles.bottomSection}>
-        <PrimaryButton
-          label={submitting ? 'Creating Account...' : 'Create Account'}
-          onPress={() => {
-            void handleSignup();
-          }}
-          disabled={submitting}
-          rightIcon={
-            <Ionicons name="arrow-forward" size={16} color={COLORS.textPrimary} />
-          }
-          style={styles.signUpButton}
-          textStyle={styles.signUpButtonText}
-        />
+          <PrimaryButton
+            label={submitting ? 'Creating Account...' : 'Create Account'}
+            onPress={() => {
+              void handleSignup();
+            }}
+            disabled={submitting}
+            rightIcon={
+              <Ionicons name="arrow-forward" size={16} color={COLORS.textPrimary} />
+            }
+            style={styles.signUpButton}
+            textStyle={styles.signUpButtonText}
+          />
 
-        {errors.notice ? (
-          <View style={styles.noticeBanner}>
-            <Ionicons
-              name="information-circle-outline"
-              size={16}
-              color={COLORS.brandGoldText}
-            />
-            <Text style={styles.noticeText}>{errors.notice}</Text>
+          {errors.notice ? (
+            <View style={styles.noticeBanner}>
+              <Ionicons
+                name="information-circle-outline"
+                size={16}
+                color={COLORS.brandGoldText}
+              />
+              <Text style={styles.noticeText}>{errors.notice}</Text>
+            </View>
+          ) : null}
+
+          <View style={styles.socialSection}>
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>Or sign up with</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            <View style={styles.socialRow}>
+              <Pressable
+                onPress={() => {
+                  void handleSocialSignUp('google');
+                }}
+                disabled={submitting}
+                accessibilityRole="button"
+                accessibilityLabel="Sign up with Google"
+                testID="signup-google-btn"
+                style={({ pressed }) => [
+                  styles.socialGoogle,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <GoogleIcon size={19} />
+                <Text style={styles.socialGoogleText}>Google</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  void handleSocialSignUp('apple');
+                }}
+                disabled={submitting}
+                accessibilityRole="button"
+                accessibilityLabel="Sign up with Apple"
+                testID="signup-apple-btn"
+                style={({ pressed }) => [
+                  styles.socialApple,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons name="logo-apple" size={18} color={COLORS.white} />
+                <Text style={styles.socialAppleText}>Apple</Text>
+              </Pressable>
+            </View>
           </View>
-        ) : null}
 
-        <View style={styles.footerRow}>
-          <Text style={styles.footerText}>{'Already have an account? '}</Text>
-          <Pressable onPress={() => navigation.navigate('Login')} hitSlop={8}>
-            <Text style={styles.footerLink}>Login</Text>
-          </Pressable>
-        </View>
+          <View style={styles.footerRow}>
+            <Text style={styles.footerText}>{'Already have an account? '}</Text>
+            <Pressable onPress={() => navigation.navigate('Login')} hitSlop={8}>
+              <Text style={styles.footerLink}>Login</Text>
+            </Pressable>
+          </View>
 
-        <Text style={styles.safetyNote}>
-          Email OTP verification applies when an email address is provided.
-        </Text>
+          <Text style={styles.safetyNote}>
+            Email OTP verification applies when an email address is provided.
+          </Text>
         </View>
       </View>
 
@@ -494,9 +576,6 @@ const styles = StyleSheet.create({
   topSpacer: {
     width: 34,
   },
-  heroBlock: {
-    marginBottom: 6,
-  },
   heroCompact: {
     marginBottom: 6,
   },
@@ -533,83 +612,8 @@ const styles = StyleSheet.create({
   formStack: {
     gap: 7,
   },
-  validChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#DCFCE7',
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  validChipText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 10.5,
-    color: '#166534',
-  },
-  digitCounter: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 11,
-    color: COLORS.textMuted,
-  },
-  strengthRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 5,
-  },
-  strengthBars: {
-    flexDirection: 'row',
-    gap: 4,
-    width: 72,
-  },
-  strengthBar: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
-  },
-  strengthLabel: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 11,
-  },
-  matchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 4,
-  },
-  matchText: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 11.5,
-    color: COLORS.successGreen,
-  },
   fieldGroup: {
     width: '100%',
-  },
-  otpSection: {
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.xs,
-  },
-  emailOtpButton: {
-    minHeight: 40,
-    borderRadius: 11,
-  },
-  otpResendText: {
-    alignSelf: 'center',
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 12,
-    color: COLORS.brandGoldText,
-  },
-  verifiedText: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 12,
-    color: COLORS.successGreen,
-  },
-  devOtpText: {
-    fontFamily: FONT_FAMILIES.poppinsRegular,
-    fontSize: 11,
-    color: COLORS.textMuted,
-    textAlign: 'center',
   },
   fieldLabel: {
     fontFamily: FONT_FAMILIES.poppinsMedium,
