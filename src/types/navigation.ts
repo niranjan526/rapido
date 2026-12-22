@@ -8,7 +8,7 @@ import type {
 
 export type AuthStackParamList = {
   Welcome: undefined;
-  Login: { role?: 'customer' | 'captain' } | undefined;
+  Login: { role?: 'customer' | 'captain'; notice?: string } | undefined;
   SignUp: undefined;
   RiderWelcome: undefined;
   RiderProfileSetup: undefined;
@@ -30,7 +30,7 @@ export type AuthStackParamList = {
     nextRoute?: 'RiderDocumentUpload' | 'RiderVerificationStatus' | 'MainTabs' | 'Login';
   };
   VerificationComplete: { mode: 'signup' | 'login' };
-  ResetPassword: { role?: 'customer' | 'captain' } | undefined;
+  ResetPassword: { role?: 'customer' | 'captain'; identifier?: string } | undefined;
   ResetLinkSent: {
     target: string;
     scope?: 'customer' | 'captain';
