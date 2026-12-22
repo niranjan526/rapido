@@ -355,6 +355,45 @@ describe('Ultra Rapido Production Driver Backend E2E Suite', () => {
     expect(fbOAuthRepeat.status).toBe(200);
     expect(fbOAuthRepeat.body.isNewUser).toBe(false);
     expect(fbOAuthRepeat.body.user.id).toBe(fbOAuthSignup.body.user.id);
+
+    // Passwordless Captain Phone OTP login issues JWT tokens + driver session
+    const otpLoginReq = await request(httpServer)
+      .post('/api/driver/auth/send-otp')
+      .send({
+        target: '9876543218',
+        channel: 'sms',
+        purpose: 'login',
+      });
+    expect(otpLoginReq.status).toBe(200);
+    expect(otpLoginReq.body.devOtpCode).toMatch(/^\d{4}$/);
+
+    const otpLoginVerify = await request(httpServer)
+      .post('/api/driver/auth/verify-otp')
+      .send({
+        target: '9876543218',
+        code: otpLoginReq.body.devOtpCode,
+        channel: 'sms',
+        purpose: 'login',
+      });
+    expect(otpLoginVerify.status).toBe(200);
+    expect(otpLoginVerify.body.verified).toBe(true);
+    expect(otpLoginVerify.body.accessToken).toBeTruthy();
+    expect(otpLoginVerify.body.user.role).toBe('captain');
+
+    const otpProfileCheck = await request(httpServer)
+      .get('/api/driver/profile')
+      .set('Authorization', `Bearer ${otpLoginVerify.body.accessToken}`);
+    expect(otpProfileCheck.status).toBe(200);
+
+    // Unknown Captain phone OTP login returns 404
+    const missingCapOtp = await request(httpServer)
+      .post('/api/driver/auth/send-otp')
+      .send({
+        target: '9988776611',
+        channel: 'sms',
+        purpose: 'login',
+      });
+    expect(missingCapOtp.status).toBe(404);
   });
 
   it('handles Driver profile, KYC uploads, vehicle registration, Admin verification & availability toggling', async () => {

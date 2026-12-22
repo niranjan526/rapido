@@ -266,6 +266,8 @@ async function issueOtpChallenge(
     channel,
     target: normalizedTarget,
     expiresAtIso: expiresAt.toISOString(),
+    codeLength: 4,
+    resendCooldownSeconds: 30,
     ...(env.NODE_ENV !== 'production' ? { devOtpCode: code } : {}),
   };
 }
@@ -431,15 +433,32 @@ export const authService = {
     purpose: 'signup' | 'login' | 'reset_password';
   }) {
     const user = await authRepository.findUserByIdentifier(input.target);
+    if (input.purpose === 'login') {
+      if (!user) {
+        throw new NotFoundError(
+          'No Captain account found for this contact. Please complete Rider Signup first.',
+          'ACCOUNT_NOT_FOUND'
+        );
+      }
+      if (user.role !== 'captain' && user.role !== 'admin') {
+        throw new ForbiddenError('This endpoint only accepts Captain or Admin accounts.');
+      }
+      if (user.driver?.accountStatus === 'suspended') {
+        throw new ForbiddenError('Driver account is suspended. Contact Captain support.');
+      }
+    }
     return issueOtpChallenge(input.target, input.channel, input.purpose, user?.id);
   },
 
-  async verifyOtp(input: {
-    target: string;
-    code: string;
-    channel: 'sms' | 'email';
-    purpose: 'signup' | 'login' | 'reset_password';
-  }) {
+  async verifyOtp(
+    input: {
+      target: string;
+      code: string;
+      channel: 'sms' | 'email';
+      purpose: 'signup' | 'login' | 'reset_password';
+    },
+    reqMeta?: { ipAddress?: string; userAgent?: string }
+  ) {
     const normalized = normalizeAuthIdentifier(input.target);
     const record = await authRepository.findLatestOtp(normalized, input.channel, input.purpose);
 
@@ -499,6 +518,82 @@ export const authService = {
 
     const isPhoneVerified = updatedUser?.isPhoneVerified ?? input.channel === 'sms';
     const isEmailVerified = updatedUser?.isEmailVerified ?? input.channel === 'email';
+
+    if (input.purpose === 'login') {
+      if (!updatedUser) {
+        throw new NotFoundError(
+          'No Captain account found for this contact. Please complete Rider Signup first.',
+          'ACCOUNT_NOT_FOUND'
+        );
+      }
+      const userWithDriver = await getPrisma().user.findUnique({
+        where: { id: updatedUser.id },
+        include: { driver: true },
+      });
+      if (!userWithDriver) {
+        throw new NotFoundError('Captain account not found.', 'ACCOUNT_NOT_FOUND');
+      }
+      if (userWithDriver.role !== 'captain' && userWithDriver.role !== 'admin') {
+        throw new ForbiddenError('This endpoint only accepts Captain or Admin accounts.');
+      }
+      if (userWithDriver.driver?.accountStatus === 'suspended') {
+        throw new ForbiddenError('Driver account is suspended. Contact Captain support.');
+      }
+      const pendingChannels: Array<'sms' | 'email'> = [];
+      if (userWithDriver.phone && !userWithDriver.isPhoneVerified) pendingChannels.push('sms');
+      if (userWithDriver.email && !userWithDriver.isEmailVerified) pendingChannels.push('email');
+      if (pendingChannels.length > 0) {
+        throw new AppError(
+          403,
+          'SIGNUP_OTP_VERIFICATION_REQUIRED',
+          'Please complete mobile and email OTP verification before signing in.',
+          {
+            pendingChannels,
+            isPhoneVerified: userWithDriver.isPhoneVerified,
+            isEmailVerified: userWithDriver.isEmailVerified,
+            phone: userWithDriver.phone,
+            email: userWithDriver.email,
+          }
+        );
+      }
+      const tokens = await createSessionTokens(
+        userWithDriver,
+        userWithDriver.driver?.captainCode ?? null,
+        {
+          ipAddress: reqMeta?.ipAddress,
+          userAgent: reqMeta?.userAgent,
+          rememberMe: true,
+        }
+      );
+      return {
+        verified: true,
+        target: normalized,
+        channel: input.channel,
+        purpose: input.purpose,
+        user: {
+          id: userWithDriver.id,
+          fullName: userWithDriver.fullName,
+          email: userWithDriver.email,
+          phone: userWithDriver.phone,
+          role: userWithDriver.role,
+          avatarUrl: userWithDriver.avatarUrl,
+        },
+        driver: userWithDriver.driver
+          ? {
+              captainCode: userWithDriver.driver.captainCode,
+              applicationId: userWithDriver.driver.applicationId,
+              accountStatus: userWithDriver.driver.accountStatus,
+              availabilityStatus: userWithDriver.driver.availabilityStatus,
+            }
+          : null,
+        verificationStatus: {
+          isPhoneVerified: userWithDriver.isPhoneVerified,
+          isEmailVerified: userWithDriver.isEmailVerified,
+          signupCompleted: userWithDriver.isPhoneVerified && userWithDriver.isEmailVerified,
+        },
+        ...tokens,
+      };
+    }
 
     return {
       verified: true,
@@ -667,7 +762,12 @@ export const authService = {
       };
     }
 
-    if (!profile.email) {
+    const resolvedEmail =
+      profile.email ??
+      (provider === 'apple'
+        ? `apple.${profile.providerUserId.replace(/[^a-zA-Z0-9._-]/g, '_')}@privaterelay.appleid.local`
+        : undefined);
+    if (!resolvedEmail) {
       throw new BadRequestError(`Email address is required for ${provider} sign-up.`, undefined, 'OAUTH_EMAIL_REQUIRED');
     }
 
@@ -684,7 +784,7 @@ export const authService = {
 
     const derivedFirstName =
       profile.firstName ??
-      (profile.fullName ? profile.fullName.split(/\s+/)[0] : profile.email.split('@')[0]);
+      (profile.fullName ? profile.fullName.split(/\s+/)[0] : resolvedEmail.split('@')[0]);
     const derivedLastName =
       profile.lastName ??
       (profile.fullName && profile.fullName.split(/\s+/).length > 1
@@ -697,7 +797,7 @@ export const authService = {
       fullName: derivedFullName,
       firstName: derivedFirstName,
       lastName: derivedLastName,
-      email: profile.email!,
+      email: resolvedEmail,
       countryCode: input.countryCode,
       phone: input.phone ?? null,
       passwordHash: null,
@@ -751,12 +851,15 @@ export const authService = {
     };
   },
 
-  async verifyFirebasePhoneOtp(input: {
-    firebaseIdToken: string;
-    phone?: string;
-    email?: string;
-    purpose?: string;
-  }) {
+  async verifyFirebasePhoneOtp(
+    input: {
+      firebaseIdToken: string;
+      phone?: string;
+      email?: string;
+      purpose?: string;
+    },
+    reqMeta?: { ipAddress?: string; userAgent?: string }
+  ) {
     const profile = await verifyFirebaseIdToken(input.firebaseIdToken, {
       phoneHint: input.phone,
       emailHint: input.email,
@@ -819,6 +922,56 @@ export const authService = {
 
     const isPhoneVerified = updatedUser?.isPhoneVerified ?? true;
     const isEmailVerified = updatedUser?.isEmailVerified ?? false;
+
+    if (input.purpose === 'login' && updatedUser) {
+      const userWithDriver = await getPrisma().user.findUnique({
+        where: { id: updatedUser.id },
+        include: { driver: true },
+      });
+      if (
+        userWithDriver &&
+        (userWithDriver.role === 'captain' || userWithDriver.role === 'admin') &&
+        userWithDriver.driver?.accountStatus !== 'suspended'
+      ) {
+        const tokens = await createSessionTokens(
+          userWithDriver,
+          userWithDriver.driver?.captainCode ?? null,
+          {
+            ipAddress: reqMeta?.ipAddress,
+            userAgent: reqMeta?.userAgent,
+            rememberMe: true,
+          }
+        );
+        return {
+          verified: true,
+          provider: 'firebase' as const,
+          firebaseUid: profile.uid,
+          phoneNumber: userWithDriver.phone ?? profile.phoneNumber,
+          user: {
+            id: userWithDriver.id,
+            fullName: userWithDriver.fullName,
+            email: userWithDriver.email,
+            phone: userWithDriver.phone,
+            role: userWithDriver.role,
+            avatarUrl: userWithDriver.avatarUrl,
+          },
+          driver: userWithDriver.driver
+            ? {
+                captainCode: userWithDriver.driver.captainCode,
+                applicationId: userWithDriver.driver.applicationId,
+                accountStatus: userWithDriver.driver.accountStatus,
+                availabilityStatus: userWithDriver.driver.availabilityStatus,
+              }
+            : null,
+          verificationStatus: {
+            isPhoneVerified,
+            isEmailVerified,
+            signupCompleted: isPhoneVerified && isEmailVerified,
+          },
+          ...tokens,
+        };
+      }
+    }
 
     return {
       verified: true,

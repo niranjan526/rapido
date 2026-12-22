@@ -19,68 +19,38 @@ import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import { useOAuthAuth } from '@/hooks/useOAuthAuth';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
-import { ApiRequestError } from '@/services/authApi';
 import { SHADOWS } from '@/styles/shadows';
 import type { AuthStackParamList } from '@/types';
 import {
   validateEmail,
   validateFullName,
-  validatePassword,
   validatePhone,
 } from '@/utils/validation';
 import { AuthBrandLockup, GoogleIcon } from './AuthBrandLockup';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'SignUp'>;
 
-interface CountryOption {
-  code: string;
-  iso: string;
-  label: string;
-}
-
-const COUNTRY_CODES: CountryOption[] = [
-  { code: '+91', iso: 'IN', label: 'India' },
-  { code: '+1', iso: 'US', label: 'United States' },
-  { code: '+44', iso: 'GB', label: 'United Kingdom' },
-  { code: '+971', iso: 'AE', label: 'United Arab Emirates' },
-  { code: '+65', iso: 'SG', label: 'Singapore' },
-];
-
 interface FormErrors {
   fullName?: string | null;
-  email?: string | null;
   phone?: string | null;
+  email?: string | null;
   password?: string | null;
   confirmPassword?: string | null;
   terms?: string | null;
   notice?: string | null;
 }
 
-function getPasswordStrength(pw: string): {
-  level: 1 | 2 | 3;
-  label: string;
-  color: string;
-} | null {
-  if (!pw) return null;
-  let score = 0;
-  if (pw.length >= 6) score += 1;
-  if (pw.length >= 8 && /[A-Za-z]/.test(pw) && /\d/.test(pw)) score += 1;
-  if (pw.length >= 10 && /[^A-Za-z0-9]/.test(pw)) score += 1;
-  if (score <= 1) {
-    return {
-      level: 1,
-      label: pw.length < 6 ? 'Too short (min. 6 chars)' : 'Fair password',
-      color: pw.length < 6 ? COLORS.dangerRed : '#D97706',
-    };
-  }
-  if (score === 2) {
-    return { level: 2, label: 'Good password', color: '#D97706' };
-  }
-  return { level: 3, label: 'Strong password', color: COLORS.successGreen };
-}
+const COUNTRY_CODES = [
+  { code: '+91', iso: 'IN', label: 'India' },
+  { code: '+1', iso: 'US', label: 'United States' },
+  { code: '+44', iso: 'GB', label: 'United Kingdom' },
+  { code: '+971', iso: 'AE', label: 'United Arab Emirates' },
+  { code: '+65', iso: 'SG', label: 'Singapore' },
+] as const;
 
 /**
  * Customer sign-up screen matching Figma `signup customer` (`96:268`).
+ * Preserves optional Email OTP verification plus Google & iOS Apple quick sign-up.
  */
 export function SignUpScreen({ navigation }: Props) {
   const { horizontalPadding, authMaxWidth } = useResponsiveLayout();
@@ -88,40 +58,33 @@ export function SignUpScreen({ navigation }: Props) {
   const { requestGoogleCredential, requestAppleCredential } = useOAuthAuth();
   const [submitting, setSubmitting] = useState(false);
   const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [countryCode, setCountryCode] = useState<CountryOption>(
-    COUNTRY_CODES[0]
-  );
-  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
-  const [phoneFocused, setPhoneFocused] = useState(false);
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [countryCode, setCountryCode] = useState<(typeof COUNTRY_CODES)[number]>(COUNTRY_CODES[0]);
+  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
+  const [phoneFocused, setPhoneFocused] = useState(false);
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [termsModalOpen, setTermsModalOpen] = useState(false);
   const [errors, setErrors] = useState<FormErrors>({});
 
-  const cleanPhoneTrimmed = phone.trim();
-  const phoneErrorLive =
-    cleanPhoneTrimmed.length > 0 ? validatePhone(phone, countryCode.code) : null;
-  const isPhoneReady = cleanPhoneTrimmed.length > 0 && !phoneErrorLive;
-  const passwordStrength = getPasswordStrength(password);
-  const passwordsMatch =
-    confirmPassword.length > 0 && confirmPassword === password;
-  const passwordsMismatch =
-    confirmPassword.length > 0 && confirmPassword !== password;
-
-  const handleSignUp = async () => {
+  const handleSignup = async () => {
     if (submitting) return;
     const nextErrors: FormErrors = {
       fullName: validateFullName(fullName),
-      email: validateEmail(email),
       phone: validatePhone(phone, countryCode.code),
-      password: validatePassword(password),
+      email: email.trim() ? validateEmail(email) : null,
+      password:
+        password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)
+          ? 'Password must be at least 8 characters and include a letter and a number.'
+          : null,
       confirmPassword:
-        confirmPassword !== password
-          ? 'Passwords do not match.'
-          : validatePassword(confirmPassword),
+        confirmPassword.length === 0
+          ? 'Please confirm your password.'
+          : confirmPassword !== password
+            ? 'Passwords do not match.'
+            : null,
       terms: agreedTerms ? null : 'Please agree to the Terms & Conditions.',
     };
 
@@ -133,40 +96,39 @@ export function SignUpScreen({ navigation }: Props) {
 
     setErrors({});
     setSubmitting(true);
-    const formattedPhone = `${countryCode.code} ${phone.trim()}`;
     const trimmedName = fullName.trim();
-    const trimmedEmail = email.trim();
 
     try {
       const res = await registerCustomerWithBackend({
         fullName: trimmedName,
-        email: trimmedEmail,
         countryCode: countryCode.code,
         phone: phone.trim(),
         password,
+        ...(email.trim() ? { email: email.trim().toLowerCase() } : {}),
       });
-
-      navigation.navigate('MobileVerification', {
-        phone: formattedPhone,
-        email: trimmedEmail,
-        fullName: trimmedName,
-        scope: 'customer',
-        purpose: 'signup',
-        devOtpHint: res.verification?.sms?.devOtpCode,
-        otpLength: res.verification?.sms?.codeLength,
-        resendCooldownSeconds: res.verification?.sms?.resendCooldownSeconds,
-        nextRoute: res.verification?.email ? 'EmailVerification' : 'MainTabs',
-      });
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        setErrors({
-          notice: err.message,
-        });
-      } else {
-        setErrors({
-          notice: err instanceof Error ? err.message : 'Unable to create account right now.',
+      if (res.signupOtpRequired) {
+        const emailChallenge = res.verification?.email;
+        if (!emailChallenge) {
+          throw new Error('Email verification could not be started. Please try again.');
+        }
+        navigation.navigate('MobileVerification', {
+          target: emailChallenge.target,
+          email: emailChallenge.target,
+          channel: 'email',
+          scope: 'customer',
+          purpose: 'signup',
+          devOtpHint: emailChallenge.devOtpCode,
+          otpLength: emailChallenge.codeLength,
+          resendCooldownSeconds: emailChallenge.resendCooldownSeconds,
+          fullName: trimmedName,
+          phone: `${countryCode.code} ${phone.trim()}`,
+          nextRoute: 'MainTabs',
         });
       }
+    } catch (err) {
+      setErrors({
+        notice: err instanceof Error ? err.message : 'Unable to create account right now.',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -207,7 +169,7 @@ export function SignUpScreen({ navigation }: Props) {
 
   return (
     <ScreenContainer
-      scrollable={false}
+      scrollable
       keyboardAvoiding
       maxWidth={authMaxWidth}
       backgroundColor={COLORS.white}
@@ -219,342 +181,268 @@ export function SignUpScreen({ navigation }: Props) {
         ]}
       >
         <View style={styles.topSection}>
-        {/* Top Bar with Back Circle & Mobility Registration Pill */}
-        <View style={styles.topBar}>
-          <Pressable
-            onPress={() => navigation.goBack()}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
-          >
-            <Ionicons name="arrow-back" size={17} color={COLORS.textPrimary} />
-          </Pressable>
-
-          <View style={styles.modeBadge}>
-            <Ionicons name="shield-checkmark" size={11} color={COLORS.brandGoldText} />
-            <Text style={styles.modeBadgeText}>CUSTOMER ACCOUNT</Text>
-          </View>
-
-          <View style={styles.topSpacer} />
-        </View>
-
-        <AuthBrandLockup
-          variant="compact"
-          subtitle="Create your account to ride fast & safe."
-          style={styles.heroCompact}
-        />
-
-        {/* 3-Step Registration Clarity Strip */}
-        <View style={styles.stepsStrip}>
-          <View style={[styles.stepPill, styles.stepPillActive]}>
-            <Text style={styles.stepPillTextActive}>1. Details</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={11} color={COLORS.textMuted} />
-          <View style={styles.stepPill}>
-            <Text style={styles.stepPillText}>2. Mobile OTP</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={11} color={COLORS.textMuted} />
-          <View style={styles.stepPill}>
-            <Text style={styles.stepPillText}>3. Email OTP</Text>
-          </View>
-        </View>
-
-        <View style={styles.formStack}>
-          <TextField
-            compact
-            label="Full Name"
-            leftIconName="person-outline"
-            value={fullName}
-            onChangeText={(text) => {
-              setFullName(text);
-              if (errors.fullName) setErrors((p) => ({ ...p, fullName: null }));
-            }}
-            placeholder="Enter your full name"
-            error={errors.fullName}
-          />
-
-          <TextField
-            compact
-            label="Email Address"
-            leftIconName="mail-outline"
-            value={email}
-            onChangeText={(text) => {
-              setEmail(text);
-              if (errors.email) setErrors((p) => ({ ...p, email: null }));
-            }}
-            placeholder="name@example.com"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            error={errors.email}
-          />
-
-          {/* Phone Number with Country Code Selector */}
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Phone Number</Text>
-            <View
-              style={[
-                styles.phoneBox,
-                phoneFocused && styles.phoneBoxFocused,
-                Boolean(errors.phone) && styles.phoneBoxError,
-              ]}
+          {/* Top Bar with Back Circle & Mobility Registration Pill */}
+          <View style={styles.topBar}>
+            <Pressable
+              onPress={() => navigation.goBack()}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+              style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
             >
-              <Pressable
-                onPress={() => setCountryPickerOpen(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Select country code"
-                style={({ pressed }) => [
-                  styles.countryBtn,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View style={styles.flagBadge}>
-                  <Text style={styles.flagBadgeText}>{countryCode.iso}</Text>
-                </View>
-                <Text style={styles.countryCodeText}>{countryCode.code}</Text>
-                <Ionicons
-                  name="chevron-down"
-                  size={13}
-                  color={COLORS.textMuted}
-                />
-              </Pressable>
+              <Ionicons name="arrow-back" size={17} color={COLORS.textPrimary} />
+            </Pressable>
 
-              <View style={styles.phoneDivider} />
-
-              <TextInput
-                value={phone}
-                onChangeText={(text) => {
-                  const maxLen = countryCode.code === '+91' ? 10 : 13;
-                  const digitsOnly = text.replace(/\D/g, '').slice(0, maxLen);
-                  setPhone(digitsOnly);
-                  if (errors.phone) setErrors((p) => ({ ...p, phone: null }));
-                }}
-                placeholder={
-                  countryCode.code === '+91'
-                    ? '10-digit mobile (6–9...)'
-                    : 'Enter mobile number'
-                }
-                placeholderTextColor={COLORS.textPlaceholder}
-                keyboardType="phone-pad"
-                maxLength={countryCode.code === '+91' ? 10 : 13}
-                onFocus={() => setPhoneFocused(true)}
-                onBlur={() => {
-                  setPhoneFocused(false);
-                  if (phone.trim().length > 0) {
-                    const blurErr = validatePhone(phone, countryCode.code);
-                    if (blurErr) {
-                      setErrors((p) => ({ ...p, phone: blurErr }));
-                    }
-                  }
-                }}
-                style={styles.phoneInput}
-              />
-
-              {isPhoneReady ? (
-                <View style={styles.validChip}>
-                  <Ionicons
-                    name="checkmark-circle"
-                    size={14}
-                    color={COLORS.successGreen}
-                  />
-                  <Text style={styles.validChipText}>Valid</Text>
-                </View>
-              ) : phone.length > 0 && countryCode.code === '+91' ? (
-                <Text style={styles.digitCounter}>{`${phone.length}/10`}</Text>
-              ) : null}
+            <View style={styles.modeBadge}>
+              <Ionicons name="shield-checkmark" size={11} color={COLORS.brandGoldText} />
+              <Text style={styles.modeBadgeText}>CUSTOMER ACCOUNT</Text>
             </View>
-            {errors.phone ? (
-              <Text style={styles.errorText}>{errors.phone}</Text>
-            ) : null}
+
+            <View style={styles.topSpacer} />
           </View>
 
-          <View>
+          <AuthBrandLockup
+            variant="compact"
+            subtitle="Create your account to ride fast & safe."
+            style={styles.heroCompact}
+          />
+
+          {/* Signup details and verification */}
+          <View style={styles.stepsStrip}>
+            <View style={[styles.stepPill, styles.stepPillActive]}>
+              <Text style={styles.stepPillTextActive}>1. Details</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={11} color={COLORS.textMuted} />
+            <View style={styles.stepPill}>
+              <Text style={styles.stepPillText}>2. Verify Email (if provided)</Text>
+            </View>
+          </View>
+
+          <View style={styles.formStack}>
             <TextField
               compact
-              label="Password"
+              label="Full Name"
+              leftIconName="person-outline"
+              value={fullName}
+              onChangeText={(text) => {
+                setFullName(text);
+                if (errors.fullName) setErrors((p) => ({ ...p, fullName: null }));
+              }}
+              placeholder="Enter your full name"
+              error={errors.fullName}
+            />
+
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>Phone Number</Text>
+              <View
+                style={[
+                  styles.phoneBox,
+                  phoneFocused && styles.phoneBoxFocused,
+                  Boolean(errors.phone) && styles.phoneBoxError,
+                ]}
+              >
+                <Pressable
+                  onPress={() => setCountryPickerOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Select country code"
+                  style={({ pressed }) => [styles.countryBtn, pressed && styles.pressed]}
+                >
+                  <View style={styles.flagBadge}>
+                    <Text style={styles.flagBadgeText}>{countryCode.iso}</Text>
+                  </View>
+                  <Text style={styles.countryCodeText}>{countryCode.code}</Text>
+                  <Ionicons name="chevron-down" size={13} color={COLORS.textMuted} />
+                </Pressable>
+                <View style={styles.phoneDivider} />
+                <TextInput
+                  value={phone}
+                  onChangeText={(text) => {
+                    const maxLen = countryCode.code === '+91' ? 10 : 13;
+                    setPhone(text.replace(/\D/g, '').slice(0, maxLen));
+                    if (errors.phone) setErrors((previous) => ({ ...previous, phone: null }));
+                  }}
+                  placeholder="Enter your phone number"
+                  placeholderTextColor={COLORS.textPlaceholder}
+                  keyboardType="phone-pad"
+                  maxLength={countryCode.code === '+91' ? 10 : 13}
+                  onFocus={() => setPhoneFocused(true)}
+                  onBlur={() => setPhoneFocused(false)}
+                  style={styles.phoneInput}
+                />
+              </View>
+              {errors.phone ? (
+                <Text style={styles.errorText}>{errors.phone}</Text>
+              ) : null}
+            </View>
+
+            <TextField
+              compact
+              label="Email Address (Optional)"
+              leftIconName="mail-outline"
+              value={email}
+              onChangeText={(text) => {
+                setEmail(text);
+                if (errors.email) setErrors((previous) => ({ ...previous, email: null }));
+              }}
+              placeholder="Enter your email address (optional)"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              error={errors.email}
+            />
+
+            <TextField
+              compact
+              label="Create Password"
               leftIconName="lock-closed-outline"
               value={password}
               onChangeText={(text) => {
                 setPassword(text);
-                if (errors.password) setErrors((p) => ({ ...p, password: null }));
+                if (errors.password) setErrors((previous) => ({ ...previous, password: null }));
               }}
-              placeholder="Create password (min. 6 chars)"
+              placeholder="Create your password"
+              autoCapitalize="none"
               isPassword
               error={errors.password}
             />
-            {passwordStrength ? (
-              <View style={styles.strengthRow}>
-                <View style={styles.strengthBars}>
-                  {[1, 2, 3].map((seg) => (
-                    <View
-                      key={seg}
-                      style={[
-                        styles.strengthBar,
-                        {
-                          backgroundColor:
-                            passwordStrength.level >= seg
-                              ? passwordStrength.color
-                              : '#E5E7EB',
-                        },
-                      ]}
-                    />
-                  ))}
-                </View>
-                <Text
-                  style={[styles.strengthLabel, { color: passwordStrength.color }]}
-                >
-                  {passwordStrength.label}
-                </Text>
-              </View>
-            ) : null}
-          </View>
 
-          <View>
             <TextField
               compact
               label="Confirm Password"
-              leftIconName="shield-checkmark-outline"
+              leftIconName="lock-closed-outline"
               value={confirmPassword}
               onChangeText={(text) => {
                 setConfirmPassword(text);
                 if (errors.confirmPassword) {
-                  setErrors((p) => ({ ...p, confirmPassword: null }));
+                  setErrors((previous) => ({ ...previous, confirmPassword: null }));
                 }
               }}
-              placeholder="Re-enter your password"
+              placeholder="Confirm your password"
+              autoCapitalize="none"
               isPassword
               error={errors.confirmPassword}
             />
-            {!errors.confirmPassword && passwordsMatch ? (
-              <View style={styles.matchRow}>
-                <Ionicons
-                  name="checkmark-circle"
-                  size={13}
-                  color={COLORS.successGreen}
-                />
-                <Text style={styles.matchText}>Passwords match</Text>
-              </View>
-            ) : !errors.confirmPassword && passwordsMismatch ? (
-              <Text style={styles.errorText}>Passwords do not match yet.</Text>
-            ) : null}
-          </View>
 
-          {/* Highlighted Terms & Conditions Card */}
-          <View>
-            <View style={styles.termsCard}>
-              <Pressable
-                onPress={() => {
-                  setAgreedTerms((prev) => !prev);
-                  if (errors.terms) setErrors((p) => ({ ...p, terms: null }));
-                }}
-                style={styles.termsCheckHit}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: agreedTerms }}
-              >
-                <View
-                  style={[styles.checkbox, agreedTerms && styles.checkboxChecked]}
+            {/* Highlighted Terms & Conditions Card */}
+            <View>
+              <View style={styles.termsCard}>
+                <Pressable
+                  onPress={() => {
+                    setAgreedTerms((prev) => !prev);
+                    if (errors.terms) setErrors((p) => ({ ...p, terms: null }));
+                  }}
+                  style={styles.termsCheckHit}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: agreedTerms }}
                 >
-                  {agreedTerms ? (
-                    <Ionicons
-                      name="checkmark"
-                      size={14}
-                      color={COLORS.brandDarkOnYellow}
-                    />
-                  ) : null}
-                </View>
-                <Text style={styles.termsText}>I agree to the</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setTermsModalOpen(true)}
-                hitSlop={6}
-                accessibilityRole="button"
-              >
-                <Text style={styles.termsLink}>Terms & Conditions</Text>
-              </Pressable>
+                  <View
+                    style={[styles.checkbox, agreedTerms && styles.checkboxChecked]}
+                  >
+                    {agreedTerms ? (
+                      <Ionicons
+                        name="checkmark"
+                        size={14}
+                        color={COLORS.brandDarkOnYellow}
+                      />
+                    ) : null}
+                  </View>
+                  <Text style={styles.termsText}>I agree to the</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setTermsModalOpen(true)}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.termsLink}>Terms & Conditions</Text>
+                </Pressable>
+              </View>
+              {errors.terms ? (
+                <Text style={styles.errorText}>{errors.terms}</Text>
+              ) : null}
             </View>
-            {errors.terms ? (
-              <Text style={styles.errorText}>{errors.terms}</Text>
-            ) : null}
           </View>
-        </View>
         </View>
 
         <View style={styles.bottomSection}>
-        <PrimaryButton
-          label={submitting ? 'Creating Account...' : 'Sign Up & Verify'}
-          onPress={() => {
-            void handleSignUp();
-          }}
-          disabled={submitting}
-          rightIcon={
-            <Ionicons name="arrow-forward" size={16} color={COLORS.textPrimary} />
-          }
-          style={styles.signUpButton}
-          textStyle={styles.signUpButtonText}
-        />
+          <PrimaryButton
+            label={submitting ? 'Creating Account...' : 'Create Account'}
+            onPress={() => {
+              void handleSignup();
+            }}
+            disabled={submitting}
+            rightIcon={
+              <Ionicons name="arrow-forward" size={16} color={COLORS.textPrimary} />
+            }
+            style={styles.signUpButton}
+            textStyle={styles.signUpButtonText}
+          />
 
-        {errors.notice ? (
-          <View style={styles.noticeBanner}>
-            <Ionicons
-              name="information-circle-outline"
-              size={16}
-              color={COLORS.brandGoldText}
-            />
-            <Text style={styles.noticeText}>{errors.notice}</Text>
+          {errors.notice ? (
+            <View style={styles.noticeBanner}>
+              <Ionicons
+                name="information-circle-outline"
+                size={16}
+                color={COLORS.brandGoldText}
+              />
+              <Text style={styles.noticeText}>{errors.notice}</Text>
+            </View>
+          ) : null}
+
+          <View style={styles.socialSection}>
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>Or sign up with</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            <View style={styles.socialRow}>
+              <Pressable
+                onPress={() => {
+                  void handleSocialSignUp('google');
+                }}
+                disabled={submitting}
+                accessibilityRole="button"
+                accessibilityLabel="Sign up with Google"
+                testID="signup-google-btn"
+                style={({ pressed }) => [
+                  styles.socialGoogle,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <GoogleIcon size={19} />
+                <Text style={styles.socialGoogleText}>Google</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  void handleSocialSignUp('apple');
+                }}
+                disabled={submitting}
+                accessibilityRole="button"
+                accessibilityLabel="Sign up with Apple"
+                testID="signup-apple-btn"
+                style={({ pressed }) => [
+                  styles.socialApple,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons name="logo-apple" size={18} color={COLORS.white} />
+                <Text style={styles.socialAppleText}>Apple</Text>
+              </Pressable>
+            </View>
           </View>
-        ) : null}
 
-        <View style={styles.socialSection}>
-          <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>OR SIGN UP WITH</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
-          <View style={styles.socialRow}>
-            <Pressable
-              onPress={() => {
-                void handleSocialSignUp('google');
-              }}
-              disabled={submitting}
-              style={({ pressed }) => [
-                styles.socialGoogle,
-                pressed && styles.pressed,
-              ]}
-            >
-              <GoogleIcon size={19} />
-              <Text style={styles.socialGoogleText}>Google</Text>
+          <View style={styles.footerRow}>
+            <Text style={styles.footerText}>{'Already have an account? '}</Text>
+            <Pressable onPress={() => navigation.navigate('Login')} hitSlop={8}>
+              <Text style={styles.footerLink}>Login</Text>
             </Pressable>
-            <Pressable
-              onPress={() => {
-                void handleSocialSignUp('apple');
-              }}
-              disabled={submitting}
-              style={({ pressed }) => [
-                styles.socialApple,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ionicons name="logo-apple" size={18} color={COLORS.white} />
-              <Text style={styles.socialAppleText}>Apple</Text>
-            </Pressable>
           </View>
-        </View>
 
-        <View style={styles.footerRow}>
-          <Text style={styles.footerText}>{'Already have an account? '}</Text>
-          <Pressable onPress={() => navigation.navigate('Login')} hitSlop={8}>
-            <Text style={styles.footerLink}>Login</Text>
-          </Pressable>
-        </View>
-
-        <Text style={styles.safetyNote}>
-          Protected with OTP verification & live ride PIN security
-        </Text>
+          <Text style={styles.safetyNote}>
+            Email OTP verification applies when an email address is provided.
+          </Text>
         </View>
       </View>
 
-      {/* Country Code Picker Modal */}
       <MobileFrameModal
         visible={countryPickerOpen}
         transparent
@@ -565,44 +453,34 @@ export function SignUpScreen({ navigation }: Props) {
           style={styles.modalBackdrop}
           onPress={() => setCountryPickerOpen(false)}
         >
-          <Pressable
-            style={styles.modalSheet}
-            onPress={() => undefined}
-          >
+          <Pressable style={styles.modalSheet} onPress={() => undefined}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Select Country Code</Text>
-              <Pressable
-                onPress={() => setCountryPickerOpen(false)}
-                hitSlop={8}
-                accessibilityLabel="Close"
-              >
+              <Pressable onPress={() => setCountryPickerOpen(false)} hitSlop={8}>
                 <Ionicons name="close" size={20} color={COLORS.textPrimary} />
               </Pressable>
             </View>
-            {COUNTRY_CODES.map((opt) => {
-              const selected = opt.code === countryCode.code;
-              return (
-                <Pressable
-                  key={opt.code}
-                  onPress={() => {
-                    setCountryCode(opt);
-                    setCountryPickerOpen(false);
-                  }}
-                  style={[
-                    styles.countryOptionRow,
-                    selected && styles.countryOptionSelected,
-                  ]}
-                >
-                  <View style={styles.countryOptionLeft}>
-                    <View style={styles.flagBadge}>
-                      <Text style={styles.flagBadgeText}>{opt.iso}</Text>
-                    </View>
-                    <Text style={styles.countryLabel}>{opt.label}</Text>
+            {COUNTRY_CODES.map((option) => (
+              <Pressable
+                key={option.code}
+                onPress={() => {
+                  setCountryCode(option);
+                  setCountryPickerOpen(false);
+                }}
+                style={[
+                  styles.countryOptionRow,
+                  countryCode.code === option.code && styles.countryOptionSelected,
+                ]}
+              >
+                <View style={styles.countryOptionLeft}>
+                  <View style={styles.flagBadge}>
+                    <Text style={styles.flagBadgeText}>{option.iso}</Text>
                   </View>
-                  <Text style={styles.countryDialText}>{opt.code}</Text>
-                </Pressable>
-              );
-            })}
+                  <Text style={styles.countryLabel}>{option.label}</Text>
+                </View>
+                <Text style={styles.countryDialText}>{option.code}</Text>
+              </Pressable>
+            ))}
           </Pressable>
         </Pressable>
       </MobileFrameModal>
@@ -698,9 +576,6 @@ const styles = StyleSheet.create({
   topSpacer: {
     width: 34,
   },
-  heroBlock: {
-    marginBottom: 6,
-  },
   heroCompact: {
     marginBottom: 6,
   },
@@ -736,56 +611,6 @@ const styles = StyleSheet.create({
   },
   formStack: {
     gap: 7,
-  },
-  validChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#DCFCE7',
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  validChipText: {
-    fontFamily: FONT_FAMILIES.poppinsSemiBold,
-    fontSize: 10.5,
-    color: '#166534',
-  },
-  digitCounter: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 11,
-    color: COLORS.textMuted,
-  },
-  strengthRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 5,
-  },
-  strengthBars: {
-    flexDirection: 'row',
-    gap: 4,
-    width: 72,
-  },
-  strengthBar: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
-  },
-  strengthLabel: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 11,
-  },
-  matchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 4,
-  },
-  matchText: {
-    fontFamily: FONT_FAMILIES.poppinsMedium,
-    fontSize: 11.5,
-    color: COLORS.successGreen,
   },
   fieldGroup: {
     width: '100%',

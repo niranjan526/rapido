@@ -9,7 +9,7 @@ export type AuthScope = 'customer' | 'captain';
 export interface AuthUserDto {
   id: string;
   fullName: string;
-  email: string;
+  email: string | null;
   phone: string | null;
   role: 'customer' | 'captain' | 'admin';
   authProvider?: 'local' | 'google' | 'apple' | string;
@@ -80,24 +80,21 @@ export interface AuthSessionResponse {
 
 export interface CustomerSignupResponse {
   user: AuthUserDto;
+  signupToken?: string;
   signupOtpRequired: boolean;
   verificationStatus: {
     isPhoneVerified: boolean;
-    isEmailVerified?: boolean;
+    isEmailVerified: boolean;
     signupCompleted: boolean;
   };
-  verification: {
+  verification?: {
     sms?: OtpChallengeDto;
     email?: OtpChallengeDto;
   };
-}
-
-export interface CustomerLoginOtpResponse {
-  otpRequired: boolean;
-  channel: 'sms';
-  purpose: 'signup' | 'login';
-  phone: string;
-  verification: OtpChallengeDto;
+  accessToken?: string;
+  refreshToken?: string;
+  tokenType?: string;
+  expiresIn?: string;
 }
 
 export class ApiRequestError extends Error {
@@ -229,8 +226,8 @@ export const authApi = {
   async registerCustomer(payload: {
     fullName: string;
     phone: string;
+    password: string;
     email?: string;
-    password?: string;
   }): Promise<CustomerSignupResponse> {
     return requestJson<CustomerSignupResponse>(`${CUSTOMER_API_BASE_URL}/auth/register`, {
       method: 'POST',
@@ -238,12 +235,13 @@ export const authApi = {
     });
   },
 
-  async requestCustomerLoginOtp(payload: {
-    phone: string;
-  }): Promise<CustomerLoginOtpResponse> {
-    return requestJson<CustomerLoginOtpResponse>(`${CUSTOMER_API_BASE_URL}/auth/login`, {
+  async updateCustomerSignupEmail(
+    signupToken: string,
+    email: string
+  ): Promise<{ email: string | null; verification?: OtpChallengeDto }> {
+    return requestJson(`${CUSTOMER_API_BASE_URL}/auth/signup/email`, {
       method: 'POST',
-      body: JSON.stringify({ phone: payload.phone, role: 'customer' }),
+      body: JSON.stringify({ signupToken, email }),
     });
   },
 
@@ -267,7 +265,7 @@ export const authApi = {
   async login(payload: {
     scope: AuthScope;
     identifier: string;
-    password: string;
+    password?: string;
     rememberMe?: boolean;
   }): Promise<AuthSessionResponse> {
     if (payload.scope === 'captain') {
@@ -285,8 +283,35 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({
         identifier: payload.identifier,
-        password: payload.password,
+        ...(payload.password !== undefined ? { password: payload.password } : {}),
         role: 'customer',
+      }),
+    });
+  },
+
+  async requestLoginOtp(payload: {
+    scope: AuthScope;
+    target: string;
+    channel?: 'sms' | 'email';
+  }): Promise<OtpChallengeDto> {
+    const channel = payload.channel ?? 'sms';
+    if (payload.scope === 'captain') {
+      assertDriverApiConfigured();
+      return requestJson<OtpChallengeDto>(`${DRIVER_API_BASE_URL}/auth/send-otp`, {
+        method: 'POST',
+        body: JSON.stringify({
+          target: payload.target,
+          channel,
+          purpose: 'login',
+        }),
+      });
+    }
+    return requestJson<OtpChallengeDto>(`${CUSTOMER_API_BASE_URL}/auth/otp/send`, {
+      method: 'POST',
+      body: JSON.stringify({
+        target: payload.target,
+        channel,
+        purpose: 'login',
       }),
     });
   },
@@ -327,6 +352,8 @@ export const authApi = {
     verified: boolean;
     verificationStatus?: AuthVerificationStatusDto;
     user?: AuthUserDto;
+    driver?: AuthSessionResponse['driver'];
+    riderProfile?: AuthSessionResponse['riderProfile'];
     accessToken?: string;
     refreshToken?: string;
     tokenType?: string;
@@ -383,13 +410,6 @@ export const authApi = {
     avatarUrl?: string;
     phone?: string;
   }): Promise<AuthSessionResponse> {
-    if (payload.scope === 'customer') {
-      throw new ApiRequestError({
-        status: 400,
-        code: 'EMAIL_AUTH_DISABLED',
-        message: 'Customer authentication uses phone number and OTP only.',
-      });
-    }
     const endpoint = `${getBaseUrl(payload.scope)}/auth/${payload.provider}`;
     return requestJson<AuthSessionResponse>(endpoint, {
       method: 'POST',
