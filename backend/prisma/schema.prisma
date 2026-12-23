@@ -1,0 +1,1099 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// 1. UNIFIED IDENTITY, SESSIONS, SETTINGS & OTP VERIFICATION
+// ============================================================================
+
+model User {
+  id                    String    @id
+  fullName              String    @map("full_name")
+  firstName             String?   @map("first_name")
+  lastName              String?   @map("last_name")
+  email                 String?   @unique
+  countryCode           String    @default("+91") @map("country_code")
+  phone                 String?   @unique
+  passwordHash          String?   @map("password_hash")
+  signupTokenHash       String?   @map("signup_token_hash")
+  signupTokenExpiresAt  DateTime? @map("signup_token_expires_at")
+  authProvider          String    @default("password") @map("auth_provider") // 'password' | 'otp' | 'google' | 'apple' | 'firebase'
+  googleId              String?   @unique @map("google_id")
+  appleId               String?   @unique @map("apple_id")
+  firebaseUid           String?   @unique @map("firebase_uid")
+  role                  String    @default("customer") // 'customer' | 'captain' | 'admin'
+  isPhoneVerified       Boolean   @default(false) @map("is_phone_verified")
+  isEmailVerified       Boolean   @default(false) @map("is_email_verified")
+  avatarUrl             String?   @map("avatar_url")
+  emergencyContactPhone String?   @map("emergency_contact_phone")
+  ratingAvg             Decimal   @default(5.00) @map("rating_avg") @db.Decimal(3, 2)
+  totalRides            Int       @default(0) @map("total_rides")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  sessions              UserSession[]
+  settings              UserSettings?
+  otpVerifications      OtpVerification[]
+  driver                Driver?
+  customerRides         Ride[]                @relation("CustomerRides")
+  customerPasses        Pass[]                @relation("CustomerPasses")
+  savedPlaces           SavedPlace[]
+  trustedContacts       TrustedContact[]
+  emergencyAlerts       EmergencySosAlert[]
+  rideShareLinks        RideShareLink[]
+  paymentMethods        PaymentMethod[]
+  wallets               Wallet[]
+  walletTransactions    WalletTransaction[]
+  notifications         Notification[]
+  supportTickets        SupportTicket[]
+  supportChatMessages   SupportChatMessage[]
+  ratingsGiven          Rating[]              @relation("CustomerRatings")
+  scheduleChanges       RideScheduleChange[]
+
+  @@map("users")
+}
+
+model UserSession {
+  id               String    @id
+  userId           String    @map("user_id")
+  refreshTokenHash String    @unique @map("refresh_token_hash")
+  deviceId         String?   @map("device_id")
+  deviceName       String?   @map("device_name")
+  platform         String?
+  ipAddress        String?   @map("ip_address")
+  userAgent        String?   @map("user_agent")
+  expiresAt        DateTime  @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+  lastActiveAt     DateTime  @default(now()) @map("last_active_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@map("user_sessions")
+}
+
+model UserSettings {
+  userId             String   @id @map("user_id")
+  appLanguageCode    String   @default("en") @map("app_language_code")
+  riderAppLanguage   String   @default("English") @map("rider_app_language")
+  riderVoiceLanguage String   @default("English") @map("rider_voice_language")
+  notificationPrefs  Json     @default("{\"rideUpdates\":true,\"promoOffers\":true,\"walletAlerts\":true,\"safetyAlerts\":true}") @map("notification_prefs")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+model OtpVerification {
+  id               String    @id
+  userId           String?   @map("user_id")
+  target           String
+  channel          String    // 'sms' | 'email' | 'ride_start'
+  purpose          String    // 'signup' | 'login' | 'reset' | 'reset_password' | 'ride_start'
+  rideId           String?   @map("ride_id")
+  driverId         String?   @map("driver_id")
+  bookingType      String?   @map("booking_type")
+  passId           String?   @map("pass_id")
+  scheduledDateIso String    @default("") @map("scheduled_date_iso")
+  journeySlot      String    @default("single") @map("journey_slot")
+  codeHash         String    @map("code_hash")
+  codeEncrypted    String?   @map("code_encrypted")
+  attempts         Int       @default(0)
+  maxAttempts      Int       @default(5) @map("max_attempts")
+  resendCount      Int       @default(0) @map("resend_count")
+  status           String    @default("pending") // 'pending' | 'verified' | 'expired' | 'invalidated' | 'locked'
+  expiresAt        DateTime  @map("expires_at")
+  verifiedAt       DateTime? @map("verified_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ride Ride? @relation(fields: [rideId], references: [id], onDelete: Cascade)
+
+  @@index([target, channel, purpose])
+  @@index([rideId, scheduledDateIso, journeySlot, status])
+  @@map("otp_verifications")
+}
+
+// ============================================================================
+// 2. DRIVER PROFILE, DOCUMENTS, VEHICLES, SERVICES & LOCATIONS
+// ============================================================================
+
+model Driver {
+  id                   String    @id
+  userId               String    @unique @map("user_id")
+  captainCode          String    @unique @map("captain_code")
+  dob                  String?
+  gender               String?
+  languagesSpoken      String    @default("English, Hindi") @map("languages_spoken")
+  emergencyContact     String?   @map("emergency_contact")
+  bloodGroup           String?   @map("blood_group")
+  addressLine          String?   @map("address_line")
+  city                 String?
+  state                String?
+  postalCode           String?   @map("postal_code")
+  accountStatus        String    @default("pending_verification") @map("account_status") // 'pending_verification' | 'action_required' | 'verified' | 'suspended'
+  rejectionReason      String?   @map("rejection_reason")
+  availabilityStatus   String    @default("offline") @map("availability_status") // 'offline' | 'online' | 'busy'
+  isOnline             Boolean   @default(false) @map("is_online")
+  activeZoneId         String    @default("zone-1") @map("active_zone_id")
+  activeZoneName       String    @default("Madhapur Hub") @map("active_zone_name")
+  autoAcceptRides      Boolean   @default(false) @map("auto_accept_rides")
+  appLanguage          String    @default("English") @map("app_language")
+  notificationLanguage String    @default("English") @map("notification_language")
+  currentLat           Float?    @map("current_lat")
+  currentLng           Float?    @map("current_lng")
+  lastLocationAt       DateTime? @map("last_location_at")
+  onlineStartedAt      DateTime? @map("online_started_at")
+  onlineSecondsToday   Int       @default(0) @map("online_seconds_today")
+  lastActiveAt         DateTime? @map("last_active_at")
+  profileCompletionPct Int       @default(35) @map("profile_completion_pct")
+  ratingAvg            Decimal   @default(4.90) @map("rating_avg") @db.Decimal(3, 2)
+  totalTrips           Int       @default(0) @map("total_trips")
+  acceptanceRate       Decimal   @default(98.00) @map("acceptance_rate") @db.Decimal(5, 2)
+  completionRate       Decimal   @default(97.00) @map("completion_rate") @db.Decimal(5, 2)
+  cancellationRate     Decimal   @default(1.00) @map("cancellation_rate") @db.Decimal(5, 2)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  user                 User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documents            DriverDocument[]
+  vehicles             DriverVehicle[]
+  services             DriverService[]
+  locations            DriverLocation[]
+  assignedRides        Ride[]                @relation("DriverRides")
+  rideAssignments      RideAssignment[]
+  tripLocations        TripLocation[]
+  earnings             DriverEarning[]
+  payoutAccounts       PayoutAccount[]
+  payoutRequests       PayoutRequest[]
+  driverPasses         DriverPass[]
+  passUsages           PassUsage[]
+  passPayments         PassPayment[]
+  ratingsReceived      Rating[]              @relation("DriverRatings")
+  financialAdjustments FinancialAdjustment[]
+  financialLedger      FinancialLedger[]
+
+  @@index([accountStatus, availabilityStatus])
+  @@map("drivers")
+}
+
+model DriverDocument {
+  id               String    @id
+  driverId         String    @map("driver_id")
+  documentType     String    @map("document_type") // 'driving_license' | 'identity_aadhaar_pan' | 'address_proof' | 'vehicle_rc' | 'vehicle_insurance' | 'vehicle_permit'
+  documentNumber   String?   @map("document_number")
+  frontFileKey     String?   @map("front_file_key")
+  frontFileUrl     String    @map("front_file_url")
+  backFileKey      String?   @map("back_file_key")
+  backFileUrl      String?   @map("back_file_url")
+  mimeType         String    @default("image/jpeg") @map("mime_type")
+  fileSizeBytes    Int       @default(0) @map("file_size_bytes")
+  expiryDate       DateTime? @map("expiry_date")
+  status           String    @default("pending_review") // 'pending_review' | 'verified' | 'rejected' | 'expired'
+  rejectionReason  String?   @map("rejection_reason")
+  reviewedByUserId String?   @map("reviewed_by_user_id")
+  reviewedAt       DateTime? @map("reviewed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId, documentType])
+  @@map("driver_documents")
+}
+
+model Vehicle {
+  id                 String    @id
+  registrationNumber String    @unique @map("registration_number")
+  vehicleCategory    String    @map("vehicle_category") // 'bike' | 'bike_lite' | 'auto' | 'car' | 'maxi_cab' | 'travels_van'
+  brand              String
+  model              String
+  color              String?
+  manufactureYear    Int?      @map("manufacture_year")
+  rcDocumentUrl      String?   @map("rc_document_url")
+  insurancePolicyNo  String?   @map("insurance_policy_no")
+  insuranceExpiry    DateTime? @map("insurance_expiry")
+  insuranceDocUrl    String?   @map("insurance_doc_url")
+  permitNumber       String?   @map("permit_number")
+  permitExpiry       DateTime? @map("permit_expiry")
+  permitDocUrl       String?   @map("permit_doc_url")
+  approvalStatus     String    @default("pending_review") @map("approval_status") // 'pending_review' | 'verified' | 'rejected'
+  rejectionReason    String?   @map("rejection_reason")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  drivers DriverVehicle[]
+  rides   Ride[]
+
+  @@map("vehicles")
+}
+
+model DriverVehicle {
+  id         String   @id
+  driverId   String   @map("driver_id")
+  vehicleId  String   @map("vehicle_id")
+  isPrimary  Boolean  @default(true) @map("is_primary")
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  driver  Driver  @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@unique([driverId, vehicleId])
+  @@map("driver_vehicles")
+}
+
+model DriverService {
+  id          String   @id
+  driverId    String   @map("driver_id")
+  serviceCode String   @map("service_code") // 'bike_taxi' | 'bike_lite' | 'auto' | 'car_cab' | 'maxi_cab' | 'parcel' | 'pass_commute'
+  label       String
+  isEnabled   Boolean  @default(true) @map("is_enabled")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@unique([driverId, serviceCode])
+  @@map("driver_services")
+}
+
+model DriverLocation {
+  id             String   @id
+  driverId       String   @map("driver_id")
+  latitude       Float
+  longitude      Float
+  heading        Float?
+  speedKmh       Float?   @map("speed_kmh")
+  accuracyMeters Float?   @map("accuracy_meters")
+  recordedAt     DateTime @default(now()) @map("recorded_at")
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId, recordedAt])
+  @@map("driver_locations")
+}
+
+// ============================================================================
+// 3. PLACES, PROMOS & CUSTOMER SAFETY TOOLS
+// ============================================================================
+
+model SavedPlace {
+  id        String   @id
+  userId    String   @map("user_id")
+  label     String
+  address   String
+  latitude  Float?
+  longitude Float?
+  placeType String   @default("favorite") @map("place_type") // 'home' | 'work' | 'favorite'
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("saved_places")
+}
+
+model SafePlace {
+  id         String   @id
+  name       String
+  area       String
+  city       String   @default("Hyderabad")
+  latitude   Float
+  longitude  Float
+  category   String   @default("Safe Zone")
+  openStatus String   @default("Open 24 Hours") @map("open_status")
+  is24x7     Boolean  @default(true) @map("is_24x7")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("safe_places")
+}
+
+model PromoCode {
+  code            String    @id
+  title           String
+  discountPercent Int       @map("discount_percent")
+  maxDiscountInr  Decimal   @map("max_discount_inr") @db.Decimal(10, 2)
+  minFareInr      Decimal   @default(0.00) @map("min_fare_inr") @db.Decimal(10, 2)
+  isActive        Boolean   @default(true) @map("is_active")
+  expiresAt       DateTime? @map("expires_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@map("promo_codes")
+}
+
+model TrustedContact {
+  id          String   @id
+  userId      String   @map("user_id")
+  name        String
+  phone       String
+  relation    String   @default("Emergency")
+  notifyOnSos Boolean  @default(true) @map("notify_on_sos")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("trusted_contacts")
+}
+
+model EmergencySosAlert {
+  id            String    @id
+  userId        String    @map("user_id")
+  rideId        String?   @map("ride_id")
+  latitude      Float?
+  longitude     Float?
+  locationLabel String    @default("") @map("location_label")
+  status        String    @default("active") // 'active' | 'resolved'
+  triggeredAt   DateTime  @default(now()) @map("triggered_at")
+  resolvedAt    DateTime? @map("resolved_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("emergency_sos_alerts")
+}
+
+model RideShareLink {
+  id         String   @id
+  rideId     String   @map("ride_id")
+  userId     String   @map("user_id")
+  shareToken String   @unique @map("share_token")
+  expiresAt  DateTime @map("expires_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("ride_share_links")
+}
+
+// ============================================================================
+// 4. COMMERCIAL PRICING & UNIFIED RIDES / TRIPS LIFECYCLE
+// ============================================================================
+
+model PricingConfig {
+  id                         String   @id
+  vehicleCategory            String   @unique @map("vehicle_category")
+  cityCode                   String   @default("HYD") @map("city_code")
+  baseFareInr                Decimal  @map("base_fare_inr") @db.Decimal(10, 2)
+  baseDistanceKm             Decimal  @map("base_distance_km") @db.Decimal(6, 2)
+  perKmRateInr               Decimal  @map("per_km_rate_inr") @db.Decimal(10, 2)
+  perMinuteRateInr           Decimal  @map("per_minute_rate_inr") @db.Decimal(10, 2)
+  waitingChargePerMinInr     Decimal  @map("waiting_charge_per_min_inr") @db.Decimal(10, 2)
+  freeWaitingMinutes         Int      @default(3) @map("free_waiting_minutes")
+  minimumFareInr             Decimal  @map("minimum_fare_inr") @db.Decimal(10, 2)
+  surgeMultiplierMin         Decimal  @default(1.00) @map("surge_multiplier_min") @db.Decimal(4, 2)
+  surgeMultiplierMax         Decimal  @default(2.50) @map("surge_multiplier_max") @db.Decimal(4, 2)
+  nightChargePercent         Decimal  @default(20.00) @map("night_charge_percent") @db.Decimal(5, 2)
+  nightWindowStart           String   @default("23:00") @map("night_window_start")
+  nightWindowEnd             String   @default("05:00") @map("night_window_end")
+  gstPercent                 Decimal  @default(5.00) @map("gst_percent") @db.Decimal(5, 2)
+  commissionPercent          Decimal  @default(10.00) @map("commission_percent") @db.Decimal(5, 2)
+  cancellationFeeInr         Decimal  @default(25.00) @map("cancellation_fee_inr") @db.Decimal(10, 2)
+  cancellationFreeWaitMins   Int      @default(3) @map("cancellation_free_wait_mins")
+  accessPassFeeInr           Decimal  @default(29.00) @map("access_pass_fee_inr") @db.Decimal(10, 2)
+  accessPassDurationMode     String   @default("end_of_day") @map("access_pass_duration_mode") // 'end_of_day' | 'rolling_24h'
+  accessPassAppliesToPassRides Boolean @default(false) @map("access_pass_applies_to_pass_rides")
+  passRideIncentiveDefaultInr Decimal @default(15.00) @map("pass_ride_incentive_default_inr") @db.Decimal(10, 2)
+  isActive                   Boolean  @default(true) @map("is_active")
+  updatedByAdminId           String?  @map("updated_by_admin_id")
+  updatedAt                  DateTime @updatedAt @map("updated_at")
+
+  @@map("pricing_configs")
+}
+
+model Ride {
+  id                    String    @id
+  orderCode             String    @unique @map("order_code")
+  customerId            String?   @map("customer_id")
+  driverId              String?   @map("driver_id")
+  vehicleId             String?   @map("vehicle_id")
+  bookingType           String    @default("standard") @map("booking_type") // 'standard' | 'route_pass' | 'distance_pass'
+  bookingFor            String    @default("self") @map("booking_for") // 'self' | 'someone_else'
+  passId                String?   @map("pass_id")
+  journeySlot           String?   @map("journey_slot") // 'morning' | 'evening' | 'single'
+  vehicleCategory       String    @map("vehicle_category")
+  vehicleLabel          String    @default("") @map("vehicle_label")
+  pickupAddress         String    @map("pickup_address")
+  pickupLat             Float     @default(17.4486) @map("pickup_lat")
+  pickupLng             Float     @default(78.3908) @map("pickup_lng")
+  dropAddress           String    @map("drop_address")
+  dropLat               Float     @default(17.4326) @map("drop_lat")
+  dropLng               Float     @default(78.4071) @map("drop_lng")
+  pickupZone            String?   @map("pickup_zone")
+  dropZone              String?   @map("drop_zone")
+  paymentMethodId       String?   @map("payment_method_id")
+  paymentMethodType     String    @default("cash") @map("payment_method_type") // 'cash' | 'upi' | 'card' | 'wallet'
+  promoCode             String?   @map("promo_code")
+  quotedFareInr         Decimal   @default(0.00) @map("quoted_fare_inr") @db.Decimal(10, 2)
+  estimatedDistanceKm   Decimal   @map("estimated_distance_km") @db.Decimal(8, 2)
+  actualDistanceKm      Decimal?  @map("actual_distance_km") @db.Decimal(8, 2)
+  estimatedDurationMins Int       @default(15) @map("estimated_duration_mins")
+  actualDurationMins    Int?      @map("actual_duration_mins")
+  waitingMinutes        Int       @default(0) @map("waiting_minutes")
+  estimatedFareInr      Decimal   @map("estimated_fare_inr") @db.Decimal(10, 2)
+  finalFareInr          Decimal?  @map("final_fare_inr") @db.Decimal(10, 2)
+  passCoverageStatus    String    @default("not_applicable") @map("pass_coverage_status") // 'not_applicable' | 'fully_covered' | 'partially_covered' | 'covered_by_route_pass'
+  coveredDistanceKm     Decimal   @default(0.00) @map("covered_distance_km") @db.Decimal(8, 2)
+  deductedDistanceKm    Decimal   @default(0.00) @map("deducted_distance_km") @db.Decimal(8, 2)
+  uncoveredFareInr      Decimal   @default(0.00) @map("uncovered_fare_inr") @db.Decimal(10, 2)
+  surgeMultiplier       Decimal   @default(1.00) @map("surge_multiplier") @db.Decimal(4, 2)
+  tollsInr              Decimal   @default(0.00) @map("tolls_inr") @db.Decimal(10, 2)
+  discountInr           Decimal   @default(0.00) @map("discount_inr") @db.Decimal(10, 2)
+  captainName           String?   @map("captain_name")
+  captainRating         Decimal?  @map("captain_rating") @db.Decimal(3, 2)
+  vehicleModelLabel     String?   @map("vehicle_model_label")
+  vehiclePlateNumber    String?   @map("vehicle_plate_number")
+  customerRating        Int?      @map("customer_rating")
+  customerFeedback      String?   @map("customer_feedback")
+  status                String    @default("requested") // 'requested' | 'searching' | 'upcoming' | 'accepted' | 'arrived' | 'in_progress' | 'completed' | 'cancelled'
+  cancelReason          String?   @map("cancel_reason")
+  cancelledBy           String?   @map("cancelled_by")
+  scheduledDateIso      String?   @map("scheduled_date_iso")
+  scheduledTimeLabel    String?   @map("scheduled_time_label")
+  scheduleChangesJson   String?   @map("schedule_changes_json")
+  requestExpiresAt      DateTime? @map("request_expires_at")
+  acceptedAt            DateTime? @map("accepted_at")
+  arrivedAt             DateTime? @map("arrived_at")
+  startedAt             DateTime? @map("started_at")
+  completedAt           DateTime? @map("completed_at")
+  cancelledAt           DateTime? @map("cancelled_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  customer        User?                 @relation("CustomerRides", fields: [customerId], references: [id], onDelete: SetNull)
+  driver          Driver?               @relation("DriverRides", fields: [driverId], references: [id], onDelete: SetNull)
+  vehicle         Vehicle?              @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  pass            Pass?                 @relation(fields: [passId], references: [id], onDelete: SetNull)
+  stops           RideStop[]
+  otpChallenges   OtpVerification[]
+  assignments     RideAssignment[]
+  statusHistory   RideStatusHistory[]
+  tripLocations   TripLocation[]
+  fareBreakdown   FareBreakdown?
+  earnings        DriverEarning[]
+  commissions     PlatformCommission[]
+  ratings         Rating[]
+  passUsages      PassUsage[]
+  distanceDeductions DistancePassDeduction[]
+  scheduleChanges RideScheduleChange[]
+
+  @@index([status, createdAt])
+  @@index([driverId, status])
+  @@index([customerId, status, createdAt])
+  @@map("rides")
+}
+
+model RideStop {
+  id        String  @id
+  rideId    String  @map("ride_id")
+  stopOrder Int     @map("stop_order")
+  address   String
+  latitude  Float?
+  longitude Float?
+
+  ride Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
+
+  @@unique([rideId, stopOrder])
+  @@map("ride_stops")
+}
+
+model RideAssignment {
+  id          String    @id
+  rideId      String    @map("ride_id")
+  driverId    String    @map("driver_id")
+  status      String    // 'offered' | 'accepted' | 'rejected' | 'timeout' | 'reassigned'
+  reason      String?
+  offeredAt   DateTime  @default(now()) @map("offered_at")
+  respondedAt DateTime? @map("responded_at")
+
+  ride   Ride   @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([rideId, driverId])
+  @@map("ride_assignments")
+}
+
+model RideStatusHistory {
+  id          String   @id
+  rideId      String   @map("ride_id")
+  fromStatus  String?  @map("from_status")
+  toStatus    String   @map("to_status")
+  changedById String?  @map("changed_by_id")
+  actorRole   String   @default("system") @map("actor_role")
+  reason      String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  ride Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
+
+  @@index([rideId, createdAt])
+  @@map("ride_status_history")
+}
+
+model TripLocation {
+  id         String   @id
+  rideId     String   @map("ride_id")
+  driverId   String   @map("driver_id")
+  latitude   Float
+  longitude  Float
+  heading    Float?
+  speedKmh   Float?   @map("speed_kmh")
+  recordedAt DateTime @default(now()) @map("recorded_at")
+
+  ride   Ride   @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([rideId, recordedAt])
+  @@map("trip_locations")
+}
+
+model FareBreakdown {
+  id                  String   @id
+  rideId              String   @unique @map("ride_id")
+  vehicleCategory     String   @map("vehicle_category")
+  baseFareInr         Decimal  @map("base_fare_inr") @db.Decimal(10, 2)
+  distanceFareInr     Decimal  @map("distance_fare_inr") @db.Decimal(10, 2)
+  timeFareInr         Decimal  @map("time_fare_inr") @db.Decimal(10, 2)
+  waitingFareInr      Decimal  @map("waiting_fare_inr") @db.Decimal(10, 2)
+  surgeMultiplier     Decimal  @map("surge_multiplier") @db.Decimal(4, 2)
+  surgeExtraInr       Decimal  @map("surge_extra_inr") @db.Decimal(10, 2)
+  nightChargeInr      Decimal  @map("night_charge_inr") @db.Decimal(10, 2)
+  tollsInr            Decimal  @map("tolls_inr") @db.Decimal(10, 2)
+  discountInr         Decimal  @map("discount_inr") @db.Decimal(10, 2)
+  cancellationFeeInr  Decimal  @map("cancellation_fee_inr") @db.Decimal(10, 2)
+  gstTaxInr           Decimal  @map("gst_tax_inr") @db.Decimal(10, 2)
+  grossFareInr        Decimal  @map("gross_fare_inr") @db.Decimal(10, 2)
+  customerPayableInr  Decimal  @map("customer_payable_inr") @db.Decimal(10, 2)
+  passCoveredAmountInr Decimal @default(0.00) @map("pass_covered_amount_inr") @db.Decimal(10, 2)
+  formulaNotes        String?  @map("formula_notes")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  ride Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
+
+  @@map("fare_breakdowns")
+}
+
+model Rating {
+  id         String   @id
+  rideId     String   @map("ride_id")
+  driverId   String   @map("driver_id")
+  customerId String?  @map("customer_id")
+  score      Int
+  feedback   String?
+  tags       Json     @default("[]")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  ride     Ride   @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  driver   Driver @relation("DriverRatings", fields: [driverId], references: [id], onDelete: Cascade)
+  customer User?  @relation("CustomerRatings", fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([driverId, createdAt])
+  @@map("ratings")
+}
+
+// ============================================================================
+// 5. UNIFIED ROUTE PASS, DISTANCE PASS & ACCESS PASS SYSTEM
+// ============================================================================
+
+model PassPlan {
+  id                     String  @id
+  passKind               String  @map("pass_kind") // 'route_pass' | 'distance_pass'
+  title                  String
+  badge                  String  @default("")
+  priceInr               Decimal @map("price_inr") @db.Decimal(10, 2)
+  validityDays           Int     @map("validity_days")
+  totalKm                Decimal? @map("total_km") @db.Decimal(8, 2)
+  defaultVehicleCategory String  @default("auto") @map("default_vehicle_category")
+  features               Json    @default("[]")
+  isActive               Boolean @default(true) @map("is_active")
+  sortOrder              Int     @default(0) @map("sort_order")
+
+  @@map("pass_plans")
+}
+
+model PassType {
+  id                  String   @id
+  code                String   @unique // 'route_pass' | 'distance_pass' | 'access_pass'
+  name                String
+  description         String
+  defaultValidityDays Int      @default(30) @map("default_validity_days")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  passes Pass[]
+
+  @@map("pass_types")
+}
+
+model Pass {
+  id                     String   @id
+  passTypeId             String   @map("pass_type_id")
+  planId                 String?  @map("plan_id")
+  passKind               String   @map("pass_kind") // 'route_pass' | 'distance_pass' | 'access_pass'
+  customerId             String?  @map("customer_id")
+  customerName           String?  @map("customer_name")
+  customerPhone          String?  @map("customer_phone")
+  title                  String
+  vehicleCategory        String   @default("bike") @map("vehicle_category")
+  priceInr               Decimal  @default(0.00) @map("price_inr") @db.Decimal(10, 2)
+  savingsInr             Decimal  @default(0.00) @map("savings_inr") @db.Decimal(10, 2)
+  status                 String   @default("active") // 'active' | 'expired' | 'cancelled' | 'refunded'
+  assignedDriverId       String?  @map("assigned_driver_id")
+  driverAcceptanceStatus String   @default("pending") @map("driver_acceptance_status") // 'pending' | 'accepted' | 'rejected' | 'reassigned'
+  startsAt               DateTime @default(now()) @map("starts_at")
+  expiresAt              DateTime @map("expires_at")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  passType           PassType                @relation(fields: [passTypeId], references: [id], onDelete: Restrict)
+  customer           User?                   @relation("CustomerPasses", fields: [customerId], references: [id], onDelete: SetNull)
+  distanceDetails    DistancePassDetail?
+  routeDetails       RoutePassDetail?
+  dailyRides         RoutePassDailyRide[]
+  scheduleChanges    RideScheduleChange[]
+  driverPasses       DriverPass[]
+  usages             PassUsage[]
+  distanceDeductions DistancePassDeduction[]
+  statusHistory      PassStatusHistory[]
+  payments           PassPayment[]
+  refunds            PassRefund[]
+  rides              Ride[]
+
+  @@index([passKind, status])
+  @@index([customerId, status])
+  @@map("passes")
+}
+
+model DistancePassDetail {
+  id                   String   @id
+  passId               String   @unique @map("pass_id")
+  planTitle            String   @default("") @map("plan_title")
+  totalKm              Decimal  @map("total_km") @db.Decimal(8, 2)
+  usedKm               Decimal  @default(0.00) @map("used_km") @db.Decimal(8, 2)
+  remainingKm          Decimal  @map("remaining_km") @db.Decimal(8, 2)
+  totalDays            Int      @default(30) @map("total_days")
+  daysRemaining        Int      @default(30) @map("days_remaining")
+  maxDistancePerRideKm Decimal? @map("max_distance_per_ride_km") @db.Decimal(8, 2)
+  validFrom            DateTime @map("valid_from")
+  validUntil           DateTime @map("valid_until")
+
+  pass Pass @relation(fields: [passId], references: [id], onDelete: Cascade)
+
+  @@map("distance_pass_details")
+}
+
+model RoutePassDetail {
+  id                  String   @id
+  passId              String   @unique @map("pass_id")
+  routeName           String   @default("") @map("route_name")
+  pickupStop          String   @default("") @map("pickup_stop")
+  dropStop            String   @default("") @map("drop_stop")
+  originAddress       String   @map("origin_address")
+  destinationAddress  String   @map("destination_address")
+  originLat           Float    @map("origin_lat")
+  originLng           Float    @map("origin_lng")
+  destinationLat      Float    @map("destination_lat")
+  destinationLng      Float    @map("destination_lng")
+  permittedRadiusKm   Decimal  @default(2.00) @map("permitted_radius_km") @db.Decimal(5, 2)
+  totalPermittedRides Int      @default(60) @map("total_permitted_rides")
+  ridesUsed           Int      @default(0) @map("rides_used")
+  totalDays           Int      @default(30) @map("total_days")
+  daysRemaining       Int      @default(30) @map("days_remaining")
+  maxRideDistanceKm   Decimal? @map("max_ride_distance_km") @db.Decimal(8, 2)
+  morningSlotLabel    String   @default("09:00 AM") @map("morning_slot_label")
+  eveningSlotLabel    String   @default("06:30 PM") @map("evening_slot_label")
+
+  pass Pass @relation(fields: [passId], references: [id], onDelete: Cascade)
+
+  @@map("route_pass_details")
+}
+
+model RoutePassDailyRide {
+  id            String   @id
+  passId        String   @map("pass_id")
+  rideDateIso   String   @map("ride_date_iso")
+  morningStatus String   @default("scheduled") @map("morning_status")
+  eveningStatus String   @default("scheduled") @map("evening_status")
+  morningRideId String?  @map("morning_ride_id")
+  eveningRideId String?  @map("evening_ride_id")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  pass Pass @relation(fields: [passId], references: [id], onDelete: Cascade)
+
+  @@unique([passId, rideDateIso])
+  @@map("route_pass_daily_rides")
+}
+
+model RideScheduleChange {
+  id                 String   @id
+  rideId             String?  @map("ride_id")
+  passId             String   @map("pass_id")
+  customerId         String?  @map("customer_id")
+  slot               String
+  requestedTimeLabel String   @map("requested_time_label")
+  reason             String
+  status             String   @default("applied")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  ride     Ride? @relation(fields: [rideId], references: [id], onDelete: SetNull)
+  pass     Pass  @relation(fields: [passId], references: [id], onDelete: Cascade)
+  customer User? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([passId, createdAt])
+  @@map("ride_schedule_changes")
+}
+
+model DriverPass {
+  id               String    @id
+  driverId         String    @map("driver_id")
+  passId           String?   @map("pass_id")
+  passCategory     String    @map("pass_category") // 'route_pass' | 'distance_pass' | 'access_pass'
+  assignmentStatus String    @default("pending") @map("assignment_status") // 'pending' | 'accepted' | 'rejected' | 'reassigned' | 'active' | 'expired'
+  pricePaidInr     Decimal   @default(0.00) @map("price_paid_inr") @db.Decimal(10, 2)
+  acceptedAt       DateTime? @map("accepted_at")
+  activatedAt      DateTime? @map("activated_at")
+  expiresAt        DateTime? @map("expires_at")
+  rejectionReason  String?   @map("rejection_reason")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  pass   Pass?  @relation(fields: [passId], references: [id], onDelete: Cascade)
+
+  @@unique([driverId, passId])
+  @@index([driverId, assignmentStatus])
+  @@map("driver_passes")
+}
+
+model PassUsage {
+  id                  String   @id
+  passId              String   @map("pass_id")
+  rideId              String   @map("ride_id")
+  driverId            String?  @map("driver_id")
+  kmConsumed          Decimal  @default(0.00) @map("km_consumed") @db.Decimal(8, 2)
+  remainingKmSnapshot Decimal? @map("remaining_km_snapshot") @db.Decimal(8, 2)
+  fareCoveredInr      Decimal  @default(0.00) @map("fare_covered_inr") @db.Decimal(10, 2)
+  driverIncentiveInr  Decimal  @default(0.00) @map("driver_incentive_inr") @db.Decimal(10, 2)
+  usedAt              DateTime @default(now()) @map("used_at")
+
+  pass   Pass    @relation(fields: [passId], references: [id], onDelete: Cascade)
+  ride   Ride    @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  driver Driver? @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@index([passId, usedAt])
+  @@map("pass_usage")
+}
+
+model DistancePassDeduction {
+  id                String   @id
+  passId            String   @map("pass_id")
+  rideId            String   @unique @map("ride_id")
+  distanceKm        Decimal  @map("distance_km") @db.Decimal(8, 2)
+  beforeRemainingKm Decimal  @map("before_remaining_km") @db.Decimal(8, 2)
+  afterRemainingKm  Decimal  @map("after_remaining_km") @db.Decimal(8, 2)
+  uncoveredFareInr  Decimal  @default(0.00) @map("uncovered_fare_inr") @db.Decimal(10, 2)
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  pass Pass @relation(fields: [passId], references: [id], onDelete: Cascade)
+  ride Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
+
+  @@index([passId, createdAt])
+  @@map("distance_pass_deductions")
+}
+
+model PassStatusHistory {
+  id          String   @id
+  passId      String   @map("pass_id")
+  fromStatus  String?  @map("from_status")
+  toStatus    String   @map("to_status")
+  changedById String?  @map("changed_by_id")
+  reason      String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  pass Pass @relation(fields: [passId], references: [id], onDelete: Cascade)
+
+  @@index([passId, createdAt])
+  @@map("pass_status_history")
+}
+
+model PassPayment {
+  id          String   @id
+  passId      String?  @map("pass_id")
+  driverId    String?  @map("driver_id")
+  customerId  String?  @map("customer_id")
+  paymentKind String   @map("payment_kind") // 'customer_purchase' | 'driver_access_pass' | 'renewal'
+  amountInr   Decimal  @map("amount_inr") @db.Decimal(10, 2)
+  status      String   @default("completed") // 'pending' | 'completed' | 'failed'
+  referenceId String?  @map("reference_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  pass   Pass?   @relation(fields: [passId], references: [id], onDelete: SetNull)
+  driver Driver? @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@map("pass_payments")
+}
+
+model PassRefund {
+  id             String    @id
+  passId         String    @map("pass_id")
+  refundAmountInr Decimal  @map("refund_amount_inr") @db.Decimal(10, 2)
+  reason         String
+  status         String    @default("pending") // 'pending' | 'approved' | 'rejected' | 'completed'
+  processedAt    DateTime? @map("processed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  pass Pass @relation(fields: [passId], references: [id], onDelete: Cascade)
+
+  @@map("pass_refunds")
+}
+
+// ============================================================================
+// 6. UNIFIED WALLETS, PAYOUTS, EARNINGS & IMMUTABLE LEDGER
+// ============================================================================
+
+model PaymentMethod {
+  id         String   @id
+  userId     String   @map("user_id")
+  methodType String   @map("method_type") // 'cash' | 'upi' | 'card' | 'wallet'
+  label      String
+  subtitle   String   @default("")
+  isDefault  Boolean  @default(false) @map("is_default")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("payment_methods")
+}
+
+model Wallet {
+  id                   String   @id
+  userId               String   @map("user_id")
+  accountScope         String   @default("captain") @map("account_scope") // 'customer' | 'captain'
+  balanceInr           Decimal  @default(0.00) @map("balance_inr") @db.Decimal(12, 2)
+  pendingInr           Decimal  @default(0.00) @map("pending_inr") @db.Decimal(12, 2)
+  lifetimeEarnedInr    Decimal  @default(0.00) @map("lifetime_earned_inr") @db.Decimal(12, 2)
+  lifetimeWithdrawnInr Decimal  @default(0.00) @map("lifetime_withdrawn_inr") @db.Decimal(12, 2)
+  dailyTransferLimit   Int      @default(3) @map("daily_transfer_limit")
+  transfersUsedToday   Int      @default(0) @map("transfers_used_today")
+  currency             String   @default("INR")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   WalletTransaction[]
+  payoutRequests PayoutRequest[]
+
+  @@unique([userId, accountScope])
+  @@map("wallets")
+}
+
+model PayoutAccount {
+  id            String   @id
+  driverId      String   @map("driver_id")
+  accountType   String   @map("account_type") // 'bank' | 'upi'
+  accountLabel  String   @map("account_label")
+  holderName    String   @map("holder_name")
+  accountNumber String?  @map("account_number")
+  ifscCode      String?  @map("ifsc_code")
+  upiId         String?  @map("upi_id")
+  isPrimary     Boolean  @default(true) @map("is_primary")
+  isVerified    Boolean  @default(true) @map("is_verified")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@map("payout_accounts")
+}
+
+model PayoutRequest {
+  id             String    @id
+  driverId       String    @map("driver_id")
+  walletId       String    @map("wallet_id")
+  amountInr      Decimal   @map("amount_inr") @db.Decimal(12, 2)
+  destination    String
+  status         String    @default("pending") // 'pending' | 'processing' | 'completed' | 'failed' | 'rejected'
+  idempotencyKey String    @unique @map("idempotency_key")
+  failureReason  String?   @map("failure_reason")
+  reviewedById   String?   @map("reviewed_by_id")
+  requestedAt    DateTime  @default(now()) @map("requested_at")
+  settledAt      DateTime? @map("settled_at")
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([driverId, status])
+  @@map("payout_requests")
+}
+
+model WalletTransaction {
+  id               String   @id
+  walletId         String   @map("wallet_id")
+  userId           String   @map("user_id")
+  roleScope        String   @default("captain") @map("role_scope") // 'customer' | 'captain'
+  txType           String   @map("tx_type") // 'credit' | 'debit'
+  category         String   @default("ride") // 'topup' | 'ride' | 'pass_purchase' | 'refund' | 'ride_earning' | 'commission' | 'incentive' | 'bonus' | 'payout' | 'access_pass' | 'cancellation_protection' | 'adjustment'
+  title            String
+  subtitle         String   @default("")
+  amountInr        Decimal  @map("amount_inr") @db.Decimal(12, 2)
+  balanceBeforeInr Decimal  @map("balance_before_inr") @db.Decimal(12, 2)
+  balanceAfterInr  Decimal  @map("balance_after_inr") @db.Decimal(12, 2)
+  status           String   @default("completed") // 'completed' | 'pending' | 'failed'
+  referenceId      String?  @map("reference_id")
+  idempotencyKey   String?  @unique @map("idempotency_key")
+  metadata         Json?
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, createdAt])
+  @@index([userId, roleScope, createdAt])
+  @@map("wallet_transactions")
+}
+
+model DriverEarning {
+  id                    String   @id
+  driverId              String   @map("driver_id")
+  rideId                String?  @map("ride_id")
+  earningKind           String   @default("ride") @map("earning_kind") // 'ride' | 'pass_ride' | 'cancellation_protection' | 'incentive' | 'bonus'
+  grossFareInr          Decimal  @map("gross_fare_inr") @db.Decimal(10, 2)
+  platformCommissionInr Decimal  @map("platform_commission_inr") @db.Decimal(10, 2)
+  commissionPercent     Decimal  @map("commission_percent") @db.Decimal(5, 2)
+  incentiveInr          Decimal  @default(0.00) @map("incentive_inr") @db.Decimal(10, 2)
+  bonusInr              Decimal  @default(0.00) @map("bonus_inr") @db.Decimal(10, 2)
+  adjustmentInr         Decimal  @default(0.00) @map("adjustment_inr") @db.Decimal(10, 2)
+  netEarningInr         Decimal  @map("net_earning_inr") @db.Decimal(10, 2)
+  waivedByAccessPass    Boolean  @default(false) @map("waived_by_access_pass")
+  earnedAt              DateTime @default(now()) @map("earned_at")
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  ride   Ride?  @relation(fields: [rideId], references: [id], onDelete: SetNull)
+
+  @@index([driverId, earnedAt])
+  @@map("driver_earnings")
+}
+
+model PlatformCommission {
+  id                String   @id
+  rideId            String   @unique @map("ride_id")
+  grossFareInr      Decimal  @map("gross_fare_inr") @db.Decimal(10, 2)
+  commissionRate    Decimal  @map("commission_rate") @db.Decimal(5, 2)
+  commissionInr     Decimal  @map("commission_inr") @db.Decimal(10, 2)
+  gstOnCommission   Decimal  @default(0.00) @map("gst_on_commission") @db.Decimal(10, 2)
+  waivedByAccessPass Boolean @default(false) @map("waived_by_access_pass")
+  recordedAt        DateTime @default(now()) @map("recorded_at")
+
+  ride Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
+
+  @@map("platform_commissions")
+}
+
+model FinancialAdjustment {
+  id               String   @id
+  driverId         String   @map("driver_id")
+  amountInr        Decimal  @map("amount_inr") @db.Decimal(10, 2)
+  direction        String   // 'credit' | 'debit'
+  reason           String
+  createdByAdminId String?  @map("created_by_admin_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@map("financial_adjustments")
+}
+
+model FinancialLedger {
+  id             String   @id
+  driverId       String?  @map("driver_id")
+  rideId         String?  @map("ride_id")
+  entryType      String   @map("entry_type")
+  accountBucket  String   @map("account_bucket") // 'customer_payment' | 'platform_revenue' | 'driver_wallet' | 'payout_clearing'
+  direction      String   // 'CREDIT' | 'DEBIT'
+  amountInr      Decimal  @map("amount_inr") @db.Decimal(12, 2)
+  currency       String   @default("INR")
+  referenceId    String?  @map("reference_id")
+  idempotencyKey String?  @map("idempotency_key")
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  driver Driver? @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@index([driverId, createdAt])
+  @@map("financial_ledger")
+}
+
+// ============================================================================
+// 7. UNIFIED NOTIFICATIONS & SUPPORT TICKETING
+// ============================================================================
+
+model Notification {
+  id        String   @id
+  userId    String   @map("user_id")
+  roleScope String   @default("captain") @map("role_scope") // 'customer' | 'captain'
+  kind      String   // 'ride_request' | 'ride_accepted' | 'cancellation' | 'payment' | 'earnings' | 'document_expiry' | 'account_status' | 'sos'
+  rideId    String?  @map("ride_id")
+  title     String
+  body      String
+  isRead    Boolean  @default(false) @map("is_read")
+  pushSent  Boolean  @default(true) @map("push_sent")
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, roleScope, isRead, createdAt])
+  @@map("notifications")
+}
+
+model SupportTicket {
+  id                String   @id
+  ticketCode        String   @unique @map("ticket_code")
+  userId            String   @map("user_id")
+  roleScope         String   @default("captain") @map("role_scope") // 'customer' | 'captain'
+  category          String   @default("general")
+  topic             String   @default("")
+  rideId            String?  @map("ride_id")
+  txnReference      String?  @map("txn_reference")
+  disputedAmountInr Decimal? @map("disputed_amount_inr") @db.Decimal(10, 2)
+  description       String
+  attachmentUrl     String?  @map("attachment_url")
+  attachmentName    String?  @map("attachment_name")
+  status            String   @default("open") // 'open' | 'in_review' | 'resolved' | 'closed'
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  user      User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  responses SupportTicketResponse[]
+
+  @@index([userId, roleScope, createdAt])
+  @@map("support_tickets")
+}
+
+model SupportTicketResponse {
+  id          String   @id
+  ticketId    String   @map("ticket_id")
+  senderRole  String   @map("sender_role") // 'support' | 'customer' | 'driver' | 'admin'
+  message     String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@map("support_ticket_responses")
+}
+
+model SupportChatMessage {
+  id         String   @id
+  userId     String   @map("user_id")
+  sender     String   // 'user' | 'bot' | 'agent'
+  message    String
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("support_chat_messages")
+}

@@ -1,8 +1,10 @@
 import { Router } from 'express';
+import { authenticate } from '../../middlewares/auth.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import {
   appleOAuthSchema,
+  changePasswordSchema,
   firebaseOAuthSchema,
   firebasePhoneVerifySchema,
   googleOAuthSchema,
@@ -40,6 +42,10 @@ authRouter.post(
       phone: req.body.phone,
       password: req.body.password,
       role: req.body.role,
+      sessionMeta: {
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent') ?? undefined,
+      },
     });
     res.json(result);
   })
@@ -76,7 +82,13 @@ authRouter.post(
   '/otp/verify',
   validateBody(verifyOtpSchema),
   asyncHandler(async (req, res) => {
-    const result = await authService.verifyOtpChallenge(req.body);
+    const result = await authService.verifyOtpChallenge({
+      ...req.body,
+      sessionMeta: {
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent') ?? undefined,
+      },
+    });
     res.json(result);
   })
 );
@@ -85,7 +97,13 @@ authRouter.post(
   '/signup/verify-otp',
   validateBody(signupVerifyOtpSchema),
   asyncHandler(async (req, res) => {
-    const result = await authService.verifySignupOtps(req.body);
+    const result = await authService.verifySignupOtps({
+      ...req.body,
+      sessionMeta: {
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent') ?? undefined,
+      },
+    });
     res.json(result);
   })
 );
@@ -115,7 +133,11 @@ authRouter.post(
   '/firebase/oauth',
   validateBody(firebaseOAuthSchema),
   asyncHandler(async (req, res) => {
-    const result = await authService.firebaseOAuthSignIn(req.body);
+    const result = await authService.firebaseOAuthSignIn({
+      ...req.body,
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent') ?? undefined,
+    });
     res.status(result.isNewUser ? 201 : 200).json(result);
   })
 );
@@ -179,7 +201,50 @@ authRouter.post(
   '/logout',
   validateBody(refreshTokenSchema),
   asyncHandler(async (req, res) => {
-    const result = await authService.revokeRefreshToken(req.body.refreshToken);
+    const result = await authService.revokeSessionByRefreshToken(req.body.refreshToken);
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/logout-all',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const result = await authService.revokeAllUserSessions(req.user!.userId);
+    res.json(result);
+  })
+);
+
+authRouter.get(
+  '/sessions',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const sessions = await authService.listUserSessions(
+      req.user!.userId,
+      req.user!.sessionId
+    );
+    res.json({ sessions });
+  })
+);
+
+authRouter.delete(
+  '/sessions/:sessionId',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const result = await authService.revokeSessionById(
+      req.user!.userId,
+      req.params.sessionId
+    );
+    res.json(result);
+  })
+);
+
+authRouter.post(
+  '/change-password',
+  authenticate,
+  validateBody(changePasswordSchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.changePassword(req.user!.userId, req.body);
     res.json(result);
   })
 );

@@ -1,274 +1,244 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { SUPPORTED_LANGUAGES } from '../../config/catalog.js';
-import { query } from '../../config/db.js';
+import { getPrisma } from '../../db/prisma.js';
 import { authenticate } from '../../middlewares/auth.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
-import { NotFoundError, ConflictError, BadRequestError } from '../../utils/errors.js';
-import {
-  buildInPlaceholders,
-  getPhoneLookupCandidates,
-  isPlausibleMobileNumber,
-} from '../../utils/phoneVerification.js';
+import { NotFoundError } from '../../utils/errors.js';
 
 const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2).optional(),
   email: z.string().trim().email().toLowerCase().optional(),
   phone: z.string().trim().min(10).max(15).optional(),
-  emergencyContact: z.string().trim().min(10).max(20).optional(),
-  avatarUrl: z.string().url().optional(),
+  emergencyContactPhone: z.string().trim().min(10).max(20).optional(),
 });
 
-const supportedCodes = new Set<string>(SUPPORTED_LANGUAGES.map((l) => l.code));
-
 const updateSettingsSchema = z.object({
-  selectedLanguageCode: z
-    .string()
-    .refine((code) => supportedCodes.has(code), 'Unsupported language code.')
-    .optional(),
+  selectedLanguageCode: z.string().trim().min(2).optional(),
+  appLanguageCode: z.string().trim().min(2).optional(),
+  riderAppLanguage: z.string().trim().min(2).optional(),
+  riderVoiceLanguage: z.string().trim().min(2).optional(),
   notificationPrefs: z
-    .record(z.boolean())
-    .transform((prefs) => ({
-      ...prefs,
-      // Safety Alerts toggle is mandatory and always kept active
-      safetyAlerts: true,
-    }))
+    .object({
+      rideUpdates: z.boolean().optional(),
+      promoOffers: z.boolean().optional(),
+      walletAlerts: z.boolean().optional(),
+      safetyAlerts: z.boolean().optional(),
+    })
     .optional(),
 });
 
 export const usersRouter = Router();
 
-usersRouter.use(authenticate);
+usersRouter.get(
+  '/languages',
+  asyncHandler(async (_req, res) => {
+    res.json({ languages: SUPPORTED_LANGUAGES });
+  })
+);
 
 usersRouter.get(
   '/me',
+  authenticate,
   asyncHandler(async (req, res) => {
-    const result = await query<{
-      id: string;
-      full_name: string;
-      email: string;
-      phone: string;
-      avatar_url: string | null;
-      emergency_contact_phone: string | null;
-      customer_rating: string;
-      total_rides: number;
-      is_phone_verified: boolean;
-      is_email_verified: boolean;
-    }>('SELECT * FROM users WHERE id = $1', [req.user!.userId]);
-
-    const user = result.rows[0];
-    if (!user) throw new NotFoundError('User profile not found.');
-
+    const prisma = getPrisma();
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      include: { settings: true },
+    });
+    if (!user) {
+      throw new NotFoundError('User profile not found.');
+    }
+    const settings = user.settings ?? {
+      appLanguageCode: 'en',
+      riderAppLanguage: 'English',
+      riderVoiceLanguage: 'English',
+      notificationPrefs: {
+        rideUpdates: true,
+        promoOffers: true,
+        walletAlerts: true,
+        safetyAlerts: true,
+      },
+    };
     res.json({
       id: user.id,
-      fullName: user.full_name,
+      fullName: user.fullName,
       email: user.email,
       phone: user.phone,
-      avatarUrl: user.avatar_url ?? undefined,
-      emergencyContact: user.emergency_contact_phone ?? undefined,
-      rating: Number(user.customer_rating),
-      totalRides: user.total_rides,
-      isPhoneVerified: user.is_phone_verified,
-      isEmailVerified: user.is_email_verified,
+      role: user.role,
+      isPhoneVerified: user.isPhoneVerified,
+      isEmailVerified: user.isEmailVerified,
+      avatarUrl: user.avatarUrl,
+      emergencyContactPhone: user.emergencyContactPhone,
+      rating: Number(user.ratingAvg),
+      totalRides: user.totalRides,
+      settings: {
+        selectedLanguageCode: settings.appLanguageCode,
+        appLanguageCode: settings.appLanguageCode,
+        riderAppLanguage: settings.riderAppLanguage,
+        riderVoiceLanguage: settings.riderVoiceLanguage,
+        notificationPrefs: settings.notificationPrefs,
+      },
     });
   })
 );
 
 usersRouter.patch(
   '/me',
+  authenticate,
   validateBody(updateProfileSchema),
   asyncHandler(async (req, res) => {
-    const body = req.body as z.infer<typeof updateProfileSchema>;
-    const existing = await query('SELECT * FROM users WHERE id = $1', [req.user!.userId]);
-    if (existing.rowCount === 0) throw new NotFoundError('User not found.');
-    const cur = existing.rows[0];
-
-    const nextEmail = body.email ?? cur.email;
-    const nextPhone = body.phone ? body.phone.replace(/[\s-]/g, '') : cur.phone;
-    const emailChanged = Boolean(
-      body.email && body.email.toLowerCase() !== String(cur.email ?? '').toLowerCase()
-    );
-    const phoneChanged = Boolean(
-      body.phone &&
-        !getPhoneLookupCandidates(nextPhone).includes(String(cur.phone ?? ''))
-    );
-
-    if (phoneChanged) {
-      if (!isPlausibleMobileNumber(nextPhone)) {
-        throw new BadRequestError(
-          'Enter a valid active mobile number (dummy, repeated, or invalid numbers are not allowed).'
-        );
-      }
-      const candidates = getPhoneLookupCandidates(nextPhone);
-      const conflict = await query<{ id: string }>(
-        `SELECT id FROM users WHERE phone IN (${buildInPlaceholders(candidates.length, 1)}) AND id <> $${candidates.length + 1}`,
-        [...candidates, req.user!.userId]
-      );
-      if (conflict.rowCount && conflict.rowCount > 0) {
-        throw new ConflictError('This mobile number is already registered to another account.');
-      }
+    const prisma = getPrisma();
+    const existing = await prisma.user.findUnique({ where: { id: req.user!.userId } });
+    if (!existing) {
+      throw new NotFoundError('User profile not found.');
     }
+    const phoneChanged =
+      req.body.phone !== undefined && req.body.phone.trim() !== existing.phone;
 
-    if (emailChanged) {
-      const emailConflict = await query<{ id: string }>(
-        'SELECT id FROM users WHERE LOWER(email) = $1 AND id <> $2',
-        [nextEmail.toLowerCase(), req.user!.userId]
-      );
-      if (emailConflict.rowCount && emailConflict.rowCount > 0) {
-        throw new ConflictError('This email address is already registered to another account.');
-      }
-    }
-
-    const updated = await query(
-      `UPDATE users SET
-         full_name = $1,
-         email = $2,
-         phone = $3,
-         is_email_verified = $4,
-         is_phone_verified = $5,
-         emergency_contact_phone = $6,
-         avatar_url = $7,
-         updated_at = NOW()
-       WHERE id = $8
-       RETURNING id, full_name, email, phone, is_email_verified, is_phone_verified, avatar_url, emergency_contact_phone, customer_rating, total_rides`,
-      [
-        body.fullName ?? cur.full_name,
-        nextEmail,
-        nextPhone,
-        emailChanged ? false : cur.is_email_verified,
-        phoneChanged ? false : cur.is_phone_verified,
-        body.emergencyContact ?? cur.emergency_contact_phone,
-        body.avatarUrl ?? cur.avatar_url,
-        req.user!.userId,
-      ]
-    );
-
-    const row = updated.rows[0];
+    const updated = await prisma.user.update({
+      where: { id: req.user!.userId },
+      data: {
+        ...(req.body.fullName !== undefined ? { fullName: req.body.fullName } : {}),
+        ...(req.body.email !== undefined ? { email: req.body.email } : {}),
+        ...(req.body.phone !== undefined
+          ? {
+              phone: req.body.phone.trim(),
+              ...(phoneChanged ? { isPhoneVerified: false } : {}),
+            }
+          : {}),
+        ...(req.body.emergencyContactPhone !== undefined
+          ? { emergencyContactPhone: req.body.emergencyContactPhone }
+          : {}),
+      },
+    });
     res.json({
-      id: row.id,
-      fullName: row.full_name,
-      email: row.email,
-      phone: row.phone,
-      isEmailVerified: row.is_email_verified,
-      isPhoneVerified: row.is_phone_verified,
-      ...(phoneChanged ? { phoneVerificationRequired: true } : {}),
-      ...(emailChanged ? { emailVerificationRequired: true } : {}),
-      avatarUrl: row.avatar_url ?? undefined,
-      emergencyContact: row.emergency_contact_phone ?? undefined,
-      rating: Number(row.customer_rating),
-      totalRides: row.total_rides,
+      id: updated.id,
+      fullName: updated.fullName,
+      email: updated.email,
+      phone: updated.phone,
+      role: updated.role,
+      isPhoneVerified: updated.isPhoneVerified,
+      phoneVerificationRequired: phoneChanged,
+      emergencyContactPhone: updated.emergencyContactPhone,
+      rating: Number(updated.ratingAvg),
+      totalRides: updated.totalRides,
     });
   })
 );
 
 usersRouter.get(
   '/me/settings',
+  authenticate,
   asyncHandler(async (req, res) => {
-    const resSettings = await query(
-      'SELECT * FROM user_settings WHERE user_id = $1',
-      [req.user!.userId]
-    );
-    if (resSettings.rowCount === 0) {
-      await query('INSERT INTO user_settings (user_id) VALUES ($1)', [req.user!.userId]);
-      const reload = await query('SELECT * FROM user_settings WHERE user_id = $1', [
-        req.user!.userId,
-      ]);
-      const row = reload.rows[0];
-      res.json({
-        selectedLanguageCode: row.app_language_code,
-        notificationPrefs: row.notification_prefs,
-        supportedLanguages: SUPPORTED_LANGUAGES,
-      });
-      return;
-    }
-    const row = resSettings.rows[0];
+    const prisma = getPrisma();
+    const settings = await prisma.userSettings.upsert({
+      where: { userId: req.user!.userId },
+      update: {},
+      create: { userId: req.user!.userId },
+    });
     res.json({
-      selectedLanguageCode: row.app_language_code,
-      notificationPrefs: row.notification_prefs,
-      supportedLanguages: SUPPORTED_LANGUAGES,
+      userId: settings.userId,
+      selectedLanguageCode: settings.appLanguageCode,
+      appLanguageCode: settings.appLanguageCode,
+      riderAppLanguage: settings.riderAppLanguage,
+      riderVoiceLanguage: settings.riderVoiceLanguage,
+      notificationPrefs: settings.notificationPrefs,
     });
   })
 );
 
 usersRouter.patch(
   '/me/settings',
+  authenticate,
   validateBody(updateSettingsSchema),
   asyncHandler(async (req, res) => {
-    const body = req.body as z.infer<typeof updateSettingsSchema>;
-    const existing = await query('SELECT * FROM user_settings WHERE user_id = $1', [
-      req.user!.userId,
-    ]);
-    const current = existing.rows[0];
-    const nextPrefs = body.notificationPrefs
-      ? { ...(current?.notification_prefs ?? {}), ...body.notificationPrefs, safetyAlerts: true }
-      : current?.notification_prefs ?? { safetyAlerts: true };
+    const prisma = getPrisma();
+    const existing = await prisma.userSettings.upsert({
+      where: { userId: req.user!.userId },
+      update: {},
+      create: { userId: req.user!.userId },
+    });
 
-    const updated = await query(
-      `UPDATE user_settings
-       SET app_language_code = $1, notification_prefs = $2::jsonb, updated_at = NOW()
-       WHERE user_id = $3
-       RETURNING *`,
-      [
-        body.selectedLanguageCode ?? current?.app_language_code ?? 'en',
-        JSON.stringify(nextPrefs),
-        req.user!.userId,
-      ]
-    );
+    const prevPrefs = (existing.notificationPrefs ?? {}) as Record<string, boolean>;
+    const mergedPrefs = {
+      rideUpdates: req.body.notificationPrefs?.rideUpdates ?? prevPrefs.rideUpdates ?? true,
+      promoOffers: req.body.notificationPrefs?.promoOffers ?? prevPrefs.promoOffers ?? true,
+      walletAlerts: req.body.notificationPrefs?.walletAlerts ?? prevPrefs.walletAlerts ?? true,
+      // Safety alerts remain mandatory
+      safetyAlerts: true,
+    };
+
+    const nextLangCode =
+      req.body.selectedLanguageCode ?? req.body.appLanguageCode ?? existing.appLanguageCode;
+
+    const updated = await prisma.userSettings.update({
+      where: { userId: req.user!.userId },
+      data: {
+        appLanguageCode: nextLangCode,
+        ...(req.body.riderAppLanguage !== undefined
+          ? { riderAppLanguage: req.body.riderAppLanguage }
+          : {}),
+        ...(req.body.riderVoiceLanguage !== undefined
+          ? { riderVoiceLanguage: req.body.riderVoiceLanguage }
+          : {}),
+        notificationPrefs: mergedPrefs,
+      },
+    });
 
     res.json({
-      selectedLanguageCode: updated.rows[0].app_language_code,
-      notificationPrefs: updated.rows[0].notification_prefs,
+      userId: updated.userId,
+      selectedLanguageCode: updated.appLanguageCode,
+      appLanguageCode: updated.appLanguageCode,
+      riderAppLanguage: updated.riderAppLanguage,
+      riderVoiceLanguage: updated.riderVoiceLanguage,
+      notificationPrefs: mergedPrefs,
     });
   })
 );
 
 usersRouter.get(
   '/me/notifications',
+  authenticate,
   asyncHandler(async (req, res) => {
-    const roleScope = req.query.scope === 'captain' ? 'captain' : 'customer';
-    const result = await query(
-      `SELECT id, category, title, body, is_read, created_at
-       FROM notifications
-       WHERE user_id = $1 AND role_scope = $2
-       ORDER BY created_at DESC`,
-      [req.user!.userId, roleScope]
-    );
-    res.json(
-      result.rows.map((row) => ({
-        id: row.id,
-        category: row.category,
-        title: row.title,
-        body: row.body,
-        read: row.is_read,
-        timestampLabel: new Date(row.created_at).toLocaleString('en-IN'),
-      }))
-    );
+    const prisma = getPrisma();
+    const [items, unreadCount] = await Promise.all([
+      prisma.notification.findMany({
+        where: { userId: req.user!.userId, roleScope: 'customer' },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      }),
+      prisma.notification.count({
+        where: { userId: req.user!.userId, roleScope: 'customer', isRead: false },
+      }),
+    ]);
+    res.json({ items, unreadCount });
   })
 );
 
 usersRouter.patch(
   '/me/notifications/:id/read',
+  authenticate,
   asyncHandler(async (req, res) => {
-    const updated = await query(
-      `UPDATE notifications SET is_read = TRUE
-       WHERE id = $1 AND user_id = $2
-       RETURNING id, is_read`,
-      [req.params.id, req.user!.userId]
-    );
-    if (updated.rowCount === 0) throw new NotFoundError('Notification not found.');
-    res.json({ id: updated.rows[0].id, read: true });
+    const prisma = getPrisma();
+    await prisma.notification.updateMany({
+      where: { id: req.params.id, userId: req.user!.userId },
+      data: { isRead: true },
+    });
+    res.json({ read: true });
   })
 );
 
 usersRouter.post(
   '/me/notifications/read-all',
+  authenticate,
   asyncHandler(async (req, res) => {
-    const roleScope = req.body?.scope === 'captain' ? 'captain' : 'customer';
-    await query(
-      'UPDATE notifications SET is_read = TRUE WHERE user_id = $1 AND role_scope = $2',
-      [req.user!.userId, roleScope]
-    );
-    res.json({ markedAllRead: true });
+    const prisma = getPrisma();
+    await prisma.notification.updateMany({
+      where: { userId: req.user!.userId, roleScope: 'customer', isRead: false },
+      data: { isRead: true },
+    });
+    res.json({ readAll: true });
   })
 );

@@ -1,160 +1,184 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { SUPPORT_TOPICS_META } from '../../config/catalog.js';
-import { query } from '../../config/db.js';
-import { authenticate } from '../../middlewares/auth.js';
-import { uploadMiddleware } from '../../middlewares/upload.js';
+import { storageService } from '../../config/storage.js';
+import { getPrisma } from '../../db/prisma.js';
+import { authenticate, optionalAuthenticate } from '../../middlewares/auth.js';
+import { upload } from '../../middlewares/upload.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
-import { NotFoundError } from '../../utils/errors.js';
 
 const createTicketSchema = z.object({
-  topic: z.string().trim().min(2),
-  description: z.string().trim().min(5),
-  tripId: z.string().optional(),
-  roleScope: z.enum(['customer', 'captain']).default('customer'),
+  topic: z.string().trim().min(2).default('General Help'),
+  category: z.string().trim().optional(),
+  rideId: z.string().optional(),
+  description: z.string().trim().min(5, 'Describe your issue clearly.'),
 });
 
-const chatMessageSchema = z.object({
-  text: z.string().trim().min(1),
-  attachmentUrl: z.string().optional(),
-  action: z.enum(['cancel_pass_ride', 'reschedule_pass_ride']).optional(),
-});
-
-function buildSupportBotReply(text: string, action?: string): string {
-  const lower = text.toLowerCase();
-  if (action === 'cancel_pass_ride' || lower.includes('cancel pass')) {
-    return 'Your scheduled Route Pass slot can be cancelled free of charge from Passes -> Schedule Options. Any unused rides remain intact in your pass balance.';
-  }
-  if (action === 'reschedule_pass_ride' || lower.includes('reschedule')) {
-    return 'You can pick a new morning or evening pickup time from Ride Schedule Options, and your daily OTP will update automatically for that slot.';
-  }
-  if (lower.includes('otp') || lower.includes('pin')) {
-    return 'Each scheduled Route Pass ride issues an independent 4-digit OTP valid for that day and assigned captain.';
-  }
-  if (lower.includes('wallet') || lower.includes('refund') || lower.includes('payment')) {
-    return 'Wallet top-ups settle instantaneously and cancelled ride refunds credit back to Ultra Wallet. Share the Transaction ID if you need manual review.';
-  }
-  return 'Thanks for reaching Ultra Rapido Support! Our 24/7 specialist team has logged your query and can escalate trip, pass, or payment issues right away.';
-}
+const chatMessageSchema = z
+  .object({
+    message: z.string().trim().min(1).optional(),
+    text: z.string().trim().min(1).optional(),
+    action: z.string().trim().optional(),
+  })
+  .refine((d) => Boolean(d.message || d.text), {
+    message: 'Message text is required.',
+  });
 
 export const supportRouter = Router();
 
-supportRouter.get('/topics', (_req, res) => {
-  res.json(SUPPORT_TOPICS_META);
-});
-
-supportRouter.use(authenticate);
-
 supportRouter.get(
-  '/tickets',
-  asyncHandler(async (req, res) => {
-    const scope = req.query.scope === 'captain' ? 'captain' : 'customer';
-    const result = await query(
-      `SELECT * FROM support_tickets WHERE user_id = $1 AND role_scope = $2 ORDER BY created_at DESC`,
-      [req.user!.userId, scope]
-    );
-    res.json(result.rows);
+  '/topics',
+  asyncHandler(async (_req, res) => {
+    res.json({ topics: SUPPORT_TOPICS_META });
   })
 );
 
 supportRouter.get(
-  '/tickets/:id',
+  '/tickets',
+  optionalAuthenticate,
   asyncHandler(async (req, res) => {
-    const result = await query(
-      'SELECT * FROM support_tickets WHERE id = $1 AND user_id = $2',
-      [req.params.id, req.user!.userId]
-    );
-    if (result.rowCount === 0) throw new NotFoundError('Support ticket not found.');
-    res.json(result.rows[0]);
+    const prisma = getPrisma();
+    const userId = req.user?.userId ?? 'usr-101';
+    const tickets = await prisma.supportTicket.findMany({
+      where: { userId, roleScope: 'customer' },
+      include: { responses: { orderBy: { createdAt: 'asc' } } },
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json({ tickets });
+  })
+);
+
+supportRouter.get(
+  '/tickets/:ticketId',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const prisma = getPrisma();
+    const ticket = await prisma.supportTicket.findFirst({
+      where: { id: req.params.ticketId, userId: req.user!.userId },
+      include: { responses: { orderBy: { createdAt: 'asc' } } },
+    });
+    res.json(ticket);
   })
 );
 
 supportRouter.post(
   '/tickets',
-  uploadMiddleware.single('attachment'),
+  authenticate,
+  upload.single('attachment'),
   validateBody(createTicketSchema),
   asyncHandler(async (req, res) => {
-    const body = req.body as z.infer<typeof createTicketSchema>;
-    const id = generatePrefixedId('TKT');
-    const attachmentUrl = req.file ? `/uploads/${req.file.filename}` : null;
+    const prisma = getPrisma();
+    let attachmentUrl: string | null = null;
+    let attachmentName: string | null = null;
 
-    const inserted = await query(
-      `INSERT INTO support_tickets (id, user_id, role_scope, trip_id, topic, description, attachment_url, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'open')
-       RETURNING *`,
-      [
-        id,
-        req.user!.userId,
-        body.roleScope,
-        body.tripId ?? null,
-        body.topic,
-        body.description,
+    if (req.file) {
+      const saved = await storageService.saveBuffer({
+        folder: 'support-customer',
+        originalName: req.file.originalname,
+        mimeType: req.file.mimetype,
+        buffer: req.file.buffer,
+      });
+      attachmentUrl = saved.publicUrl;
+      attachmentName = saved.originalName;
+    }
+
+    const ticketCode = `TKT-${Math.floor(100000 + Math.random() * 900000)}`;
+    const ticket = await prisma.supportTicket.create({
+      data: {
+        id: generatePrefixedId('TCK'),
+        ticketCode,
+        userId: req.user!.userId,
+        roleScope: 'customer',
+        category: req.body.category ?? 'customer_support',
+        topic: req.body.topic,
+        rideId: req.body.rideId ?? null,
+        description: req.body.description,
         attachmentUrl,
-      ]
-    );
-    res.status(201).json(inserted.rows[0]);
+        attachmentName,
+        status: 'open',
+        responses: {
+          create: {
+            id: generatePrefixedId('TR'),
+            senderRole: 'support',
+            message: `Ticket ${ticketCode} received. Our support specialist will respond shortly.`,
+          },
+        },
+      },
+      include: { responses: true },
+    });
+
+    res.status(201).json(ticket);
   })
 );
 
-supportRouter.get(
-  '/chat/messages',
-  asyncHandler(async (req, res) => {
-    const result = await query(
-      'SELECT * FROM support_chat_messages WHERE user_id = $1 ORDER BY created_at ASC',
-      [req.user!.userId]
-    );
-    res.json(
-      result.rows.map((m) => ({
-        id: m.id,
-        sender: m.sender,
-        text: m.text,
-        attachmentUrl: m.attachment_url ?? undefined,
-        timestampLabel: new Date(m.created_at).toLocaleTimeString('en-IN', {
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-      }))
-    );
-  })
-);
+const listChatHandler = asyncHandler(async (req, res) => {
+  const prisma = getPrisma();
+  const userId = req.user?.userId ?? 'usr-101';
+  const messages = await prisma.supportChatMessage.findMany({
+    where: { userId },
+    orderBy: { createdAt: 'asc' },
+    take: 100,
+  });
+  res.json({
+    messages: messages.map((m) => ({ ...m, text: m.message })),
+  });
+});
 
+const postChatHandler = asyncHandler(async (req, res) => {
+  const prisma = getPrisma();
+  const userId = req.user?.userId ?? 'usr-101';
+  const inputText = String(req.body.text ?? req.body.message ?? '').trim();
+  const action = req.body.action as string | undefined;
+
+  const userMsg = await prisma.supportChatMessage.create({
+    data: {
+      id: generatePrefixedId('MSG'),
+      userId,
+      sender: 'user',
+      message: inputText,
+    },
+  });
+
+  const lower = inputText.toLowerCase();
+  let replyText =
+    'Thanks for contacting Ultra Rapido Support. Could you share your Ride ID or pass reference?';
+  if (action === 'reschedule_pass_ride' || lower.includes('reschedule')) {
+    replyText =
+      'Ride Schedule Options: Open your active Route Pass -> Tap Edit Timing to update your morning or evening pickup slot.';
+  } else if (lower.includes('pass')) {
+    replyText =
+      'For Route or Distance Pass questions, open the Passes tab to check active km balance, daily schedule, or raise a ticket.';
+  } else if (lower.includes('refund') || lower.includes('fare') || lower.includes('wallet')) {
+    replyText =
+      'Wallet top-ups and eligible fare refunds reflect instantly inside your Wallet transaction ledger.';
+  } else if (lower.includes('cancel')) {
+    replyText =
+      'Cancelled rides before pickup never deduct distance or balance from active Distance or Route Passes.';
+  }
+
+  const botMsg = await prisma.supportChatMessage.create({
+    data: {
+      id: generatePrefixedId('MSG'),
+      userId,
+      sender: 'bot',
+      message: replyText,
+    },
+  });
+
+  res.status(201).json({
+    userMessage: { ...userMsg, text: userMsg.message },
+    botReply: { ...botMsg, text: botMsg.message },
+  });
+});
+
+supportRouter.get('/chat', optionalAuthenticate, listChatHandler);
+supportRouter.post('/chat', optionalAuthenticate, validateBody(chatMessageSchema), postChatHandler);
+supportRouter.get('/chat/messages', optionalAuthenticate, listChatHandler);
 supportRouter.post(
   '/chat/messages',
-  uploadMiddleware.single('attachment'),
+  optionalAuthenticate,
   validateBody(chatMessageSchema),
-  asyncHandler(async (req, res) => {
-    const body = req.body as z.infer<typeof chatMessageSchema>;
-    const attachmentUrl = req.file ? `/uploads/${req.file.filename}` : body.attachmentUrl ?? null;
-
-    const userMsg = await query(
-      `INSERT INTO support_chat_messages (id, user_id, sender, text, attachment_url)
-       VALUES ($1, $2, 'user', $3, $4)
-       RETURNING *`,
-      [generatePrefixedId('MSG'), req.user!.userId, body.text, attachmentUrl]
-    );
-
-    const botText = buildSupportBotReply(body.text, body.action);
-    const botMsg = await query(
-      `INSERT INTO support_chat_messages (id, user_id, sender, text)
-       VALUES ($1, $2, 'bot', $3)
-       RETURNING *`,
-      [generatePrefixedId('MSG'), req.user!.userId, botText]
-    );
-
-    res.status(201).json({
-      userMessage: {
-        id: userMsg.rows[0].id,
-        sender: 'user',
-        text: userMsg.rows[0].text,
-        attachmentUrl: userMsg.rows[0].attachment_url ?? undefined,
-      },
-      botReply: {
-        id: botMsg.rows[0].id,
-        sender: 'bot',
-        text: botMsg.rows[0].text,
-      },
-    });
-  })
+  postChatHandler
 );

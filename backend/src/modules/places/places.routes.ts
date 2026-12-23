@@ -1,122 +1,64 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { query } from '../../config/db.js';
-import { authenticate } from '../../middlewares/auth.js';
+import { RIDER_ZONE_HUBS, VEHICLE_PRICING_CATALOG } from '../../config/catalog.js';
+import { getPrisma } from '../../db/prisma.js';
+import { authenticate, optionalAuthenticate } from '../../middlewares/auth.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
-import { NotFoundError } from '../../utils/errors.js';
+import { d, moneyNumber } from '../../utils/decimal.js';
+import { BadRequestError, NotFoundError } from '../../utils/errors.js';
 
 const createSavedPlaceSchema = z.object({
-  title: z.string().trim().min(1),
-  address: z.string().trim().min(3),
-  label: z.enum(['Home', 'Work', 'Other']).default('Other'),
-  latitude: z.number().optional(),
-  longitude: z.number().optional(),
-  isFavorite: z.boolean().default(true),
+  title: z.string().trim().min(1).optional(),
+  label: z.string().trim().min(1).optional(),
+  address: z.string().trim().min(2),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  placeType: z.enum(['home', 'work', 'favorite']).optional(),
 });
 
-const toggleFavoriteSchema = z.object({
-  isFavorite: z.boolean().optional(),
-  title: z.string().trim().min(1).optional(),
-  address: z.string().trim().min(3).optional(),
-  label: z.enum(['Home', 'Work', 'Other']).optional(),
+const updateSavedPlaceSchema = createSavedPlaceSchema.partial();
+
+const validatePromoSchema = z.object({
+  code: z.string().trim().min(2),
+  fareInr: z.number().nonnegative().default(100),
 });
 
 export const placesRouter = Router();
 
 placesRouter.get(
-  '/safe-places',
-  asyncHandler(async (req, res) => {
-    const category = typeof req.query.category === 'string' ? req.query.category : undefined;
-    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
-
-    const result = await query<{
-      id: string;
-      category: string;
-      name: string;
-      distance_label: string;
-      address: string;
-    }>(
-      category
-        ? 'SELECT * FROM safe_places WHERE category = $1 ORDER BY id'
-        : 'SELECT * FROM safe_places ORDER BY id',
-      category ? [category] : []
-    );
-
-    const filtered = result.rows
-      .filter((row) =>
-        q
-          ? row.name.toLowerCase().includes(q) || row.address.toLowerCase().includes(q)
-          : true
-      )
-      .map((row) => ({
-        id: row.id,
-        category: row.category,
-        name: row.name,
-        distanceLabel: row.distance_label,
-        address: row.address,
-      }));
-
-    res.json(filtered);
+  '/catalog',
+  asyncHandler(async (_req, res) => {
+    const prisma = getPrisma();
+    const [safePlaces, promos] = await Promise.all([
+      prisma.safePlace.findMany({ orderBy: { name: 'asc' } }),
+      prisma.promoCode.findMany({ where: { isActive: true } }),
+    ]);
+    res.json({
+      vehicles: Object.values(VEHICLE_PRICING_CATALOG),
+      hubs: RIDER_ZONE_HUBS,
+      safePlaces,
+      promoCodes: promos.map((p) => ({
+        ...p,
+        maxDiscountInr: moneyNumber(p.maxDiscountInr),
+        minFareInr: moneyNumber(p.minFareInr),
+      })),
+    });
   })
 );
 
-placesRouter.get('/catalog', (_req, res) => {
-  res.json({
-    defaultPickupAddress: '215, A.P.H.B.Colony, Srikakulam, Andhra Pradesh',
-    landmarks: ['Srikakulam Junction', 'RTC Complex', '7 Road Junction'],
-    recentLocations: [
-      {
-        id: 'rec-1',
-        title: 'Municipal Complex',
-        address: 'Main Road, Railway Station Rd, Amadalavalasa, AP',
-      },
-      {
-        id: 'rec-2',
-        title: 'RTC Complex',
-        address: 'RTC Complex Area, Shanti Nagar Colony, Balaga, AP',
-      },
-      {
-        id: 'rec-3',
-        title: 'Arasavilli',
-        address: 'Srikakulam, Andhra Pradesh, India',
-      },
-    ],
-    popularPlaces: [
-      {
-        id: 'pop-bus',
-        title: 'Bus Stand',
-        address: 'RTC Bus Stand, Srikakulam, Andhra Pradesh',
-      },
-      {
-        id: 'pop-rail',
-        title: 'Railway station',
-        address: 'Srikakulam Road Railway Station, Amadalavalasa',
-      },
-    ],
-  });
-});
-
 placesRouter.get(
   '/saved',
-  authenticate,
+  optionalAuthenticate,
   asyncHandler(async (req, res) => {
-    const result = await query(
-      'SELECT * FROM saved_places WHERE user_id = $1 ORDER BY created_at DESC',
-      [req.user!.userId]
-    );
-    res.json(
-      result.rows.map((r) => ({
-        id: r.id,
-        title: r.title,
-        address: r.address,
-        label: r.place_type,
-        latitude: r.latitude ? Number(r.latitude) : undefined,
-        longitude: r.longitude ? Number(r.longitude) : undefined,
-        isFavorite: r.is_favorite,
-      }))
-    );
+    const prisma = getPrisma();
+    const userId = req.user?.userId ?? 'usr-101';
+    const places = await prisma.savedPlace.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json({ places });
   })
 );
 
@@ -125,83 +67,122 @@ placesRouter.post(
   authenticate,
   validateBody(createSavedPlaceSchema),
   asyncHandler(async (req, res) => {
-    const body = req.body as z.infer<typeof createSavedPlaceSchema>;
-    const id = generatePrefixedId('sav');
-    const inserted = await query(
-      `INSERT INTO saved_places (id, user_id, title, address, place_type, latitude, longitude, is_favorite)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING *`,
-      [
-        id,
-        req.user!.userId,
-        body.title,
-        body.address,
-        body.label,
-        body.latitude ?? null,
-        body.longitude ?? null,
-        body.isFavorite,
-      ]
-    );
-    const r = inserted.rows[0];
-    res.status(201).json({
-      id: r.id,
-      title: r.title,
-      address: r.address,
-      label: r.place_type,
-      latitude: r.latitude ? Number(r.latitude) : undefined,
-      longitude: r.longitude ? Number(r.longitude) : undefined,
-      isFavorite: r.is_favorite,
+    const prisma = getPrisma();
+    const resolvedLabel = req.body.title || req.body.label || 'Favorite';
+    const place = await prisma.savedPlace.create({
+      data: {
+        id: generatePrefixedId('SAV'),
+        userId: req.user!.userId,
+        label: resolvedLabel,
+        address: req.body.address,
+        latitude: req.body.latitude ?? null,
+        longitude: req.body.longitude ?? null,
+        placeType:
+          req.body.placeType ??
+          (resolvedLabel.toLowerCase() === 'home'
+            ? 'home'
+            : resolvedLabel.toLowerCase() === 'work'
+              ? 'work'
+              : 'favorite'),
+      },
     });
+    res.status(201).json({ ...place, title: place.label });
   })
 );
 
 placesRouter.patch(
-  '/saved/:id',
+  '/saved/:placeId',
   authenticate,
-  validateBody(toggleFavoriteSchema),
+  validateBody(updateSavedPlaceSchema),
   asyncHandler(async (req, res) => {
-    const body = req.body as z.infer<typeof toggleFavoriteSchema>;
-    const existing = await query(
-      'SELECT * FROM saved_places WHERE id = $1 AND user_id = $2',
-      [req.params.id, req.user!.userId]
-    );
-    if (existing.rowCount === 0) throw new NotFoundError('Saved place not found.');
-    const cur = existing.rows[0];
-
-    const updated = await query(
-      `UPDATE saved_places
-       SET title = $1, address = $2, place_type = $3, is_favorite = $4
-       WHERE id = $5 AND user_id = $6
-       RETURNING *`,
-      [
-        body.title ?? cur.title,
-        body.address ?? cur.address,
-        body.label ?? cur.place_type,
-        body.isFavorite ?? cur.is_favorite,
-        req.params.id,
-        req.user!.userId,
-      ]
-    );
-    const r = updated.rows[0];
-    res.json({
-      id: r.id,
-      title: r.title,
-      address: r.address,
-      label: r.place_type,
-      isFavorite: r.is_favorite,
+    const prisma = getPrisma();
+    const existing = await prisma.savedPlace.findFirst({
+      where: { id: req.params.placeId, userId: req.user!.userId },
     });
+    if (!existing) {
+      throw new NotFoundError('Saved place not found.');
+    }
+    const updated = await prisma.savedPlace.update({
+      where: { id: existing.id },
+      data: {
+        ...(req.body.title || req.body.label
+          ? { label: req.body.title ?? req.body.label }
+          : {}),
+        ...(req.body.address !== undefined ? { address: req.body.address } : {}),
+        ...(req.body.latitude !== undefined ? { latitude: req.body.latitude } : {}),
+        ...(req.body.longitude !== undefined ? { longitude: req.body.longitude } : {}),
+      },
+    });
+    res.json({ ...updated, title: updated.label });
   })
 );
 
 placesRouter.delete(
-  '/saved/:id',
+  '/saved/:placeId',
   authenticate,
   asyncHandler(async (req, res) => {
-    const deleted = await query(
-      'DELETE FROM saved_places WHERE id = $1 AND user_id = $2',
-      [req.params.id, req.user!.userId]
-    );
-    if (deleted.rowCount === 0) throw new NotFoundError('Saved place not found.');
-    res.json({ deleted: true, id: req.params.id });
+    const prisma = getPrisma();
+    const deleted = await prisma.savedPlace.deleteMany({
+      where: { id: req.params.placeId, userId: req.user!.userId },
+    });
+    if (deleted.count === 0) {
+      throw new NotFoundError('Saved place not found.');
+    }
+    res.json({ deleted: true });
+  })
+);
+
+const listSafePlacesHandler = asyncHandler(async (req, res) => {
+  const prisma = getPrisma();
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+  const all = await prisma.safePlace.findMany({ orderBy: { name: 'asc' } });
+  const filtered = search
+    ? all.filter(
+        (p) =>
+          p.name.toLowerCase().includes(search) ||
+          p.area.toLowerCase().includes(search) ||
+          p.category.toLowerCase().includes(search)
+      )
+    : all;
+  res.json({ safePlaces: filtered });
+});
+
+placesRouter.get('/safe', listSafePlacesHandler);
+placesRouter.get('/safe-places', listSafePlacesHandler);
+
+placesRouter.post(
+  '/promos/validate',
+  validateBody(validatePromoSchema),
+  asyncHandler(async (req, res) => {
+    const prisma = getPrisma();
+    const code = req.body.code.toUpperCase();
+    const promo = await prisma.promoCode.findUnique({ where: { code } });
+    if (!promo || !promo.isActive || (promo.expiresAt && promo.expiresAt.getTime() < Date.now())) {
+      throw new BadRequestError('Promo code is invalid or has expired.', undefined, 'INVALID_PROMO');
+    }
+    const minFare = d(promo.minFareInr);
+    const fare = d(req.body.fareInr);
+    if (fare.lt(minFare)) {
+      throw new BadRequestError(
+        `Minimum fare of ₹${minFare.toFixed(0)} is required for ${promo.code}.`,
+        { minFareInr: minFare.toNumber() },
+        'PROMO_MIN_FARE_NOT_MET'
+      );
+    }
+
+    const rawDiscount = fare.mul(promo.discountPercent).div(100);
+    const discount = rawDiscount.gt(d(promo.maxDiscountInr))
+      ? d(promo.maxDiscountInr)
+      : rawDiscount;
+    const finalFare = d(Math.max(0, fare.minus(discount).toNumber()));
+
+    res.json({
+      valid: true,
+      code: promo.code,
+      title: promo.title,
+      discountPercent: promo.discountPercent,
+      discountInr: moneyNumber(discount),
+      finalFareInr: moneyNumber(finalFare),
+    });
   })
 );

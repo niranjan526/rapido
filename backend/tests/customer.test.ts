@@ -1,15 +1,21 @@
-import { initInMemoryTestDb } from './setupTestDb.js';
+import { createUnifiedTestDb, type UnifiedTestDbHandle } from './setupPrismaTestDb.js';
 import request from 'supertest';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
-import { query } from '../src/config/db.js';
 import { env } from '../src/config/env.js';
+
+let testDb: UnifiedTestDbHandle;
+const query = (sql: string) => testDb.pg.query(sql);
+
+afterAll(async () => {
+  await testDb?.close();
+});
 
 let app: ReturnType<typeof createApp>;
 let customerToken = '';
 
 beforeAll(async () => {
-  await initInMemoryTestDb();
+  testDb = await createUnifiedTestDb();
   app = createApp();
 
   // Seeded customer logs in via phone number + SMS OTP
@@ -36,7 +42,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     const res = await request(app).get('/health');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ok');
-    expect(res.body.service).toBe('ultra-rapido-customer-backend');
+    expect(res.body.service).toBe('ultra-rapido-unified-backend');
   });
 
   it('signs up without email, logs in with password OR Phone OTP, and persists settings', async () => {
@@ -159,7 +165,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(invalidOtp.status).toBe(400);
 
     await query(
-      `UPDATE otp_challenges SET expires_at = NOW() - INTERVAL '1 minute'
+      `UPDATE otp_verifications SET expires_at = NOW() - INTERVAL '1 minute'
        WHERE LOWER(target) = 'ananya@example.com' AND channel = 'email'`
     );
     const expiredOtp = await request(app).post('/api/v1/auth/otp/verify').send({
@@ -171,7 +177,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     expect(expiredOtp.status).toBe(410);
 
     await query(
-      `UPDATE otp_challenges SET created_at = NOW() - INTERVAL '60 seconds'
+      `UPDATE otp_verifications SET created_at = NOW() - INTERVAL '60 seconds'
        WHERE LOWER(target) = 'ananya@example.com' AND channel = 'email'`
     );
     const resentOtp = await request(app).post('/api/v1/auth/otp/resend').send({
@@ -314,7 +320,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
 
     // Direct /otp/send + /otp/verify login works for customer phone
     await query(
-      `UPDATE otp_challenges SET created_at = NOW() - INTERVAL '60 seconds'
+      `UPDATE otp_verifications SET created_at = NOW() - INTERVAL '60 seconds'
        WHERE target = '9876543212' AND purpose = 'login'`
     );
     const otpSendLogin = await request(app).post('/api/v1/auth/otp/send').send({
@@ -666,7 +672,7 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     // Login via bare 10-digit phone and +91 phone with SMS OTP
     for (const phone of ['9876540011', '+91 98765-40011']) {
       await query(
-        `UPDATE otp_challenges SET created_at = NOW() - INTERVAL '60 seconds'
+        `UPDATE otp_verifications SET created_at = NOW() - INTERVAL '60 seconds'
          WHERE purpose = 'login'`
       );
       const otpReq = await request(app).post('/api/v1/auth/login').send({
