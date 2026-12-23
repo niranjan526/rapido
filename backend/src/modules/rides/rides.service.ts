@@ -1,117 +1,96 @@
-import { forUpdateClause, query, withTransaction } from '../../config/db.js';
-import { VEHICLE_PRICING_CATALOG, type VehicleId } from '../../config/catalog.js';
-import { generateFourDigitOtp, generatePrefixedId } from '../../utils/crypto.js';
-import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
+import { Prisma } from '@prisma/client';
 import {
-  applyDistancePassDeductionInTx,
-  evaluateDistanceCoverage,
-  listDistancePasses,
-  type PassCoverageStatus,
-} from '../passes/distancePass.service.js';
+  PRICING_DEFAULTS,
+  VEHICLE_PRICING_CATALOG,
+  type VehicleCategory,
+} from '../../config/catalog.js';
+import { getPrisma } from '../../db/prisma.js';
+import { broadcastToHub, emitToDriver, emitToRide, emitToUser } from '../../realtime/socket.js';
+import { generatePrefixedId } from '../../utils/crypto.js';
+import { d, moneyNumber } from '../../utils/decimal.js';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
+import { haversineDistanceKm } from '../../utils/geo.js';
+import {
+  calculateDriverEarningsFromFare,
+  calculateFareFromConfig,
+} from '../finance/fareEngine.service.js';
+import * as distancePassService from '../passes/distancePass.service.js';
+import * as rideOtpService from '../rideOtp/rideOtp.service.js';
 
-interface TripRow {
-  id: string;
-  customer_id: string;
-  rider_id: string | null;
-  vehicle_id: VehicleId;
-  booking_type: 'standard' | 'route_pass' | 'distance_pass';
-  booking_for: 'self' | 'someone_else';
-  pickup_address: string;
-  drop_address: string;
-  pickup_lat: string | null;
-  pickup_lng: string | null;
-  drop_lat: string | null;
-  drop_lng: string | null;
-  status: 'searching' | 'upcoming' | 'accepted' | 'in_progress' | 'completed' | 'cancelled';
-  payment_method_type: 'cash' | 'wallet' | 'card' | 'upi';
-  quoted_fare_inr: string;
-  final_fare_inr: string;
-  promo_code: string | null;
-  discount_inr: string;
-  route_distance_km: string;
-  actual_distance_km: string | null;
-  pass_id: string | null;
-  pass_coverage_status: PassCoverageStatus;
-  covered_distance_km: string;
-  deducted_distance_km: string;
-  uncovered_fare_inr: string;
-  scheduled_date_iso: string | null;
-  scheduled_time_label: string | null;
-  journey_slot: 'morning' | 'evening' | 'single' | null;
-  cancel_reason: string | null;
-  customer_rating: number | null;
-  customer_feedback: string | null;
-  captain_name_snapshot: string | null;
-  captain_phone_snapshot: string | null;
-  captain_rating_snapshot: string | null;
-  vehicle_plate_snapshot: string | null;
-  created_at: string;
-  completed_at: string | null;
+async function getPricingConfigForCategory(category: string) {
+  const prisma = getPrisma();
+  const row = await prisma.pricingConfig.findUnique({
+    where: { vehicleCategory: category },
+  });
+  if (row) return row;
+
+  const fallback =
+    VEHICLE_PRICING_CATALOG[category as VehicleCategory] ?? VEHICLE_PRICING_CATALOG.bike;
+  return prisma.pricingConfig.upsert({
+    where: { vehicleCategory: fallback.id },
+    update: {},
+    create: {
+      id: `cfg-${fallback.id}`,
+      vehicleCategory: fallback.id,
+      cityCode: 'HYD',
+      baseFareInr: fallback.baseFare.toFixed(2),
+      baseDistanceKm: fallback.baseDistanceKm.toFixed(2),
+      perKmRateInr: fallback.perKmRate.toFixed(2),
+      perMinuteRateInr: fallback.perMinRate.toFixed(2),
+      waitingChargePerMinInr: fallback.waitingChargePerMin.toFixed(2),
+      freeWaitingMinutes: fallback.freeWaitingMins,
+      minimumFareInr: fallback.minimumFare.toFixed(2),
+      surgeMultiplierMin: fallback.surgeMin.toFixed(2),
+      surgeMultiplierMax: fallback.surgeMax.toFixed(2),
+      nightChargePercent: fallback.nightChargePercent.toFixed(2),
+      nightWindowStart: fallback.nightStart,
+      nightWindowEnd: fallback.nightEnd,
+      gstPercent: fallback.gstPercent.toFixed(2),
+      commissionPercent: fallback.commissionPercent.toFixed(2),
+      cancellationFeeInr: fallback.cancellationFee.toFixed(2),
+      cancellationFreeWaitMins: fallback.cancellationFreeWaitMins,
+      accessPassFeeInr: fallback.accessPassFee.toFixed(2),
+      accessPassDurationMode: 'end_of_day',
+      accessPassAppliesToPassRides: false,
+      passRideIncentiveDefaultInr: fallback.passRideIncentiveDefault.toFixed(2),
+      isActive: true,
+    },
+  });
 }
 
-function toTripDto(row: TripRow, stops: string[] = []) {
-  return {
-    id: row.id,
-    pickupAddress: row.pickup_address,
-    dropAddress: row.drop_address,
-    pickupLat: row.pickup_lat !== null ? Number(row.pickup_lat) : undefined,
-    pickupLng: row.pickup_lng !== null ? Number(row.pickup_lng) : undefined,
-    dropLat: row.drop_lat !== null ? Number(row.drop_lat) : undefined,
-    dropLng: row.drop_lng !== null ? Number(row.drop_lng) : undefined,
-    stops,
-    vehicleId: row.vehicle_id,
-    bookingType: row.booking_type,
-    bookingFor: row.booking_for,
-    status: row.status,
-    dateLabel: new Date(row.created_at).toLocaleString('en-IN'),
-    fareInr: Number(row.final_fare_inr),
-    quotedFareInr: Number(row.quoted_fare_inr),
-    discountInr: Number(row.discount_inr),
-    promoCode: row.promo_code ?? undefined,
-    paymentMethodType: row.payment_method_type,
-    routeDistanceKm: Number(row.route_distance_km),
-    actualDistanceKm: row.actual_distance_km ? Number(row.actual_distance_km) : undefined,
-    passId: row.pass_id ?? undefined,
-    passCoverageStatus: row.pass_coverage_status,
-    coveredDistanceKm: Number(row.covered_distance_km),
-    deductedDistanceKm: Number(row.deducted_distance_km),
-    uncoveredFareInr: Number(row.uncovered_fare_inr),
-    scheduledDateIso: row.scheduled_date_iso ?? undefined,
-    scheduledTimeLabel: row.scheduled_time_label ?? undefined,
-    journeySlot: row.journey_slot ?? undefined,
-    captainId: row.rider_id ?? undefined,
-    captainName: row.captain_name_snapshot ?? 'Vikram Singh',
-    captainPhone: row.captain_phone_snapshot ?? undefined,
-    captainRating: row.captain_rating_snapshot ? Number(row.captain_rating_snapshot) : 4.9,
-    vehicleNumber: row.vehicle_plate_snapshot ?? 'AP 30 AB 4821',
-    cancelReason: row.cancel_reason ?? undefined,
-    customerRating: row.customer_rating ?? undefined,
-    customerFeedback: row.customer_feedback ?? undefined,
-  };
-}
-
-function haversineDistanceKm(
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number
-): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const R = 6371;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) *
-      Math.cos(toRad(lat2)) *
-      Math.sin(dLng / 2) *
-      Math.sin(dLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Number((R * c).toFixed(1));
+function resolveEstimatedDistanceKm(input: {
+  pickupLat?: number;
+  pickupLng?: number;
+  dropLat?: number;
+  dropLng?: number;
+  routeDistanceKm?: number;
+  stops?: string[];
+}): number {
+  let dist = input.routeDistanceKm;
+  if (
+    !dist &&
+    typeof input.pickupLat === 'number' &&
+    typeof input.pickupLng === 'number' &&
+    typeof input.dropLat === 'number' &&
+    typeof input.dropLng === 'number'
+  ) {
+    const raw = haversineDistanceKm(
+      input.pickupLat,
+      input.pickupLng,
+      input.dropLat,
+      input.dropLng
+    );
+    dist = Math.max(1.2, Math.round(raw * 1.25 * 100) / 100);
+  }
+  if (!dist) dist = 4.5;
+  if (input.stops && input.stops.length > 0) {
+    dist = Math.round((dist + input.stops.length * 1.2) * 100) / 100;
+  }
+  return dist;
 }
 
 export async function generateVehicleQuotes(
-  customerId: string | undefined,
+  userId: string | undefined,
   input: {
     pickupAddress: string;
     dropAddress: string;
@@ -124,72 +103,82 @@ export async function generateVehicleQuotes(
     promoCode?: string;
   }
 ) {
-  const derivedDistance =
-    typeof input.routeDistanceKm === 'number'
-      ? input.routeDistanceKm
-      : typeof input.pickupLat === 'number' &&
-          typeof input.pickupLng === 'number' &&
-          typeof input.dropLat === 'number' &&
-          typeof input.dropLng === 'number'
-        ? haversineDistanceKm(
-            input.pickupLat,
-            input.pickupLng,
-            input.dropLat,
-            input.dropLng
-          )
-        : 4.8;
-  const distanceKm = Math.max(0.5, derivedDistance);
-  const stopPenaltyInr = (input.stops?.length ?? 0) * 10;
+  const prisma = getPrisma();
+  const distanceKm = resolveEstimatedDistanceKm(input);
+  const durationMins = Math.max(6, Math.round(distanceKm * 3.1));
 
-  let promo: { code: string; discount_inr: string; vehicle_id: VehicleId | null } | null = null;
-  if (input.promoCode) {
-    const pRes = await query<{ code: string; discount_inr: string; vehicle_id: VehicleId | null }>(
-      `SELECT code, discount_inr, vehicle_id FROM promo_codes
-       WHERE UPPER(code) = $1 AND is_active = TRUE`,
-      [input.promoCode.trim().toUpperCase()]
-    );
-    promo = pRes.rows[0] ?? null;
+  let configs = await prisma.pricingConfig.findMany({ where: { isActive: true } });
+  if (configs.length === 0) {
+    for (const def of PRICING_DEFAULTS) {
+      configs.push(await getPricingConfigForCategory(def.id));
+    }
   }
 
-  const options = await Promise.all(
-    Object.values(VEHICLE_PRICING_CATALOG).map(async (v) => {
-      const computedFare =
-        distanceKm <= 3
-          ? v.defaultFareInr + stopPenaltyInr
-          : Math.round(v.baseFareInr + distanceKm * v.perKmRateInr + stopPenaltyInr);
-      const promoApplies =
-        promo && (!promo.vehicle_id || promo.vehicle_id === v.id);
-      const promoDiscount = promoApplies ? Math.min(computedFare, Number(promo!.discount_inr)) : 0;
-      const fareAfterPromo = Math.max(0, computedFare - promoDiscount);
+  let promo = null;
+  if (input.promoCode) {
+    const candidate = await prisma.promoCode.findUnique({
+      where: { code: input.promoCode.trim().toUpperCase() },
+    });
+    if (
+      candidate &&
+      candidate.isActive &&
+      (!candidate.expiresAt || candidate.expiresAt.getTime() > Date.now())
+    ) {
+      promo = candidate;
+    }
+  }
 
-      const passCoverage = customerId
-        ? await evaluateDistanceCoverage(customerId, {
-            vehicleId: v.id,
-            quotedFareInr: fareAfterPromo,
-            routeDistanceKm: distanceKm,
-          })
-        : null;
+  const distanceCoverage = await distancePassService.quoteDistancePassCoverage({
+    userId,
+    distanceKm,
+    estimatedFareInr: distanceKm * 15,
+  });
 
-      return {
-        id: v.id,
-        name: v.name,
-        capacity: v.capacity,
-        etaMinutes: v.etaMinutes,
-        fareInr: fareAfterPromo,
-        originalFareInr:
-          promoDiscount > 0 ? computedFare : v.originalFareInr,
-        promoApplied: promoApplies ? promo!.code : undefined,
-        passCoverage,
-      };
-    })
-  );
+  const quotes = configs.map((cfg) => {
+    const meta =
+      VEHICLE_PRICING_CATALOG[cfg.vehicleCategory as VehicleCategory] ??
+      VEHICLE_PRICING_CATALOG.bike;
+    const baseCalc = calculateFareFromConfig(cfg, {
+      vehicleCategory: cfg.vehicleCategory,
+      distanceKm,
+      durationMins,
+      isNightTrip: false,
+    });
+    const gross = d(baseCalc.grossFareInr);
+    let promoDiscount = d(0);
+    if (promo && gross.gte(d(promo.minFareInr))) {
+      const pctDisc = gross.mul(promo.discountPercent).div(100);
+      promoDiscount = pctDisc.gt(d(promo.maxDiscountInr)) ? d(promo.maxDiscountInr) : pctDisc;
+    }
+    const finalFare = d(Math.max(0, gross.minus(promoDiscount).toNumber()));
+    return {
+      vehicleId: cfg.vehicleCategory,
+      vehicleCategory: cfg.vehicleCategory,
+      name: meta.name,
+      etaMins: meta.etaMins,
+      capacityLabel: meta.capacityLabel,
+      tagline: meta.tagline,
+      icon: meta.icon,
+      distanceKm,
+      durationMins,
+      baseFareInr: Number(cfg.baseFareInr),
+      perKmRateInr: Number(cfg.perKmRateInr),
+      estimatedFareInr: moneyNumber(gross),
+      promoDiscountInr: moneyNumber(promoDiscount),
+      finalFareInr: moneyNumber(finalFare),
+    };
+  });
 
   return {
-    pickupAddress: input.pickupAddress,
-    dropAddress: input.dropAddress,
+    distanceKm,
     routeDistanceKm: distanceKm,
+    durationMins,
     promoValid: Boolean(promo),
-    options,
+    promoApplied: promo ? promo.code : null,
+    distancePassEligible: distanceCoverage.passCoverageStatus !== 'not_applicable',
+    distanceCoverage,
+    quotes,
+    options: quotes,
   };
 }
 
@@ -203,23 +192,19 @@ export async function bookRide(
     dropLat?: number;
     dropLng?: number;
     pickupLocation?: {
-      placeId?: string;
       locationName: string;
       address: string;
       latitude: number;
       longitude: number;
-      locationType?: 'pickup' | 'drop';
     };
     dropLocation?: {
-      placeId?: string;
       locationName: string;
       address: string;
       latitude: number;
       longitude: number;
-      locationType?: 'pickup' | 'drop';
     };
     stops?: string[];
-    vehicleId: VehicleId;
+    vehicleId: VehicleCategory;
     paymentMethodId: string;
     quotedFareInr: number;
     routeDistanceKm?: number;
@@ -230,388 +215,758 @@ export async function bookRide(
     scheduledTimeLabel?: string;
   }
 ) {
-  const pickupLat = input.pickupLat ?? input.pickupLocation?.latitude ?? null;
-  const pickupLng = input.pickupLng ?? input.pickupLocation?.longitude ?? null;
-  const dropLat = input.dropLat ?? input.dropLocation?.latitude ?? null;
-  const dropLng = input.dropLng ?? input.dropLocation?.longitude ?? null;
-  const computedDistance =
-    typeof input.routeDistanceKm === 'number'
-      ? input.routeDistanceKm
-      : pickupLat !== null && pickupLng !== null && dropLat !== null && dropLng !== null
-        ? haversineDistanceKm(pickupLat, pickupLng, dropLat, dropLng)
-        : 5;
-  const distanceKm = Math.max(0.5, computedDistance);
-  const tripId = generatePrefixedId('TRP');
+  const prisma = getPrisma();
+  const pickupLat = input.pickupLocation?.latitude ?? input.pickupLat ?? 17.4486;
+  const pickupLng = input.pickupLocation?.longitude ?? input.pickupLng ?? 78.3908;
+  const dropLat = input.dropLocation?.latitude ?? input.dropLat ?? 17.4326;
+  const dropLng = input.dropLocation?.longitude ?? input.dropLng ?? 78.4071;
 
-  // Determine payment method type from paymentMethodId or user's stored payment methods
-  const pmRes = await query<{ method_type: 'cash' | 'wallet' | 'card' | 'upi' }>(
-    `SELECT method_type FROM payment_methods WHERE id = $1 AND user_id = $2 LIMIT 1`,
-    [input.paymentMethodId, customerId]
-  );
-  const inferredMethod: 'cash' | 'wallet' | 'card' | 'upi' =
-    pmRes.rows[0]?.method_type ??
+  const estimatedDistanceKm = resolveEstimatedDistanceKm({
+    pickupLat,
+    pickupLng,
+    dropLat,
+    dropLng,
+    routeDistanceKm: input.routeDistanceKm,
+    stops: input.stops,
+  });
+  const estimatedDurationMins = Math.max(6, Math.round(estimatedDistanceKm * 3.1));
+
+  const cfg = await getPricingConfigForCategory(input.vehicleId);
+  const fareCalc = calculateFareFromConfig(cfg, {
+    vehicleCategory: input.vehicleId,
+    distanceKm: estimatedDistanceKm,
+    durationMins: estimatedDurationMins,
+    isNightTrip: false,
+  });
+
+  const paymentMethod = await prisma.paymentMethod.findUnique({
+    where: { id: input.paymentMethodId },
+  });
+  const resolvedPayType =
+    paymentMethod?.methodType ??
     (input.paymentMethodId.includes('wallet')
       ? 'wallet'
       : input.paymentMethodId.includes('upi')
         ? 'upi'
-        : input.paymentMethodId.includes('card')
-          ? 'card'
-          : 'cash');
+        : 'cash');
 
-  // Evaluate Distance Pass coverage if applicable
-  const coverage = await evaluateDistanceCoverage(customerId, {
-    vehicleId: input.vehicleId,
-    quotedFareInr: input.quotedFareInr,
-    routeDistanceKm: distanceKm,
-  });
+  let bookingType: 'standard' | 'route_pass' | 'distance_pass' = 'standard';
+  let passCoverage = {
+    passId: null as string | null,
+    passCoverageStatus: 'not_applicable',
+    coveredDistanceKm: 0,
+    uncoveredDistanceKm: estimatedDistanceKm,
+    uncoveredFareInr: moneyNumber(fareCalc.grossFareInr),
+    remainingKmBefore: 0,
+    remainingKmAfterProjected: 0,
+  };
 
-  const appliedPassId = input.passId ?? coverage?.passId ?? null;
-  const coverageStatus: PassCoverageStatus = coverage?.coverageStatus ?? 'none';
-  const coveredKm = coverage?.coveredDistanceKm ?? 0;
-  const uncoveredFareInr = coverage ? coverage.uncoveredFareInr : input.quotedFareInr;
-  const bookingType = appliedPassId ? 'distance_pass' : 'standard';
+  if (input.passId) {
+    const pass = await prisma.pass.findUnique({
+      where: { id: input.passId },
+      include: { distanceDetails: true, routeDetails: true },
+    });
+    if (!pass || (pass.customerId && pass.customerId !== customerId)) {
+      throw new NotFoundError('Selected commute pass was not found.');
+    }
+    if (pass.status !== 'active' || pass.expiresAt.getTime() <= Date.now()) {
+      throw new BadRequestError('Selected commute pass is inactive or expired.');
+    }
 
-  // Auto-match an online captain with matching vehicle if available, fallback to demo cap-1
-  const capRes = await query<{
-    user_id: string;
-    full_name: string;
-    phone: string;
-    rating: string;
-    plate_number: string | null;
-  }>(
-    `SELECT rp.user_id, u.full_name, u.phone, rp.rating, v.plate_number
-     FROM rider_profiles rp
-     JOIN users u ON u.id = rp.user_id
-     LEFT JOIN vehicles v ON v.rider_user_id = rp.user_id AND v.is_active = TRUE
-     WHERE rp.kyc_status = 'approved' AND rp.is_online = TRUE
-     ORDER BY CASE WHEN v.vehicle_category = $1 THEN 0 ELSE 1 END, rp.rating DESC
-     LIMIT 1`,
-    [input.vehicleId]
-  );
-  const assignedCap = capRes.rows[0];
-  const initialStatus = input.scheduledTimeLabel ? 'upcoming' : assignedCap ? 'accepted' : 'searching';
+    if (pass.passKind === 'distance_pass') {
+      bookingType = 'distance_pass';
+      passCoverage = await distancePassService.quoteDistancePassCoverage({
+        userId: customerId,
+        passId: pass.id,
+        distanceKm: estimatedDistanceKm,
+        estimatedFareInr: moneyNumber(fareCalc.grossFareInr),
+      });
+    } else if (pass.passKind === 'route_pass') {
+      bookingType = 'route_pass';
+      passCoverage = {
+        passId: pass.id,
+        passCoverageStatus: 'covered_by_route_pass',
+        coveredDistanceKm: estimatedDistanceKm,
+        uncoveredDistanceKm: 0,
+        uncoveredFareInr: 0,
+        remainingKmBefore: 0,
+        remainingKmAfterProjected: 0,
+      };
+    }
+  }
 
-  const tripRow = await withTransaction(async (client) => {
-    const inserted = await client.query<TripRow>(
-      `INSERT INTO trips (
-        id, customer_id, rider_id, vehicle_id, booking_type, booking_for,
-        pickup_address, drop_address, pickup_lat, pickup_lng, drop_lat, drop_lng,
-        status, payment_method_type,
-        quoted_fare_inr, final_fare_inr, promo_code, route_distance_km,
-        pass_id, pass_coverage_status, covered_distance_km, deducted_distance_km, uncovered_fare_inr,
-        scheduled_date_iso, scheduled_time_label,
-        captain_name_snapshot, captain_phone_snapshot, captain_rating_snapshot, vehicle_plate_snapshot
-      ) VALUES (
-        $1, $2, $3, $4, $5, $6,
-        $7, $8, $9, $10, $11, $12,
-        $13, $14,
-        $15, $16, $17, $18,
-        $19, $20, $21, 0, $22,
-        $23, $24,
-        $25, $26, $27, $28
-      ) RETURNING *`,
-      [
-        tripId,
+  const rideId = generatePrefixedId('RID');
+  const orderCode = `UR-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+  const meta = VEHICLE_PRICING_CATALOG[input.vehicleId] ?? VEHICLE_PRICING_CATALOG.bike;
+  const serverEstimatedFare = d(fareCalc.grossFareInr);
+
+  const ride = await prisma.$transaction(async (tx) => {
+    const createdRide = await tx.ride.create({
+      data: {
+        id: rideId,
+        orderCode,
         customerId,
-        assignedCap?.user_id ?? null,
-        input.vehicleId,
         bookingType,
-        input.bookingFor ?? 'self',
-        input.pickupAddress,
-        input.dropAddress,
+        bookingFor: input.bookingFor ?? 'self',
+        passId: input.passId ?? null,
+        journeySlot: 'single',
+        vehicleCategory: input.vehicleId,
+        vehicleLabel: meta.name,
+        pickupAddress: input.pickupAddress,
         pickupLat,
         pickupLng,
+        dropAddress: input.dropAddress,
         dropLat,
         dropLng,
-        initialStatus,
-        inferredMethod,
-        input.quotedFareInr,
-        uncoveredFareInr,
-        input.promoCode ?? null,
-        distanceKm,
-        appliedPassId,
-        coverageStatus,
-        coveredKm,
-        uncoveredFareInr,
-        input.scheduledDateIso ?? null,
-        input.scheduledTimeLabel ?? null,
-        assignedCap?.full_name ?? null,
-        assignedCap?.phone ?? null,
-        assignedCap?.rating ?? null,
-        assignedCap?.plate_number ?? null,
-      ]
-    );
+        pickupZone: 'Madhapur Hub',
+        dropZone: 'Hitech City IT Park',
+        paymentMethodId: input.paymentMethodId,
+        paymentMethodType: resolvedPayType,
+        promoCode: input.promoCode ?? null,
+        quotedFareInr: d(input.quotedFareInr).toFixed(2),
+        estimatedDistanceKm: estimatedDistanceKm.toFixed(2),
+        estimatedDurationMins,
+        estimatedFareInr: serverEstimatedFare.toFixed(2),
+        passCoverageStatus: passCoverage.passCoverageStatus,
+        coveredDistanceKm: passCoverage.coveredDistanceKm.toFixed(2),
+        uncoveredFareInr: d(passCoverage.uncoveredFareInr).toFixed(2),
+        scheduledDateIso: input.scheduledDateIso ?? new Date().toISOString().slice(0, 10),
+        scheduledTimeLabel: input.scheduledTimeLabel ?? null,
+        status: 'requested',
+        requestExpiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      },
+    });
 
-    if (input.stops?.length) {
-      for (let i = 0; i < Math.min(2, input.stops.length); i++) {
-        await client.query(
-          `INSERT INTO trip_stops (id, trip_id, stop_order, address) VALUES ($1, $2, $3, $4)`,
-          [generatePrefixedId('STP'), tripId, i + 1, input.stops[i]]
-        );
-      }
+    if (input.stops && input.stops.length > 0) {
+      await tx.rideStop.createMany({
+        data: input.stops.map((addr, idx) => ({
+          id: generatePrefixedId('STOP'),
+          rideId: createdRide.id,
+          stopOrder: idx + 1,
+          address: addr,
+        })),
+      });
     }
 
-    if (assignedCap) {
-      await client.query(
-        `INSERT INTO ride_otps (
-          id, ride_id, booking_type, pass_id, scheduled_date_iso, journey_slot, assigned_rider_id,
-          otp_code, status, attempts_used, max_attempts, expires_at
-        ) VALUES ($1, $2, $3, $4, '', '', $5, $6, 'active', 0, 5, $7)`,
-        [
-          generatePrefixedId('OTP'),
-          tripId,
-          bookingType,
-          appliedPassId,
-          assignedCap.user_id,
-          generateFourDigitOtp(),
-          new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-        ]
-      );
-    }
+    await tx.rideStatusHistory.create({
+      data: {
+        id: generatePrefixedId('RSH'),
+        rideId: createdRide.id,
+        fromStatus: null,
+        toStatus: 'requested',
+        changedById: customerId,
+        actorRole: 'customer',
+        reason: 'Customer booked ride',
+      },
+    });
 
-    return inserted.rows[0];
+    return createdRide;
   });
 
-  const passes = appliedPassId ? await listDistancePasses(customerId) : [];
-  const updatedPass = appliedPassId ? passes.find((p) => p.id === appliedPassId) ?? null : null;
+  const otp = await rideOtpService.createOrRefreshRideOtp({
+    rideId: ride.id,
+    userId: customerId,
+    bookingType,
+    passId: input.passId ?? null,
+    scheduledDateIso: ride.scheduledDateIso,
+    journeySlot: 'single',
+  });
+
+  broadcastToHub('zone-1', 'ride:new_request', {
+    rideId: ride.id,
+    orderCode: ride.orderCode,
+    vehicleCategory: ride.vehicleCategory,
+    pickupAddress: ride.pickupAddress,
+    dropAddress: ride.dropAddress,
+    estimatedDistanceKm: Number(ride.estimatedDistanceKm),
+    estimatedFareInr: moneyNumber(ride.estimatedFareInr),
+  });
+
+  const ridePayload = {
+    ...ride,
+    routeDistanceKm: Number(ride.estimatedDistanceKm),
+    estimatedDistanceKm: Number(ride.estimatedDistanceKm),
+    estimatedFareInr: moneyNumber(ride.estimatedFareInr),
+    quotedFareInr: moneyNumber(ride.quotedFareInr),
+    uncoveredFareInr: moneyNumber(ride.uncoveredFareInr),
+  };
 
   return {
-    trip: toTripDto(tripRow, input.stops ?? []),
-    updatedPass,
+    id: ride.id,
+    ride: ridePayload,
+    trip: ridePayload,
+    otpCode: otp.otpCode,
+    passCoverage,
+    estimatedDistanceKm,
+    quotedFareInr: moneyNumber(ride.estimatedFareInr),
   };
 }
 
-export async function listCustomerTrips(customerId: string, statusFilter?: string) {
-  const res = await query<TripRow>(
-    statusFilter
-      ? 'SELECT * FROM trips WHERE customer_id = $1 AND status = $2 ORDER BY created_at DESC'
-      : 'SELECT * FROM trips WHERE customer_id = $1 ORDER BY created_at DESC',
-    statusFilter ? [customerId, statusFilter] : [customerId]
-  );
+export async function listCustomerTrips(customerId: string, status?: string) {
+  const prisma = getPrisma();
+  const rides = await prisma.ride.findMany({
+    where: {
+      customerId,
+      ...(status ? { status } : {}),
+    },
+    include: {
+      stops: { orderBy: { stopOrder: 'asc' } },
+      fareBreakdown: true,
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 100,
+  });
 
-  return res.rows.map((r) => toTripDto(r));
+  return {
+    trips: rides.map((r) => ({
+      ...r,
+      estimatedDistanceKm: Number(r.estimatedDistanceKm),
+      actualDistanceKm: r.actualDistanceKm ? Number(r.actualDistanceKm) : null,
+      estimatedFareInr: moneyNumber(r.estimatedFareInr),
+      finalFareInr: r.finalFareInr ? moneyNumber(r.finalFareInr) : null,
+      quotedFareInr: moneyNumber(r.quotedFareInr),
+      coveredDistanceKm: Number(r.coveredDistanceKm),
+      deductedDistanceKm: Number(r.deductedDistanceKm),
+      uncoveredFareInr: moneyNumber(r.uncoveredFareInr),
+    })),
+  };
 }
 
-export async function getTripById(customerId: string, tripId: string) {
-  const res = await query<TripRow>('SELECT * FROM trips WHERE id = $1 AND customer_id = $2', [
-    tripId,
-    customerId,
-  ]);
-  const trip = res.rows[0];
-  if (!trip) throw new NotFoundError('Trip not found.');
-
-  const stopsRes = await query<{ address: string }>(
-    'SELECT address FROM trip_stops WHERE trip_id = $1 ORDER BY stop_order ASC',
-    [tripId]
-  );
-
-  return toTripDto(
-    trip,
-    stopsRes.rows.map((s) => s.address)
-  );
+export async function getTripById(customerId: string, rideId: string) {
+  const prisma = getPrisma();
+  const ride = await prisma.ride.findUnique({
+    where: { id: rideId },
+    include: {
+      stops: { orderBy: { stopOrder: 'asc' } },
+      fareBreakdown: true,
+      driver: {
+        select: {
+          id: true,
+          captainCode: true,
+          currentLat: true,
+          currentLng: true,
+          lastLocationAt: true,
+          ratingAvg: true,
+        },
+      },
+    },
+  });
+  if (!ride) {
+    throw new NotFoundError('Trip not found.');
+  }
+  if (ride.customerId && ride.customerId !== customerId) {
+    throw new ForbiddenError('You can only access your own trips.');
+  }
+  return {
+    ...ride,
+    estimatedDistanceKm: Number(ride.estimatedDistanceKm),
+    actualDistanceKm: ride.actualDistanceKm ? Number(ride.actualDistanceKm) : null,
+    estimatedFareInr: moneyNumber(ride.estimatedFareInr),
+    finalFareInr: ride.finalFareInr ? moneyNumber(ride.finalFareInr) : null,
+    quotedFareInr: moneyNumber(ride.quotedFareInr),
+    coveredDistanceKm: Number(ride.coveredDistanceKm),
+    deductedDistanceKm: Number(ride.deductedDistanceKm),
+    uncoveredFareInr: moneyNumber(ride.uncoveredFareInr),
+  };
 }
 
 export async function completeRide(
   rideId: string,
-  input: { actualDistanceKm?: number; idempotencyKey: string }
+  input: {
+    actualDistanceKm?: number;
+    actualDurationMins?: number;
+    waitingMinutes?: number;
+    tollsInr?: number;
+    idempotencyKey: string;
+  },
+  actorRole: 'customer' | 'driver' = 'customer',
+  driverIdOverride?: string
 ) {
-  return withTransaction(async (client) => {
-    const tripRes = await client.query<TripRow>(
-      `SELECT * FROM trips WHERE id = $1 ${forUpdateClause()}`,
-      [rideId]
-    );
-    const trip = tripRes.rows[0];
-    if (!trip) {
-      throw new NotFoundError('Trip not found.');
-    }
-    if (trip.status === 'cancelled') {
-      throw new ConflictError('Cancelled trips cannot be completed.');
-    }
+  const prisma = getPrisma();
+  const existing = await prisma.ride.findUnique({
+    where: { id: rideId },
+    include: { fareBreakdown: true, distanceDeductions: true },
+  });
+  if (!existing) {
+    throw new NotFoundError('Ride not found.');
+  }
 
-    const actualDistanceKm = Math.max(
-      0.5,
-      input.actualDistanceKm ?? Number(trip.route_distance_km)
-    );
+  if (existing.status === 'cancelled') {
+    throw new ConflictError('Cannot complete a cancelled ride.');
+  }
 
-    let updatedPass = null;
-    let deductedDistanceKm = Number(trip.deducted_distance_km ?? 0);
-    let duplicatePrevented = false;
+  if (existing.status === 'completed') {
+    const existingDed = existing.distanceDeductions[0] ?? null;
+    const updatedPass = existing.passId
+      ? await prisma.pass.findUnique({
+          where: { id: existing.passId },
+          include: { distanceDetails: true },
+        })
+      : null;
+    return {
+      idempotent: true,
+      duplicatePrevented: true,
+      ride: existing,
+      fareBreakdown: existing.fareBreakdown,
+      driverEarning: null,
+      passCoverageStatus: existing.passCoverageStatus,
+      deductedDistanceKm: Number(existing.deductedDistanceKm),
+      uncoveredFareInr: moneyNumber(existing.uncoveredFareInr),
+      distanceDeduction: existingDed,
+      updatedPass: updatedPass?.distanceDetails
+        ? {
+            id: updatedPass.id,
+            remainingKm: Number(updatedPass.distanceDetails.remainingKm),
+            usedKm: Number(updatedPass.distanceDetails.usedKm),
+            totalKm: Number(updatedPass.distanceDetails.totalKm),
+            status: updatedPass.status,
+          }
+        : null,
+    };
+  }
 
-    if (trip.booking_type === 'distance_pass' && trip.pass_id) {
-      const deduction = await applyDistancePassDeductionInTx(client, {
-        tripId: trip.id,
-        passId: trip.pass_id,
-        actualDistanceKm,
-        idempotencyKey: input.idempotencyKey,
+  const distanceKm = input.actualDistanceKm ?? Number(existing.estimatedDistanceKm);
+  const durationMins = input.actualDurationMins ?? existing.estimatedDurationMins;
+  const cfg = await getPricingConfigForCategory(existing.vehicleCategory);
+
+  const fareCalc = calculateFareFromConfig(cfg, {
+    vehicleCategory: existing.vehicleCategory,
+    distanceKm,
+    durationMins,
+    waitingMinutes: input.waitingMinutes ?? existing.waitingMinutes,
+    surgeMultiplier: Number(existing.surgeMultiplier),
+    tollsInr: input.tollsInr ?? Number(existing.tollsInr),
+    discountInr: Number(existing.discountInr),
+    isNightTrip: false,
+  });
+
+  const targetDriverId = driverIdOverride ?? existing.driverId;
+
+  const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const now = new Date();
+    let passCoverageStatus = existing.passCoverageStatus;
+    let coveredDistanceKm = d(0);
+    let deductedDistanceKm = d(0);
+    let uncoveredFare = d(fareCalc.grossFareInr);
+    let distanceDeductionRecord = null;
+    let passCoveredAmount = d(0);
+
+    if (existing.passId && existing.bookingType === 'distance_pass') {
+      const ded = await distancePassService.deductDistanceOnCompletionTx(tx, {
+        passId: existing.passId,
+        rideId: existing.id,
+        driverId: targetDriverId,
+        distanceKm,
+        baseEstimatedFareInr: moneyNumber(fareCalc.grossFareInr),
       });
-      updatedPass = deduction.updatedPass;
-      deductedDistanceKm = deduction.deductedDistanceKm;
-      duplicatePrevented = deduction.duplicatePrevented;
+      if (ded) {
+        distanceDeductionRecord = ded.deduction;
+        coveredDistanceKm = d(ded.coveredKm);
+        deductedDistanceKm = d(ded.coveredKm);
+        uncoveredFare = d(ded.uncoveredFareInr);
+        passCoveredAmount = d(fareCalc.grossFareInr).minus(uncoveredFare);
+        passCoverageStatus =
+          uncoveredFare.lte(0)
+            ? 'fully_covered'
+            : coveredDistanceKm.gt(0)
+              ? 'partially_covered'
+              : 'not_applicable';
+      }
+    } else if (existing.passId && existing.bookingType === 'route_pass') {
+      passCoverageStatus = 'covered_by_route_pass';
+      coveredDistanceKm = d(distanceKm);
+      uncoveredFare = d(0);
+      passCoveredAmount = d(fareCalc.grossFareInr);
+
+      const rpDet = await tx.routePassDetail.findUnique({ where: { passId: existing.passId } });
+      if (rpDet) {
+        await tx.routePassDetail.update({
+          where: { passId: existing.passId },
+          data: { ridesUsed: { increment: 1 } },
+        });
+      }
+      await tx.passUsage.create({
+        data: {
+          id: generatePrefixedId('PU'),
+          passId: existing.passId,
+          rideId: existing.id,
+          driverId: targetDriverId ?? null,
+          kmConsumed: distanceKm.toFixed(2),
+          fareCoveredInr: fareCalc.grossFareInr,
+          driverIncentiveInr: cfg.passRideIncentiveDefaultInr.toFixed(2),
+        },
+      });
     }
 
-    if (trip.status !== 'completed') {
-      // Settle customer wallet debit if paying remaining fare with wallet
-      const payableInr = Number(trip.final_fare_inr);
-      if (trip.payment_method_type === 'wallet' && payableInr > 0) {
-        const wal = await client.query<{ id: string; balance_inr: string }>(
-          `SELECT id, balance_inr FROM wallet_accounts
-           WHERE user_id = $1 AND account_scope = 'customer' ${forUpdateClause()}`,
-          [trip.customer_id]
-        );
-        const wallet = wal.rows[0];
-        if (wallet && Number(wallet.balance_inr) >= payableInr) {
-          await client.query(
-            'UPDATE wallet_accounts SET balance_inr = balance_inr - $1, updated_at = NOW() WHERE id = $2',
-            [payableInr, wallet.id]
-          );
-          await client.query(
-            `INSERT INTO wallet_transactions (id, wallet_id, tx_type, category, title, amount_inr, reference_id, idempotency_key)
-             VALUES ($1, $2, 'debit', 'ride', $3, $4, $5, $6)
-             ON CONFLICT (idempotency_key) DO NOTHING`,
-            [
-              generatePrefixedId('TX'),
-              wallet.id,
-              `Ride ${trip.pickup_address} -> ${trip.drop_address}`,
-              payableInr,
-              trip.id,
-              `cust-${input.idempotencyKey}`,
-            ]
-          );
-        }
+    const fareBreakdown = await tx.fareBreakdown.create({
+      data: {
+        id: generatePrefixedId('FB'),
+        rideId: existing.id,
+        vehicleCategory: existing.vehicleCategory,
+        baseFareInr: fareCalc.baseFareInr,
+        distanceFareInr: fareCalc.distanceFareInr,
+        timeFareInr: fareCalc.timeFareInr,
+        waitingFareInr: fareCalc.waitingFareInr,
+        surgeMultiplier: fareCalc.appliedSurgeMultiplier,
+        surgeExtraInr: fareCalc.surgeExtraInr,
+        nightChargeInr: fareCalc.nightChargeInr,
+        tollsInr: fareCalc.tollsInr,
+        discountInr: fareCalc.discountInr,
+        cancellationFeeInr: '0.00',
+        gstTaxInr: fareCalc.gstTaxInr,
+        grossFareInr: fareCalc.grossFareInr,
+        customerPayableInr: uncoveredFare.toFixed(2),
+        passCoveredAmountInr: passCoveredAmount.toFixed(2),
+        formulaNotes: fareCalc.formulaNotes,
+      },
+    });
+
+    if (
+      existing.customerId &&
+      existing.paymentMethodType === 'wallet' &&
+      uncoveredFare.gt(0)
+    ) {
+      const custWallet = await tx.wallet.findUnique({
+        where: {
+          userId_accountScope: {
+            userId: existing.customerId,
+            accountScope: 'customer',
+          },
+        },
+      });
+      if (custWallet && d(custWallet.balanceInr).gte(uncoveredFare)) {
+        const before = d(custWallet.balanceInr);
+        const after = before.minus(uncoveredFare);
+        await tx.wallet.update({
+          where: { id: custWallet.id },
+          data: { balanceInr: after.toFixed(2) },
+        });
+        await tx.walletTransaction.create({
+          data: {
+            id: generatePrefixedId('WTX'),
+            walletId: custWallet.id,
+            userId: existing.customerId,
+            roleScope: 'customer',
+            txType: 'debit',
+            category: 'ride',
+            title: `Ride Fare (${existing.orderCode})`,
+            subtitle: `${existing.pickupAddress} -> ${existing.dropAddress}`,
+            amountInr: uncoveredFare.toFixed(2),
+            balanceBeforeInr: before.toFixed(2),
+            balanceAfterInr: after.toFixed(2),
+            status: 'completed',
+            referenceId: existing.id,
+            idempotencyKey: `cust:${input.idempotencyKey}`,
+          },
+        });
       }
-
-      // Settle Captain earning ledger (10% fee unless ₹29 daily ₹0-commission Access Pass active)
-      if (trip.rider_id) {
-        const passRes = await client.query<{ id: string }>(
-          `SELECT id FROM rider_access_passes
-           WHERE rider_user_id = $1 AND expires_at > NOW() LIMIT 1`,
-          [trip.rider_id]
-        );
-        const accessPassApplied = (passRes.rowCount ?? 0) > 0;
-        const baseFare = Number(trip.quoted_fare_inr);
-        const bonusInr = 0;
-        const platformFee = accessPassApplied ? 0 : Math.round(baseFare * 0.1 * 100) / 100;
-        const netEarning = Math.max(0, baseFare + bonusInr - platformFee);
-
-        await client.query(
-          `INSERT INTO rider_orders_ledger (
-            id, rider_user_id, trip_id, base_fare_inr, bonus_inr, platform_fee_inr, net_earning_inr, access_pass_applied
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-          ON CONFLICT (trip_id) DO NOTHING`,
-          [
-            generatePrefixedId('ORD'),
-            trip.rider_id,
-            trip.id,
-            baseFare,
-            bonusInr,
-            platformFee,
-            netEarning,
-            accessPassApplied,
-          ]
-        );
-
-        const capWal = await client.query<{ id: string }>(
-          `SELECT id FROM wallet_accounts WHERE user_id = $1 AND account_scope = 'captain' ${forUpdateClause()}`,
-          [trip.rider_id]
-        );
-        if (capWal.rows[0]) {
-          await client.query(
-            'UPDATE wallet_accounts SET balance_inr = balance_inr + $1, updated_at = NOW() WHERE id = $2',
-            [netEarning, capWal.rows[0].id]
-          );
-          await client.query(
-            `INSERT INTO wallet_transactions (id, wallet_id, tx_type, category, title, amount_inr, reference_id, idempotency_key)
-             VALUES ($1, $2, 'credit', 'earning', $3, $4, $5, $6)
-             ON CONFLICT (idempotency_key) DO NOTHING`,
-            [
-              generatePrefixedId('TX'),
-              capWal.rows[0].id,
-              `Trip Payout (${trip.id})`,
-              netEarning,
-              trip.id,
-              `cap-${input.idempotencyKey}`,
-            ]
-          );
-        }
-
-        await client.query(
-          'UPDATE rider_profiles SET total_trips = total_trips + 1, updated_at = NOW() WHERE user_id = $1',
-          [trip.rider_id]
-        );
-      }
-
-      await client.query(
-        'UPDATE users SET total_rides = total_rides + 1, updated_at = NOW() WHERE id = $1',
-        [trip.customer_id]
-      );
     }
 
-    const updatedTripRes = await client.query<TripRow>(
-      `UPDATE trips
-       SET status = 'completed',
-           actual_distance_km = $1,
-           deducted_distance_km = $2,
-           completed_at = COALESCE(completed_at, NOW()),
-           updated_at = NOW()
-       WHERE id = $3
-       RETURNING *`,
-      [actualDistanceKm, deductedDistanceKm, trip.id]
-    );
+    let driverEarning = null;
+    if (targetDriverId) {
+      const driver = await tx.driver.findUnique({ where: { id: targetDriverId } });
+      if (driver) {
+        const activeAccessPass = await tx.driverPass.findFirst({
+          where: {
+            driverId: driver.id,
+            passCategory: 'access_pass',
+            assignmentStatus: 'active',
+            expiresAt: { gt: now },
+          },
+        });
+        const earnCalc = calculateDriverEarningsFromFare({
+          cfg,
+          grossFareInr: fareCalc.grossFareInr,
+          gstTaxInr: fareCalc.gstTaxInr,
+          bookingType: existing.bookingType,
+          accessPassActive: Boolean(activeAccessPass),
+        });
+
+        driverEarning = await tx.driverEarning.create({
+          data: {
+            id: generatePrefixedId('ERN'),
+            driverId: driver.id,
+            rideId: existing.id,
+            earningKind:
+              existing.bookingType === 'standard' ? 'ride' : 'pass_ride',
+            grossFareInr: earnCalc.grossFareInr,
+            platformCommissionInr: earnCalc.platformCommissionInr,
+            commissionPercent: earnCalc.commissionPercent,
+            incentiveInr: earnCalc.incentiveInr,
+            bonusInr: earnCalc.bonusInr,
+            adjustmentInr: earnCalc.adjustmentInr,
+            netEarningInr: earnCalc.netEarningInr,
+            waivedByAccessPass: earnCalc.waivedByAccessPass,
+          },
+        });
+
+        await tx.platformCommission.create({
+          data: {
+            id: generatePrefixedId('COM'),
+            rideId: existing.id,
+            grossFareInr: earnCalc.grossFareInr,
+            commissionRate: earnCalc.commissionPercent,
+            commissionInr: earnCalc.platformCommissionInr,
+            waivedByAccessPass: earnCalc.waivedByAccessPass,
+          },
+        });
+
+        const drvWallet = await tx.wallet.upsert({
+          where: {
+            userId_accountScope: {
+              userId: driver.userId,
+              accountScope: 'captain',
+            },
+          },
+          update: {},
+          create: {
+            id: generatePrefixedId('WLT'),
+            userId: driver.userId,
+            accountScope: 'captain',
+            balanceInr: '0.00',
+          },
+        });
+
+        const beforeDrv = d(drvWallet.balanceInr);
+        const creditDrv = d(earnCalc.netEarningInr);
+        const afterDrv = beforeDrv.plus(creditDrv);
+
+        await tx.wallet.update({
+          where: { id: drvWallet.id },
+          data: {
+            balanceInr: afterDrv.toFixed(2),
+            lifetimeEarnedInr: d(drvWallet.lifetimeEarnedInr).plus(creditDrv).toFixed(2),
+          },
+        });
+
+        await tx.walletTransaction.create({
+          data: {
+            id: generatePrefixedId('WTX'),
+            walletId: drvWallet.id,
+            userId: driver.userId,
+            roleScope: 'captain',
+            txType: 'credit',
+            category: 'ride_earning',
+            title: `Trip Earning (${existing.orderCode})`,
+            subtitle: `${existing.pickupAddress} -> ${existing.dropAddress}`,
+            amountInr: creditDrv.toFixed(2),
+            balanceBeforeInr: beforeDrv.toFixed(2),
+            balanceAfterInr: afterDrv.toFixed(2),
+            status: 'completed',
+            referenceId: existing.id,
+            idempotencyKey: `drv:${input.idempotencyKey}`,
+          },
+        });
+
+        await tx.financialLedger.createMany({
+          data: [
+            {
+              id: generatePrefixedId('LED'),
+              driverId: driver.id,
+              rideId: existing.id,
+              entryType: 'ride_gross_fare',
+              accountBucket: 'customer_payment',
+              direction: 'CREDIT',
+              amountInr: fareCalc.grossFareInr,
+              referenceId: existing.id,
+              idempotencyKey: `led:gross:${input.idempotencyKey}`,
+            },
+            {
+              id: generatePrefixedId('LED'),
+              driverId: driver.id,
+              rideId: existing.id,
+              entryType: 'platform_commission',
+              accountBucket: 'platform_revenue',
+              direction: 'CREDIT',
+              amountInr: earnCalc.platformCommissionInr,
+              referenceId: existing.id,
+              idempotencyKey: `led:comm:${input.idempotencyKey}`,
+            },
+            {
+              id: generatePrefixedId('LED'),
+              driverId: driver.id,
+              rideId: existing.id,
+              entryType: 'driver_net_payout',
+              accountBucket: 'driver_wallet',
+              direction: 'CREDIT',
+              amountInr: earnCalc.netEarningInr,
+              referenceId: existing.id,
+              idempotencyKey: `led:drv:${input.idempotencyKey}`,
+            },
+          ],
+        });
+
+        await tx.driver.update({
+          where: { id: driver.id },
+          data: {
+            totalTrips: { increment: 1 },
+            availabilityStatus: driver.isOnline ? 'online' : 'offline',
+          },
+        });
+      }
+    }
+
+    const updatedRide = await tx.ride.update({
+      where: { id: existing.id },
+      data: {
+        status: 'completed',
+        actualDistanceKm: distanceKm.toFixed(2),
+        actualDurationMins: durationMins,
+        finalFareInr: uncoveredFare.toFixed(2),
+        passCoverageStatus,
+        coveredDistanceKm: coveredDistanceKm.toFixed(2),
+        deductedDistanceKm: deductedDistanceKm.toFixed(2),
+        uncoveredFareInr: uncoveredFare.toFixed(2),
+        completedAt: now,
+      },
+    });
+
+    await tx.rideStatusHistory.create({
+      data: {
+        id: generatePrefixedId('RSH'),
+        rideId: existing.id,
+        fromStatus: existing.status,
+        toStatus: 'completed',
+        changedById: targetDriverId ?? existing.customerId,
+        actorRole,
+        reason: 'Trip completed & financially settled',
+      },
+    });
+
+    if (existing.customerId) {
+      await tx.user.update({
+        where: { id: existing.customerId },
+        data: { totalRides: { increment: 1 } },
+      });
+    }
+
+    const updatedPassRow = existing.passId
+      ? await tx.pass.findUnique({
+          where: { id: existing.passId },
+          include: { distanceDetails: true },
+        })
+      : null;
 
     return {
-      trip: toTripDto(updatedTripRes.rows[0]),
-      updatedPass,
-      deductedDistanceKm,
-      duplicatePrevented,
+      idempotent: false,
+      duplicatePrevented: false,
+      ride: updatedRide,
+      fareBreakdown,
+      driverEarning,
+      distanceDeduction: distanceDeductionRecord,
+      passCoverageStatus,
+      deductedDistanceKm: Number(deductedDistanceKm),
+      uncoveredFareInr: moneyNumber(uncoveredFare),
+      updatedPass: updatedPassRow?.distanceDetails
+        ? {
+            id: updatedPassRow.id,
+            remainingKm: Number(updatedPassRow.distanceDetails.remainingKm),
+            usedKm: Number(updatedPassRow.distanceDetails.usedKm),
+            totalKm: Number(updatedPassRow.distanceDetails.totalKm),
+            status: updatedPassRow.status,
+          }
+        : null,
     };
   });
+
+  emitToRide(existing.id, 'ride:status', {
+    rideId: existing.id,
+    status: 'completed',
+    finalFareInr: result.uncoveredFareInr,
+  });
+  if (existing.customerId) {
+    emitToUser(existing.customerId, 'ride:status', {
+      rideId: existing.id,
+      status: 'completed',
+    });
+  }
+  if (targetDriverId) {
+    emitToDriver(targetDriverId, 'ride:status', {
+      rideId: existing.id,
+      status: 'completed',
+    });
+  }
+
+  return result;
 }
 
 export async function cancelRideWithoutDeduction(rideId: string, reason: string) {
-  return withTransaction(async (client) => {
-    const tripRes = await client.query<TripRow>(
-      `SELECT * FROM trips WHERE id = $1 ${forUpdateClause()}`,
-      [rideId]
-    );
-    const trip = tripRes.rows[0];
-    if (!trip) {
-      throw new NotFoundError('Trip not found.');
+  const prisma = getPrisma();
+  const ride = await prisma.ride.findUnique({ where: { id: rideId } });
+  if (!ride) {
+    throw new NotFoundError('Ride not found.');
+  }
+  if (ride.status === 'completed') {
+    throw new ConflictError('Cannot cancel a completed ride.');
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const cancelled = await tx.ride.update({
+      where: { id: ride.id },
+      data: {
+        status: 'cancelled',
+        cancelReason: reason,
+        cancelledBy: 'customer',
+        deductedDistanceKm: '0.00',
+        cancelledAt: new Date(),
+      },
+    });
+    await tx.rideStatusHistory.create({
+      data: {
+        id: generatePrefixedId('RSH'),
+        rideId: ride.id,
+        fromStatus: ride.status,
+        toStatus: 'cancelled',
+        changedById: ride.customerId,
+        actorRole: 'customer',
+        reason,
+      },
+    });
+    if (ride.driverId) {
+      const drv = await tx.driver.findUnique({ where: { id: ride.driverId } });
+      if (drv) {
+        await tx.driver.update({
+          where: { id: drv.id },
+          data: { availabilityStatus: drv.isOnline ? 'online' : 'offline' },
+        });
+      }
     }
-    if (trip.status === 'completed') {
-      throw new ConflictError('Completed rides cannot be cancelled.');
-    }
-
-    await client.query(
-      `UPDATE trips
-       SET status = 'cancelled', cancel_reason = $1, deducted_distance_km = 0, cancelled_at = NOW(), updated_at = NOW()
-       WHERE id = $2`,
-      [reason, rideId]
-    );
-
-    await client.query(
-      `UPDATE ride_otps SET status = 'invalidated' WHERE ride_id = $1 AND status = 'active'`,
-      [rideId]
-    );
-
-    return {
-      tripId: rideId,
-      status: 'cancelled' as const,
-      deductedDistanceKm: 0 as const,
-    };
+    return cancelled;
   });
+
+  await rideOtpService.invalidateRideOtpsForRide(ride.id);
+  emitToRide(ride.id, 'ride:status', { rideId: ride.id, status: 'cancelled', reason });
+
+  return {
+    cancelled: true,
+    ride: updated,
+    deductedDistanceKm: 0,
+  };
 }
 
-export async function updateTripDrop(customerId: string, rideId: string, dropAddress: string) {
-  const res = await query<TripRow>(
-    `UPDATE trips SET drop_address = $1, updated_at = NOW()
-     WHERE id = $2 AND customer_id = $3 AND status IN ('searching', 'accepted', 'in_progress')
-     RETURNING *`,
-    [dropAddress, rideId, customerId]
-  );
-  if (res.rowCount === 0) {
-    throw new NotFoundError('Active trip not found or cannot change destination.');
+export async function updateTripDrop(
+  customerId: string,
+  rideId: string,
+  dropAddress: string
+) {
+  const prisma = getPrisma();
+  const ride = await prisma.ride.findUnique({ where: { id: rideId } });
+  if (!ride) {
+    throw new NotFoundError('Trip not found.');
   }
-  return toTripDto(res.rows[0]);
+  if (ride.customerId && ride.customerId !== customerId) {
+    throw new ForbiddenError('Unauthorized to edit this trip.');
+  }
+  if (!['searching', 'requested', 'accepted', 'arrived', 'in_progress'].includes(ride.status)) {
+    throw new ConflictError('Drop location can only be edited on active trips.');
+  }
+
+  const updated = await prisma.ride.update({
+    where: { id: ride.id },
+    data: { dropAddress },
+  });
+  emitToRide(ride.id, 'ride:drop_updated', { rideId: ride.id, dropAddress });
+  return updated;
 }
 
 export async function rateTrip(
@@ -619,18 +974,50 @@ export async function rateTrip(
   rideId: string,
   input: { rating: number; feedback?: string }
 ) {
-  if (input.rating < 1 || input.rating > 5) {
-    throw new BadRequestError('Rating must be between 1 and 5.');
-  }
-  const res = await query<TripRow>(
-    `UPDATE trips
-     SET customer_rating = $1, customer_feedback = $2, updated_at = NOW()
-     WHERE id = $3 AND customer_id = $4
-     RETURNING *`,
-    [input.rating, input.feedback ?? null, rideId, customerId]
-  );
-  if (res.rowCount === 0) {
+  const prisma = getPrisma();
+  const ride = await prisma.ride.findUnique({ where: { id: rideId } });
+  if (!ride) {
     throw new NotFoundError('Trip not found.');
   }
-  return toTripDto(res.rows[0]);
+  if (ride.customerId && ride.customerId !== customerId) {
+    throw new ForbiddenError('Unauthorized to rate this trip.');
+  }
+  if (ride.status === 'cancelled') {
+    throw new BadRequestError('Cancelled trips cannot be rated.');
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const r = await tx.ride.update({
+      where: { id: ride.id },
+      data: {
+        customerRating: input.rating,
+        customerFeedback: input.feedback ?? null,
+      },
+    });
+    if (ride.driverId) {
+      await tx.rating.create({
+        data: {
+          id: generatePrefixedId('RAT'),
+          rideId: ride.id,
+          driverId: ride.driverId,
+          customerId,
+          score: input.rating,
+          feedback: input.feedback ?? null,
+        },
+      });
+      const stats = await tx.rating.aggregate({
+        where: { driverId: ride.driverId },
+        _avg: { score: true },
+      });
+      if (stats._avg.score !== null) {
+        await tx.driver.update({
+          where: { id: ride.driverId },
+          data: { ratingAvg: stats._avg.score.toFixed(2) },
+        });
+      }
+    }
+    return r;
+  });
+
+  return updated;
 }

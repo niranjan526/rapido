@@ -1,24 +1,24 @@
 {
-  "name": "ultra-rapido-customer-backend",
-  "version": "1.0.0",
-  "description": "Production-ready Node.js, Express.js, and PostgreSQL Customer backend for Ultra Rapido",
+  "name": "ultra-rapido-unified-backend",
+  "version": "3.0.0",
   "private": true,
+  "description": "Unified Node.js, Express.js, TypeScript, Prisma, Socket.IO & PostgreSQL backend for Ultra Rapido Customer, Captain (Driver), Finance & Admin apps",
   "type": "module",
-  "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "db:migrate": "tsx src/db/migrate.ts",
-    "db:migrate:prod": "node dist/db/migrate.js",
-    "db:seed": "tsx src/db/seed.ts",
-    "db:seed:prod": "node dist/db/seed.js",
-    "db:setup": "npm run db:migrate && npm run db:seed",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate deploy",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:setup": "npx prisma generate && npx prisma migrate deploy && npm run db:seed",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.3",
     "@types/bcryptjs": "^2.4.6",
     "@types/compression": "^1.7.5",
     "@types/cors": "^2.8.17",
@@ -26,27 +26,37 @@
     "@types/jsonwebtoken": "^9.0.9",
     "@types/multer": "^1.4.12",
     "@types/node": "^22.13.10",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.11.11",
+    "@types/swagger-ui-express": "^4.1.8",
     "bcryptjs": "^2.4.3",
     "compression": "^1.7.5",
     "cors": "^2.8.5",
+    "decimal.js": "^10.6.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "multer": "^1.4.5-lts.2",
+    "multer": "^2.0.2",
     "nodemailer": "^10.6.10",
     "pg": "^8.13.3",
+    "prisma": "^6.19.3",
+    "socket.io": "^4.8.4",
+    "swagger-ui-express": "^5.0.1",
+    "tsx": "^4.19.3",
     "typescript": "^5.7.3",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/nodemailer": "^8.0.2",
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.4",
     "@types/supertest": "^6.0.2",
-    "pg-mem": "^3.0.3",
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.0.0",
-    "tsx": "^4.19.3",
-    "vitest": "^3.0.8"
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
   }
 }

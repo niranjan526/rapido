@@ -1,262 +1,372 @@
-export type VehicleId = 'bike' | 'bike_lite' | 'auto' | 'car' | 'maxi_cab' | 'travels_van';
-export type PassTier = 'daily' | 'weekly' | 'monthly';
+export type VehicleCategory =
+  | 'bike'
+  | 'bike_lite'
+  | 'auto'
+  | 'car'
+  | 'maxi_cab'
+  | 'travels_van';
 
 export interface VehiclePricingConfig {
-  id: VehicleId;
+  id: VehicleCategory;
   name: string;
-  capacity: number;
-  etaMinutes: number;
-  baseFareInr: number;
-  perKmRateInr: number;
-  defaultFareInr: number;
-  originalFareInr?: number;
+  baseFare: number;
+  baseDistanceKm: number;
+  perKmRate: number;
+  perMinRate: number;
+  waitingChargePerMin: number;
+  freeWaitingMins: number;
+  minimumFare: number;
+  surgeMin: number;
+  surgeMax: number;
+  nightChargePercent: number;
+  nightStart: string;
+  nightEnd: string;
+  gstPercent: number;
+  commissionPercent: number;
+  cancellationFee: number;
+  cancellationFreeWaitMins: number;
+  accessPassFee: number;
+  passRideIncentiveDefault: number;
+  etaMins: number;
+  baseMultiplier: number;
+  capacityLabel: string;
+  tagline: string;
+  icon: string;
 }
 
-export const VEHICLE_PRICING_CATALOG: Record<VehicleId, VehiclePricingConfig> = {
+export const VEHICLE_PRICING_CATALOG: Record<VehicleCategory, VehiclePricingConfig> = {
   bike: {
     id: 'bike',
-    name: 'Bike',
-    capacity: 1,
-    etaMinutes: 3,
-    baseFareInr: 14,
-    perKmRateInr: 7,
-    defaultFareInr: 24,
+    name: 'Bike Taxi',
+    baseFare: 30,
+    baseDistanceKm: 1.5,
+    perKmRate: 12,
+    perMinRate: 1.5,
+    waitingChargePerMin: 1,
+    freeWaitingMins: 3,
+    minimumFare: 35,
+    surgeMin: 1.0,
+    surgeMax: 2.5,
+    nightChargePercent: 20,
+    nightStart: '23:00',
+    nightEnd: '05:00',
+    gstPercent: 5,
+    commissionPercent: 10,
+    cancellationFee: 25,
+    cancellationFreeWaitMins: 3,
+    accessPassFee: 29,
+    passRideIncentiveDefault: 15,
+    etaMins: 3,
+    baseMultiplier: 1.0,
+    capacityLabel: '1 seat',
+    tagline: 'Fastest solo commute through traffic',
+    icon: 'motorbike',
   },
   bike_lite: {
     id: 'bike_lite',
     name: 'Bike Lite',
-    capacity: 1,
-    etaMinutes: 4,
-    baseFareInr: 10,
-    perKmRateInr: 5.5,
-    defaultFareInr: 18,
+    baseFare: 25,
+    baseDistanceKm: 1.5,
+    perKmRate: 10,
+    perMinRate: 1.25,
+    waitingChargePerMin: 1,
+    freeWaitingMins: 3,
+    minimumFare: 29,
+    surgeMin: 1.0,
+    surgeMax: 2.0,
+    nightChargePercent: 15,
+    nightStart: '23:00',
+    nightEnd: '05:00',
+    gstPercent: 5,
+    commissionPercent: 10,
+    cancellationFee: 25,
+    cancellationFreeWaitMins: 3,
+    accessPassFee: 29,
+    passRideIncentiveDefault: 12,
+    etaMins: 4,
+    baseMultiplier: 0.88,
+    capacityLabel: '1 seat',
+    tagline: 'Budget two-wheeler ride',
+    icon: 'bicycle',
   },
   auto: {
     id: 'auto',
     name: 'Auto',
-    capacity: 3,
-    etaMinutes: 5,
-    baseFareInr: 45,
-    perKmRateInr: 16,
-    defaultFareInr: 150,
-    originalFareInr: 180,
+    baseFare: 35,
+    baseDistanceKm: 1.8,
+    perKmRate: 15,
+    perMinRate: 2.0,
+    waitingChargePerMin: 1.5,
+    freeWaitingMins: 3,
+    minimumFare: 45,
+    surgeMin: 1.0,
+    surgeMax: 2.5,
+    nightChargePercent: 25,
+    nightStart: '23:00',
+    nightEnd: '05:00',
+    gstPercent: 5,
+    commissionPercent: 10,
+    cancellationFee: 25,
+    cancellationFreeWaitMins: 3,
+    accessPassFee: 29,
+    passRideIncentiveDefault: 20,
+    etaMins: 4,
+    baseMultiplier: 1.3,
+    capacityLabel: '3 seats',
+    tagline: 'Doorstep auto without bargaining',
+    icon: 'rickshaw',
   },
   car: {
     id: 'car',
-    name: 'Car',
-    capacity: 4,
-    etaMinutes: 6,
-    baseFareInr: 70,
-    perKmRateInr: 22,
-    defaultFareInr: 195,
+    name: 'Car / Cab',
+    baseFare: 50,
+    baseDistanceKm: 2.0,
+    perKmRate: 18,
+    perMinRate: 2.5,
+    waitingChargePerMin: 2.0,
+    freeWaitingMins: 3,
+    minimumFare: 65,
+    surgeMin: 1.0,
+    surgeMax: 3.0,
+    nightChargePercent: 25,
+    nightStart: '23:00',
+    nightEnd: '05:00',
+    gstPercent: 5,
+    commissionPercent: 10,
+    cancellationFee: 25,
+    cancellationFreeWaitMins: 3,
+    accessPassFee: 29,
+    passRideIncentiveDefault: 25,
+    etaMins: 5,
+    baseMultiplier: 1.7,
+    capacityLabel: '4 seats',
+    tagline: 'AC hatchbacks and comfortable sedans',
+    icon: 'car-side',
   },
   maxi_cab: {
     id: 'maxi_cab',
     name: 'Maxi Cab',
-    capacity: 4,
-    etaMinutes: 8,
-    baseFareInr: 85,
-    perKmRateInr: 25,
-    defaultFareInr: 220,
+    baseFare: 75,
+    baseDistanceKm: 2.0,
+    perKmRate: 22,
+    perMinRate: 3.0,
+    waitingChargePerMin: 2.5,
+    freeWaitingMins: 4,
+    minimumFare: 95,
+    surgeMin: 1.0,
+    surgeMax: 3.0,
+    nightChargePercent: 25,
+    nightStart: '23:00',
+    nightEnd: '05:00',
+    gstPercent: 5,
+    commissionPercent: 10,
+    cancellationFee: 25,
+    cancellationFreeWaitMins: 3,
+    accessPassFee: 29,
+    passRideIncentiveDefault: 30,
+    etaMins: 7,
+    baseMultiplier: 2.1,
+    capacityLabel: '6 seats',
+    tagline: 'Spacious SUVs for airport & group rides',
+    icon: 'car-estate',
   },
   travels_van: {
     id: 'travels_van',
     name: 'Travels Van',
-    capacity: 6,
-    etaMinutes: 12,
-    baseFareInr: 140,
-    perKmRateInr: 32,
-    defaultFareInr: 350,
+    baseFare: 110,
+    baseDistanceKm: 3.0,
+    perKmRate: 28,
+    perMinRate: 3.5,
+    waitingChargePerMin: 3.0,
+    freeWaitingMins: 5,
+    minimumFare: 140,
+    surgeMin: 1.0,
+    surgeMax: 2.5,
+    nightChargePercent: 25,
+    nightStart: '23:00',
+    nightEnd: '05:00',
+    gstPercent: 5,
+    commissionPercent: 10,
+    cancellationFee: 25,
+    cancellationFreeWaitMins: 3,
+    accessPassFee: 29,
+    passRideIncentiveDefault: 40,
+    etaMins: 9,
+    baseMultiplier: 2.6,
+    capacityLabel: '12 seats',
+    tagline: 'Tempo traveller for large groups & outstation',
+    icon: 'van-passenger',
   },
 };
 
-export const RIDER_ZONE_HUBS = [
-  { id: 'hub-1', label: 'Hitech City, Madhapur • Hyderabad' },
-  { id: 'hub-2', label: '215, A.P.H.B. Colony • Srikakulam' },
-  { id: 'hub-3', label: 'RTC Complex Junction • Balaga' },
-] as const;
+export const PRICING_DEFAULTS = Object.values(VEHICLE_PRICING_CATALOG);
 
 export const PASS_PLANS_SEED = [
   {
-    id: 'pass-daily-bike',
-    passType: 'route',
-    tier: 'daily',
-    title: 'Daily Commute Pass',
-    subtitle: 'Up to 4 rides/day • Zero surge pricing',
-    badgeLabel: '1 Day',
-    durationDays: 1,
-    vehicleId: 'bike',
-    priceInr: 79,
-    maxRides: 4,
-    isMultiRide: true,
-    isShared: false,
-  },
-  {
-    id: 'pass-daily-auto',
-    passType: 'route',
-    tier: 'daily',
-    title: 'Daily Auto Saver',
-    subtitle: '2 rides within 12 km • Instant pickup',
-    badgeLabel: '1 Day',
-    durationDays: 1,
-    vehicleId: 'auto',
-    priceInr: 149,
-    maxRides: 2,
-    isMultiRide: true,
-    isShared: false,
-  },
-  {
     id: 'pass-weekly-bike',
-    passType: 'route',
-    tier: 'weekly',
-    title: 'Weekly Ultra Pass',
-    subtitle: '14 rides/week • Priority captain match',
-    badgeLabel: '7 Days',
-    durationDays: 7,
-    vehicleId: 'bike',
-    priceInr: 299,
-    maxRides: 14,
-    isMultiRide: true,
-    isShared: false,
+    passKind: 'route_pass' as const,
+    title: '7-Day Bike Route Pass',
+    badge: 'Try it',
+    priceInr: 149,
+    validityDays: 7,
+    totalKm: null,
+    defaultVehicleCategory: 'bike',
+    features: [
+      'Up to 14 fixed-route bike commutes',
+      'Zero peak-hour surge on your route',
+      'Guaranteed morning & evening pickup window',
+    ],
   },
   {
-    id: 'pass-weekly-auto',
-    passType: 'route',
-    tier: 'weekly',
-    title: 'Weekly Auto Flex',
-    subtitle: '10 auto rides • Shareable with family',
-    badgeLabel: '7 Days',
-    durationDays: 7,
-    vehicleId: 'auto',
-    priceInr: 549,
-    maxRides: 10,
-    isMultiRide: true,
-    isShared: true,
+    id: 'route-weekly',
+    passKind: 'route_pass' as const,
+    title: '7-Day Route Pass',
+    badge: 'Try it',
+    priceInr: 149,
+    validityDays: 7,
+    totalKm: null,
+    defaultVehicleCategory: 'bike',
+    features: [
+      'Up to 14 fixed-route commutes',
+      'Zero peak-hour surge on your route',
+      'Guaranteed morning & evening pickup window',
+    ],
   },
   {
-    id: 'pass-monthly-bike',
-    passType: 'route',
-    tier: 'monthly',
-    title: 'Monthly Pro Pass',
-    subtitle: '50 rides/month • Scheduled ride access',
-    badgeLabel: '30 Days',
-    durationDays: 30,
-    vehicleId: 'bike',
-    priceInr: 899,
-    maxRides: 50,
-    isMultiRide: true,
-    isShared: false,
+    id: 'route-monthly',
+    passKind: 'route_pass' as const,
+    title: '30-Day Office Commute Pass',
+    badge: 'Most Popular',
+    priceInr: 499,
+    validityDays: 30,
+    totalKm: null,
+    defaultVehicleCategory: 'bike',
+    features: [
+      'Up to 60 fixed-route commutes per month',
+      'Priority Captain matching during peak hours',
+      'One-tap morning/evening schedule edits',
+    ],
   },
   {
-    id: 'pass-monthly-car',
-    passType: 'route',
-    tier: 'monthly',
-    title: 'Monthly Executive Cab',
-    subtitle: '30 cab rides • Airport & office priority',
-    badgeLabel: '30 Days',
-    durationDays: 30,
-    vehicleId: 'car',
-    priceInr: 2499,
-    maxRides: 30,
-    isMultiRide: true,
-    isShared: false,
+    id: 'dist-weekly-car-10',
+    passKind: 'distance_pass' as const,
+    title: '10 km Weekly Cab Saver',
+    badge: 'Quick Pack',
+    priceInr: 179,
+    validityDays: 7,
+    totalKm: 10,
+    defaultVehicleCategory: 'car',
+    features: [
+      '10 km prepaid city cab bundle valid 7 days',
+      'Partial trip coverage supported automatically',
+      'Zero deduction on ride cancellation',
+    ],
   },
-] as const;
+  {
+    id: 'dist-50',
+    passKind: 'distance_pass' as const,
+    title: '50 km City Saver Pack',
+    badge: 'Starter',
+    priceInr: 349,
+    validityDays: 30,
+    totalKm: 50,
+    defaultVehicleCategory: 'bike',
+    features: [
+      'Valid across all bikes & autos city-wide',
+      'Pay flat rate per km with zero surge',
+      'Partial distance cover supported on longer rides',
+    ],
+  },
+  {
+    id: 'dist-100',
+    passKind: 'distance_pass' as const,
+    title: '100 km Pro Mobility Pass',
+    badge: 'Best Value',
+    priceInr: 649,
+    validityDays: 30,
+    totalKm: 100,
+    defaultVehicleCategory: 'auto',
+    features: [
+      '100 km anywhere in city limits for 30 days',
+      'Works for Bikes, Autos & Cabs',
+      'Real-time leftover km balance after each ride',
+    ],
+  },
+  {
+    id: 'dist-250',
+    passKind: 'distance_pass' as const,
+    title: '250 km Unlimited Commuter',
+    badge: 'Heavy Rider',
+    priceInr: 1499,
+    validityDays: 45,
+    totalKm: 250,
+    defaultVehicleCategory: 'car',
+    features: [
+      '250 km flex balance valid 45 days',
+      'Transfer between office, errands & weekend rides',
+      'Priority support & zero cancellation fee',
+    ],
+  },
+];
+
+export const RIDER_ZONE_HUBS = [
+  { id: 'zone-1', name: 'Madhapur Hub', demandLevel: 'Very High', multiplier: 1.35, lat: 17.4486, lng: 78.3908 },
+  { id: 'zone-2', name: 'Hitech City IT Park', demandLevel: 'High', multiplier: 1.25, lat: 17.4435, lng: 78.3772 },
+  { id: 'zone-3', name: 'Gachibowli Financial Dist', demandLevel: 'High', multiplier: 1.20, lat: 17.4401, lng: 78.3489 },
+  { id: 'zone-4', name: 'Jubilee Hills Checkpost', demandLevel: 'Medium', multiplier: 1.10, lat: 17.4285, lng: 78.4126 },
+  { id: 'zone-5', name: 'Banjara Hills Rd 12', demandLevel: 'Medium', multiplier: 1.10, lat: 17.4123, lng: 78.4392 },
+  { id: 'zone-6', name: 'Secunderabad Railway Stn', demandLevel: 'Very High', multiplier: 1.30, lat: 17.4344, lng: 78.5013 },
+];
+
+export const SUPPORTED_SERVICES = [
+  { code: 'bike_taxi', label: 'Bike Taxi', category: 'bike', description: 'Quick single-passenger bike rides' },
+  { code: 'bike_lite', label: 'Bike Lite', category: 'bike_lite', description: 'Economy lightweight scooter/bike rides' },
+  { code: 'auto', label: 'Auto Rickshaw', category: 'auto', description: 'Three-wheeler short & medium trips' },
+  { code: 'car_cab', label: 'City Cab', category: 'car', description: 'AC hatchback & sedan passenger rides' },
+  { code: 'maxi_cab', label: 'Maxi Cab / SUV', category: 'maxi_cab', description: '6-seater airport & group trips' },
+  { code: 'parcel', label: 'Parcel Delivery', category: 'bike', description: 'Point-to-point intra-city package drop' },
+  { code: 'pass_commute', label: 'Route & Distance Pass', category: 'bike', description: 'Fixed-route & km-pack daily commuter rides' },
+];
 
 export const SUPPORTED_LANGUAGES = [
   { code: 'en', name: 'English', nativeName: 'English' },
-  { code: 'te', name: 'తెలుగు', nativeName: 'తెలుగు' },
-  { code: 'hi', name: 'हिन्दी', nativeName: 'हिन्दी' },
-  { code: 'ta', name: 'தமிழ்', nativeName: 'தமிழ்' },
-  { code: 'kn', name: 'ಕನ್ನಡ', nativeName: 'ಕನ್ನಡ' },
-  { code: 'ml', name: 'മലയാളം', nativeName: 'മലയാളം' },
-  { code: 'mr', name: 'मराठी', nativeName: 'मराठी' },
-  { code: 'bn', name: 'বাংলা', nativeName: 'বাংলা' },
-  { code: 'gu', name: 'ગુજરાતી', nativeName: 'ગુજરાતી' },
-  { code: 'pa', name: 'ਪੰਜਾਬੀ', nativeName: 'ਪੰਜਾਬੀ' },
-  { code: 'ur', name: 'اردو', nativeName: 'اردو' },
-  { code: 'or', name: 'ଓଡ଼ିଆ', nativeName: 'ଓଡ଼ିଆ' },
-  { code: 'as', name: 'অসমীয়া', nativeName: 'অসমীয়া' },
-  { code: 'bn_std', name: 'বাংলা (মান)', nativeName: 'বাংলা (মান)' },
-  { code: 'ne', name: 'नेपाली', nativeName: 'नेपाली' },
-  { code: 'kok', name: 'कोंकणी', nativeName: 'कोंकणी' },
-  { code: 'sa', name: 'संस्कृतम्', nativeName: 'संस्कृतम्' },
-  { code: 'es', name: 'Español', nativeName: 'Español' },
-  { code: 'fr', name: 'Français', nativeName: 'Français' },
-  { code: 'de', name: 'Deutsch', nativeName: 'Deutsch' },
-  { code: 'pt', name: 'Português', nativeName: 'Português' },
-  { code: 'it', name: 'Italiano', nativeName: 'Italiano' },
-  { code: 'ja', name: '日本語', nativeName: '日本語' },
-  { code: 'ko', name: '한국어', nativeName: '한국어' },
-  { code: 'ar', name: 'العربية', nativeName: 'العربية' },
-] as const;
+  { code: 'hi', name: 'Hindi', nativeName: 'हिन्दी' },
+  { code: 'te', name: 'Telugu', nativeName: 'తెలుగు' },
+  { code: 'ta', name: 'Tamil', nativeName: 'தமிழ்' },
+  { code: 'kn', name: 'Kannada', nativeName: 'ಕನ್ನಡ' },
+  { code: 'mr', name: 'Marathi', nativeName: 'मराठी' },
+  { code: 'bn', name: 'Bengali', nativeName: 'বাংলা' },
+];
 
-export const SUPPORT_TOPICS_META = {
-  driver_issue: {
-    title: 'Captain Behavior or Conduct',
-    subtitle: 'Unsafe driving, rude behavior, or wrong captain',
-    summary:
-      'Report unsafe riding, unverified captain identity, or conduct concerns for immediate team review.',
-    checklist: [
-      'Include the Trip ID and approximate time of the incident.',
-      'Mention whether the vehicle plate matched the app.',
-      'Use Emergency Alert if you are in immediate danger.',
-    ],
+export const SUPPORT_TOPICS_META = [
+  {
+    id: 'fare_issue',
+    title: 'Fare / Payment Issue',
+    subtitle: 'Overcharged fare, wallet deduction, or promo code dispute',
   },
-  vehicle_issue: {
-    title: 'Vehicle Condition & Helmet',
-    subtitle: 'Missing helmet, damaged seat, or mechanical problem',
-    summary:
-      'Let us know if the assigned vehicle or safety gear did not meet Ultra Rapido quality standards.',
-    checklist: [
-      'Specify missing helmet, faulty brakes, or cleanliness issue.',
-      'You can request a free ride cancellation before boarding.',
-    ],
+  {
+    id: 'pass_issue',
+    title: 'Route / Distance Pass Help',
+    subtitle: 'Pass activation, km balance, or schedule change queries',
   },
-  pickup_drop: {
-    title: 'Pickup or Drop Route Mismatch',
-    subtitle: 'Captain took a longer detour or wrong drop point',
-    summary:
-      'Submit route variance reports so our operations team can verify GPS logs and adjust any extra fare.',
-    checklist: [
-      'Confirm both intended pickup and drop addresses.',
-      'Review fare receipt before submitting adjustment.',
-    ],
+  {
+    id: 'safety_incident',
+    title: 'Safety & Captain Feedback',
+    subtitle: 'Report unsafe driving, route deviation, or lost item',
   },
-  fare_issue: {
-    title: 'Fare, Pass & Payment Issue',
-    subtitle: 'Overcharged ride, pass not applied, or wallet debit error',
-    summary:
-      'Get instant review on double charges, promo code failures, or Route/Distance pass billing disputes.',
-    checklist: [
-      'Specify payment method (Cash, UPI, Wallet, or Pass).',
-      'Pass refunds are credited back to your Ultra Wallet.',
-    ],
+  {
+    id: 'payout_settlement',
+    title: 'Captain Wallet & Payout Delay',
+    subtitle: 'Pending bank transfer, UPI payout failure, or incentive query',
   },
-  lost_item: {
-    title: 'Lost & Found Item',
-    subtitle: 'Left phone, bag, keys, or wallet in a ride',
-    summary:
-      'We connect you directly with your trip captain and prioritize retrieval support.',
-    checklist: [
-      'Describe the item color, size, and where it was placed.',
-      'Share an active callback phone number.',
-    ],
+  {
+    id: 'kyc_documents',
+    title: 'KYC / Vehicle Verification',
+    subtitle: 'Document upload review, license expiry, or vehicle approval',
   },
-  safety_concern: {
-    title: 'Safety & Harassment Concern',
-    subtitle: 'Urgent safety escalation or uncomfortable trip experience',
-    summary:
-      'High-priority trust & safety escalation reviewed by a dedicated safety officer.',
-    checklist: [
-      'If currently in danger, open Emergency Alert (112) immediately.',
-      'Trusted contacts can also view live trip shares from Safety Center.',
-    ],
+  {
+    id: 'app_bug',
+    title: 'App / Account Issue',
+    subtitle: 'Login OTP, GPS accuracy, or technical problem',
   },
-  other: {
-    title: 'Other Ride Feedback',
-    subtitle: 'App issue, captain commendation, or general query',
-    summary: 'Share general feedback or app bugs with the Ultra Rapido support desk.',
-    checklist: ['Attach screenshots or details if reporting an app bug.'],
-  },
-} as const;
+];

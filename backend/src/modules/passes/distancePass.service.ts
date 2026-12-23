@@ -1,301 +1,384 @@
-import type { PoolClient } from 'pg';
-import { query, withTransaction, forUpdateClause } from '../../config/db.js';
-import type { PassTier, VehicleId } from '../../config/catalog.js';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { VEHICLE_PRICING_CATALOG, type VehicleCategory } from '../../config/catalog.js';
+import { getPrisma } from '../../db/prisma.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
+import { d, moneyNumber } from '../../utils/decimal.js';
 import { BadRequestError, NotFoundError } from '../../utils/errors.js';
 
-export type DistancePassStatus = 'ACTIVE' | 'EXHAUSTED' | 'EXPIRED' | 'INACTIVE';
-export type PassCoverageStatus = 'none' | 'covered_by_pass' | 'partially_covered';
-
-export interface DistancePassRow {
-  id: string;
-  customer_id: string;
-  plan_id: string;
-  tier: PassTier;
-  vehicle_id: VehicleId;
-  total_km: string;
-  used_km: string;
-  remaining_km: string;
-  status: DistancePassStatus;
-  purchased_at_iso: string;
-  expires_at_iso: string;
-  price_paid_inr: string;
+export interface DistanceCoverageQuote {
+  passId: string | null;
+  passCoverageStatus: 'not_applicable' | 'fully_covered' | 'partially_covered';
+  coveredDistanceKm: number;
+  uncoveredDistanceKm: number;
+  uncoveredFareInr: number;
+  remainingKmBefore: number;
+  remainingKmAfterProjected: number;
 }
 
-function roundKm(v: number): number {
-  return Math.round(Math.max(0, v) * 100) / 100;
-}
+export async function quoteDistancePassCoverage(input: {
+  userId?: string;
+  passId?: string;
+  distanceKm: number;
+  estimatedFareInr: number;
+}): Promise<DistanceCoverageQuote> {
+  const prisma = getPrisma();
+  const pass = input.passId
+    ? await prisma.pass.findUnique({
+        where: { id: input.passId },
+        include: { distanceDetails: true },
+      })
+    : input.userId
+      ? await prisma.pass.findFirst({
+          where: {
+            customerId: input.userId,
+            passKind: 'distance_pass',
+            status: 'active',
+            expiresAt: { gt: new Date() },
+          },
+          include: { distanceDetails: true },
+          orderBy: { createdAt: 'desc' },
+        })
+      : null;
 
-export function deriveDistancePassStatus(
-  pass: { status: DistancePassStatus; remainingKm: number; expiresAtIso: string },
-  now = new Date()
-): DistancePassStatus {
-  if (pass.status === 'INACTIVE') return 'INACTIVE';
-  const expMs = new Date(pass.expiresAtIso).getTime();
-  if (!Number.isNaN(expMs) && expMs <= now.getTime()) return 'EXPIRED';
-  if (pass.remainingKm <= 0) return 'EXHAUSTED';
-  return 'ACTIVE';
-}
-
-export function toDistancePassDto(row: DistancePassRow) {
-  const totalKm = roundKm(Number(row.total_km));
-  const usedKm = Math.min(totalKm, roundKm(Number(row.used_km)));
-  const remainingKm = roundKm(Math.max(0, totalKm - usedKm));
-  const status = deriveDistancePassStatus({
-    status: row.status,
-    remainingKm,
-    expiresAtIso: row.expires_at_iso,
-  });
-
-  const tierLabel = row.tier.charAt(0).toUpperCase() + row.tier.slice(1);
-  const validUntilIso = row.expires_at_iso.slice(0, 10);
-
-  return {
-    id: row.id,
-    planId: row.plan_id,
-    passType: 'distance' as const,
-    passName: `${tierLabel} Distance Pass`,
-    tier: row.tier,
-    vehicleId: row.vehicle_id,
-    sourceLabel: 'All City Zones',
-    destinationLabel: `Up to ${totalKm} KM`,
-    ridesRemaining: Math.max(0, Math.round(remainingKm)),
-    totalRides: Math.max(1, Math.round(totalKm)),
-    totalKm,
-    usedKm,
-    remainingKm,
-    status,
-    purchasedAtIso: row.purchased_at_iso,
-    activatedAtIso: row.purchased_at_iso,
-    validUntilIso,
-    expiresAtIso: row.expires_at_iso,
-    savingsInr: Math.max(0, Math.round(usedKm * 10)),
-    pricePaidInr: Number(row.price_paid_inr),
-  };
-}
-
-export async function listDistancePasses(customerId: string) {
-  const res = await query<DistancePassRow>(
-    'SELECT * FROM distance_passes WHERE customer_id = $1 ORDER BY created_at DESC',
-    [customerId]
-  );
-  return res.rows.map(toDistancePassDto);
-}
-
-export async function purchaseDistancePass(
-  customerId: string,
-  input: {
-    planId: string;
-    tier: PassTier;
-    vehicleId: VehicleId;
-    kmLimit: number;
-    paymentMethodId: string;
-    pricePaidInr?: number;
-  }
-) {
-  if (input.kmLimit < 1 || input.kmLimit > 200) {
-    throw new BadRequestError('Distance Pass kmLimit must be between 1 and 200 km.');
-  }
-
-  const durationDays = input.tier === 'daily' ? 1 : input.tier === 'weekly' ? 7 : 30;
-  const perKmRate =
-    input.vehicleId === 'car' || input.vehicleId === 'maxi_cab'
-      ? 16
-      : input.vehicleId === 'auto'
-        ? 11
-        : 6;
-  const computedPrice = input.pricePaidInr ?? Math.round(input.kmLimit * perKmRate);
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
-  const id = generatePrefixedId('DP');
-
-  const row = await withTransaction(async (client) => {
-    if (input.paymentMethodId === 'pm-wallet' || input.paymentMethodId === 'wallet') {
-      const wal = await client.query<{ id: string; balance_inr: string }>(
-        `SELECT id, balance_inr FROM wallet_accounts
-         WHERE user_id = $1 AND account_scope = 'customer' ${forUpdateClause()}`,
-        [customerId]
-      );
-      const wallet = wal.rows[0];
-      if (!wallet || Number(wallet.balance_inr) < computedPrice) {
-        throw new BadRequestError('Insufficient Ultra Wallet balance for Distance Pass checkout.');
-      }
-      await client.query(
-        'UPDATE wallet_accounts SET balance_inr = balance_inr - $1, updated_at = NOW() WHERE id = $2',
-        [computedPrice, wallet.id]
-      );
-      await client.query(
-        `INSERT INTO wallet_transactions (id, wallet_id, tx_type, category, title, amount_inr, reference_id)
-         VALUES ($1, $2, 'debit', 'pass', $3, $4, $5)`,
-        [
-          generatePrefixedId('TX'),
-          wallet.id,
-          `Distance Pass (${input.kmLimit} km • ${input.tier})`,
-          computedPrice,
-          id,
-        ]
-      );
-    }
-
-    const inserted = await client.query<DistancePassRow>(
-      `INSERT INTO distance_passes (
-        id, customer_id, plan_id, tier, vehicle_id, total_km, used_km, remaining_km,
-        status, purchased_at_iso, expires_at_iso, price_paid_inr
-      ) VALUES ($1, $2, $3, $4, $5, $6, 0, $6, 'ACTIVE', $7, $8, $9)
-      RETURNING *`,
-      [
-        id,
-        customerId,
-        input.planId,
-        input.tier,
-        input.vehicleId,
-        input.kmLimit,
-        now.toISOString(),
-        expiresAt.toISOString(),
-        computedPrice,
-      ]
-    );
-    return inserted.rows[0];
-  });
-
-  return toDistancePassDto(row);
-}
-
-export async function evaluateDistanceCoverage(
-  customerId: string,
-  input: {
-    vehicleId: VehicleId;
-    quotedFareInr: number;
-    routeDistanceKm?: number;
-  }
-) {
-  const routeDistanceKm = roundKm(input.routeDistanceKm ?? 5);
-  const res = await query<DistancePassRow>(
-    `SELECT * FROM distance_passes
-     WHERE customer_id = $1 AND vehicle_id = $2
-     ORDER BY created_at DESC`,
-    [customerId, input.vehicleId]
-  );
-
-  const candidates = res.rows
-    .map(toDistancePassDto)
-    .filter((p) => p.status === 'ACTIVE' && p.remainingKm > 0)
-    .sort((a, b) => new Date(a.expiresAtIso).getTime() - new Date(b.expiresAtIso).getTime());
-
-  const pass = candidates[0];
-  if (!pass) return null;
-
-  if (pass.remainingKm >= routeDistanceKm) {
+  if (!pass || !pass.distanceDetails || pass.status !== 'active' || pass.expiresAt.getTime() <= Date.now()) {
     return {
-      passId: pass.id,
-      coverageStatus: 'covered_by_pass' as PassCoverageStatus,
-      routeDistanceKm,
-      coveredDistanceKm: routeDistanceKm,
-      uncoveredDistanceKm: 0,
-      uncoveredFareInr: 0,
-      remainingKmAfterRide: roundKm(pass.remainingKm - routeDistanceKm),
+      passId: null,
+      passCoverageStatus: 'not_applicable',
+      coveredDistanceKm: 0,
+      uncoveredDistanceKm: input.distanceKm,
+      uncoveredFareInr: moneyNumber(input.estimatedFareInr),
+      remainingKmBefore: 0,
+      remainingKmAfterProjected: 0,
     };
   }
 
-  const coveredDistanceKm = pass.remainingKm;
-  const uncoveredDistanceKm = roundKm(routeDistanceKm - coveredDistanceKm);
-  const ratio = routeDistanceKm > 0 ? uncoveredDistanceKm / routeDistanceKm : 0;
-  const uncoveredFareInr = Math.max(1, Math.round(input.quotedFareInr * ratio));
+  const remaining = d(pass.distanceDetails.remainingKm);
+  const reqDist = d(input.distanceKm);
+  if (remaining.lte(0)) {
+    return {
+      passId: pass.id,
+      passCoverageStatus: 'not_applicable',
+      coveredDistanceKm: 0,
+      uncoveredDistanceKm: input.distanceKm,
+      uncoveredFareInr: moneyNumber(input.estimatedFareInr),
+      remainingKmBefore: 0,
+      remainingKmAfterProjected: 0,
+    };
+  }
+
+    if (remaining.gte(reqDist)) {
+    return {
+      passId: pass.id,
+      passCoverageStatus: 'fully_covered',
+      coveredDistanceKm: reqDist.toDecimalPlaces(2).toNumber(),
+      uncoveredDistanceKm: 0,
+      uncoveredFareInr: 0,
+      remainingKmBefore: remaining.toDecimalPlaces(2).toNumber(),
+      remainingKmAfterProjected: remaining.minus(reqDist).toDecimalPlaces(2).toNumber(),
+    };
+  }
+
+  const uncovered = reqDist.minus(remaining);
+  const ratio = reqDist.gt(0) ? uncovered.div(reqDist) : d(1);
+  const uncoveredFare = d(input.estimatedFareInr).mul(ratio);
 
   return {
     passId: pass.id,
-    coverageStatus: 'partially_covered' as PassCoverageStatus,
-    routeDistanceKm,
-    coveredDistanceKm,
-    uncoveredDistanceKm,
-    uncoveredFareInr,
-    remainingKmAfterRide: 0,
+    passCoverageStatus: 'partially_covered',
+    coveredDistanceKm: remaining.toDecimalPlaces(2).toNumber(),
+    uncoveredDistanceKm: uncovered.toDecimalPlaces(2).toNumber(),
+    uncoveredFareInr: moneyNumber(uncoveredFare),
+    remainingKmBefore: remaining.toDecimalPlaces(2).toNumber(),
+    remainingKmAfterProjected: 0,
   };
 }
 
-export async function applyDistancePassDeductionInTx(
-  client: PoolClient,
-  params: {
-    tripId: string;
+export async function deductDistanceOnCompletionTx(
+  tx: Prisma.TransactionClient,
+  input: {
     passId: string;
-    actualDistanceKm: number;
-    idempotencyKey: string;
+    rideId: string;
+    driverId?: string | null;
+    distanceKm: number;
+    baseEstimatedFareInr: number;
   }
 ) {
-  // Strictly idempotent check via idempotency_key or trip_id
-  const existing = await client.query<{
-    deducted_km: string;
-  }>(
-    `SELECT deducted_km FROM distance_pass_deductions
-     WHERE idempotency_key = $1 OR trip_id = $2 LIMIT 1`,
-    [params.idempotencyKey, params.tripId]
-  );
-
-  if (existing.rowCount && existing.rowCount > 0) {
-    const passRes = await client.query<DistancePassRow>(
-      'SELECT * FROM distance_passes WHERE id = $1',
-      [params.passId]
-    );
+  const existingDeduction = await tx.distancePassDeduction.findUnique({
+    where: { rideId: input.rideId },
+  });
+  if (existingDeduction) {
+    const detail = await tx.distancePassDetail.findUnique({
+      where: { passId: input.passId },
+    });
     return {
-      duplicatePrevented: true,
-      deductedDistanceKm: Number(existing.rows[0].deducted_km),
-      updatedPass: passRes.rows[0] ? toDistancePassDto(passRes.rows[0]) : null,
+      deduction: existingDeduction,
+      coveredKm: Number(existingDeduction.distanceKm),
+      uncoveredFareInr: moneyNumber(existingDeduction.uncoveredFareInr),
+      remainingKm: detail ? Number(detail.remainingKm) : Number(existingDeduction.afterRemainingKm),
     };
   }
 
-  const passRes = await client.query<DistancePassRow>(
-    `SELECT * FROM distance_passes WHERE id = $1 ${forUpdateClause()}`,
-    [params.passId]
-  );
-  const row = passRes.rows[0];
-  if (!row) {
-    throw new NotFoundError('Associated Distance Pass not found.');
+  const pass = await tx.pass.findUnique({
+    where: { id: input.passId },
+    include: { distanceDetails: true },
+  });
+  if (!pass || !pass.distanceDetails) {
+    return null;
   }
 
-  const currentDto = toDistancePassDto(row);
-  if (currentDto.status !== 'ACTIVE' && currentDto.remainingKm <= 0) {
-    return {
-      duplicatePrevented: false,
-      deductedDistanceKm: 0,
-      updatedPass: currentDto,
-    };
-  }
+  const before = d(pass.distanceDetails.remainingKm);
+  const reqDist = d(Math.max(0, input.distanceKm));
+  const covered = before.gte(reqDist) ? reqDist : before;
+  const after = before.minus(covered);
+  const uncoveredDist = reqDist.minus(covered);
+  const uncoveredFare =
+    uncoveredDist.gt(0) && reqDist.gt(0)
+      ? d(input.baseEstimatedFareInr).mul(uncoveredDist.div(reqDist))
+      : d(0);
 
-  const deductedKm = roundKm(Math.min(currentDto.remainingKm, Math.max(0, params.actualDistanceKm)));
-  const newUsedKm = roundKm(currentDto.usedKm + deductedKm);
-  const newRemainingKm = roundKm(Math.max(0, currentDto.totalKm - newUsedKm));
-  const nextStatus = deriveDistancePassStatus({
-    status: row.status,
-    remainingKm: newRemainingKm,
-    expiresAtIso: row.expires_at_iso,
+  const nextUsed = d(pass.distanceDetails.usedKm).plus(covered);
+
+  await tx.distancePassDetail.update({
+    where: { passId: pass.id },
+    data: {
+      usedKm: nextUsed.toFixed(2),
+      remainingKm: after.toFixed(2),
+    },
   });
 
-  const updatedRes = await client.query<DistancePassRow>(
-    `UPDATE distance_passes
-     SET used_km = $1, remaining_km = $2, status = $3, updated_at = NOW()
-     WHERE id = $4
-     RETURNING *`,
-    [newUsedKm, newRemainingKm, nextStatus, params.passId]
-  );
+  if (after.lte(0)) {
+    await tx.pass.update({
+      where: { id: pass.id },
+      data: { status: 'expired' },
+    });
+  }
 
-  await client.query(
-    `INSERT INTO distance_pass_deductions (
-      id, distance_pass_id, trip_id, idempotency_key, deducted_km, remaining_before_km, remaining_after_km
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [
-      generatePrefixedId('DPD'),
-      params.passId,
-      params.tripId,
-      params.idempotencyKey,
-      deductedKm,
-      currentDto.remainingKm,
-      newRemainingKm,
-    ]
-  );
+  const deduction = await tx.distancePassDeduction.create({
+    data: {
+      id: generatePrefixedId('DPD'),
+      passId: pass.id,
+      rideId: input.rideId,
+      distanceKm: covered.toFixed(2),
+      beforeRemainingKm: before.toFixed(2),
+      afterRemainingKm: after.toFixed(2),
+      uncoveredFareInr: uncoveredFare.toDecimalPlaces(2).toFixed(2),
+    },
+  });
+
+  await tx.passUsage.create({
+    data: {
+      id: generatePrefixedId('PU'),
+      passId: pass.id,
+      rideId: input.rideId,
+      driverId: input.driverId ?? null,
+      kmConsumed: covered.toFixed(2),
+      remainingKmSnapshot: after.toFixed(2),
+      fareCoveredInr: d(input.baseEstimatedFareInr).minus(uncoveredFare).toDecimalPlaces(2).toFixed(2),
+    },
+  });
 
   return {
-    duplicatePrevented: false,
-    deductedDistanceKm: deductedKm,
-    updatedPass: toDistancePassDto(updatedRes.rows[0]),
+    deduction,
+    coveredKm: covered.toDecimalPlaces(2).toNumber(),
+    uncoveredFareInr: moneyNumber(uncoveredFare),
+    remainingKm: after.toDecimalPlaces(2).toNumber(),
+  };
+}
+
+export async function listCustomerDistancePasses(userId: string) {
+  const prisma = getPrisma();
+  const passes = await prisma.pass.findMany({
+    where: { customerId: userId, passKind: 'distance_pass' },
+    include: {
+      distanceDetails: true,
+      distanceDeductions: { orderBy: { createdAt: 'desc' }, take: 20 },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  return passes.map((p) => ({
+    id: p.id,
+    planId: p.planId,
+    title: p.title,
+    planTitle: p.distanceDetails?.planTitle || p.title,
+    vehicleCategory: p.vehicleCategory,
+    priceInr: moneyNumber(p.priceInr),
+    totalKm: p.distanceDetails ? Number(p.distanceDetails.totalKm) : 0,
+    usedKm: p.distanceDetails ? Number(p.distanceDetails.usedKm) : 0,
+    remainingKm: p.distanceDetails ? Number(p.distanceDetails.remainingKm) : 0,
+    totalDays: p.distanceDetails?.totalDays ?? 30,
+    daysRemaining: p.distanceDetails?.daysRemaining ?? 30,
+    status: p.status,
+    validFromIso: (p.distanceDetails?.validFrom ?? p.startsAt).toISOString(),
+    validUntilIso: (p.distanceDetails?.validUntil ?? p.expiresAt).toISOString(),
+    deductions: p.distanceDeductions.map((dItem) => ({
+      id: dItem.id,
+      rideId: dItem.rideId,
+      distanceKm: Number(dItem.distanceKm),
+      beforeRemainingKm: Number(dItem.beforeRemainingKm),
+      afterRemainingKm: Number(dItem.afterRemainingKm),
+      uncoveredFareInr: moneyNumber(dItem.uncoveredFareInr),
+      createdAtIso: dItem.createdAt.toISOString(),
+    })),
+  }));
+}
+
+export async function purchaseDistancePass(
+  userId: string,
+  input: {
+    planId: string;
+    tier?: string;
+    vehicleId?: VehicleCategory;
+    vehicleCategory?: VehicleCategory;
+    kmLimit?: number;
+    paymentMethodId?: string;
+    paymentMethod?: string;
+  }
+) {
+  const prisma = getPrisma();
+  const plan = await prisma.passPlan.findUnique({ where: { id: input.planId } });
+  if (!plan || plan.passKind !== 'distance_pass') {
+    throw new BadRequestError(
+      'Invalid Distance Pass plan or out-of-bounds kilometer pack.',
+      undefined,
+      'INVALID_DISTANCE_PASS_PLAN'
+    );
+  }
+
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const totalKm = plan.totalKm ? Number(plan.totalKm) : input.kmLimit ?? 50;
+  if (input.kmLimit !== undefined && plan.totalKm && input.kmLimit > Number(plan.totalKm) * 2) {
+    throw new BadRequestError('Requested kmLimit exceeds permitted pack ceiling.');
+  }
+  const validityDays = plan.validityDays || 30;
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + validityDays * 24 * 60 * 60 * 1000);
+  const price = d(plan.priceInr);
+  const vehicleCat =
+    input.vehicleCategory ??
+    input.vehicleId ??
+    (plan.defaultVehicleCategory as VehicleCategory) ??
+    'auto';
+  const payMode = input.paymentMethod ?? input.paymentMethodId ?? '';
+
+  const passType = await prisma.passType.upsert({
+    where: { code: 'distance_pass' },
+    update: {},
+    create: {
+      id: 'pt-distance',
+      code: 'distance_pass',
+      name: 'Distance Pass',
+      description: 'Prepaid kilometer bundle for city commutes',
+      defaultValidityDays: 30,
+    },
+  });
+
+  const created = await prisma.$transaction(async (tx) => {
+    if (payMode === 'wallet' || payMode === 'pm-wallet') {
+      const wallet = await tx.wallet.findUnique({
+        where: { userId_accountScope: { userId, accountScope: 'customer' } },
+      });
+      if (!wallet || d(wallet.balanceInr).lt(price)) {
+        throw new BadRequestError('Insufficient Customer wallet balance to purchase pass.', undefined, 'INSUFFICIENT_WALLET_BALANCE');
+      }
+      const before = d(wallet.balanceInr);
+      const after = before.minus(price);
+      await tx.wallet.update({
+        where: { id: wallet.id },
+        data: { balanceInr: after.toFixed(2) },
+      });
+      await tx.walletTransaction.create({
+        data: {
+          id: generatePrefixedId('WTX'),
+          walletId: wallet.id,
+          userId,
+          roleScope: 'customer',
+          txType: 'debit',
+          category: 'pass_purchase',
+          title: `Purchased ${plan.title}`,
+          subtitle: `${totalKm} km Distance Pass`,
+          amountInr: price.toFixed(2),
+          balanceBeforeInr: before.toFixed(2),
+          balanceAfterInr: after.toFixed(2),
+          status: 'completed',
+        },
+      });
+    }
+
+    const passId = generatePrefixedId('DP');
+    const pass = await tx.pass.create({
+      data: {
+        id: passId,
+        passTypeId: passType.id,
+        planId: plan.id,
+        passKind: 'distance_pass',
+        customerId: userId,
+        customerName: user?.fullName ?? null,
+        customerPhone: user?.phone ?? null,
+        title: plan.title,
+        vehicleCategory: VEHICLE_PRICING_CATALOG[vehicleCat] ? vehicleCat : 'bike',
+        priceInr: price.toFixed(2),
+        savingsInr: '0.00',
+        status: 'active',
+        startsAt: now,
+        expiresAt,
+      },
+    });
+
+    const detail = await tx.distancePassDetail.create({
+      data: {
+        id: generatePrefixedId('DPDET'),
+        passId: pass.id,
+        planTitle: plan.title,
+        totalKm: totalKm.toFixed(2),
+        usedKm: '0.00',
+        remainingKm: totalKm.toFixed(2),
+        totalDays: validityDays,
+        daysRemaining: validityDays,
+        validFrom: now,
+        validUntil: expiresAt,
+      },
+    });
+
+    await tx.passPayment.create({
+      data: {
+        id: generatePrefixedId('PPAY'),
+        passId: pass.id,
+        customerId: userId,
+        paymentKind: 'customer_purchase',
+        amountInr: price.toFixed(2),
+        status: 'completed',
+      },
+    });
+
+    await tx.passStatusHistory.create({
+      data: {
+        id: generatePrefixedId('PSH'),
+        passId: pass.id,
+        fromStatus: null,
+        toStatus: 'active',
+        changedById: userId,
+        reason: 'Purchased by customer',
+      },
+    });
+
+    return { pass, detail };
+  });
+
+  return {
+    id: created.pass.id,
+    planId: created.pass.planId,
+    title: created.pass.title,
+    planTitle: created.detail.planTitle,
+    vehicleCategory: created.pass.vehicleCategory,
+    priceInr: moneyNumber(created.pass.priceInr),
+    totalKm: Number(created.detail.totalKm),
+    usedKm: 0,
+    remainingKm: Number(created.detail.remainingKm),
+    totalDays: created.detail.totalDays,
+    daysRemaining: created.detail.daysRemaining,
+    status: created.pass.status,
+    validFromIso: created.detail.validFrom.toISOString(),
+    validUntilIso: created.detail.validUntil.toISOString(),
   };
 }

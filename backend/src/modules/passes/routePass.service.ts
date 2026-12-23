@@ -1,458 +1,679 @@
-import { forUpdateClause, query, withTransaction } from '../../config/db.js';
-import type { PassTier, VehicleId } from '../../config/catalog.js';
-import { generateFourDigitOtp, generatePrefixedId } from '../../utils/crypto.js';
+import { VEHICLE_PRICING_CATALOG, type VehicleCategory } from '../../config/catalog.js';
+import { getPrisma } from '../../db/prisma.js';
+import { emitToDriver, broadcastToHub } from '../../realtime/socket.js';
+import { generatePrefixedId } from '../../utils/crypto.js';
+import { d, moneyNumber } from '../../utils/decimal.js';
 import { BadRequestError, NotFoundError } from '../../utils/errors.js';
+import * as rideOtpService from '../rideOtp/rideOtp.service.js';
 
-export type JourneySlot = 'morning' | 'evening' | 'single';
+export async function listCustomerRoutePasses(userId: string) {
+  const prisma = getPrisma();
+  const passes = await prisma.pass.findMany({
+    where: { customerId: userId, passKind: 'route_pass' },
+    include: {
+      routeDetails: true,
+      dailyRides: { orderBy: { rideDateIso: 'desc' }, take: 7 },
+      scheduleChanges: { orderBy: { createdAt: 'desc' }, take: 10 },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
 
-export interface RoutePassRow {
-  id: string;
-  customer_id: string;
-  plan_id: string;
-  tier: PassTier;
-  vehicle_id: VehicleId;
-  status: 'active' | 'expiring_soon' | 'expired' | 'exhausted' | 'cancelled';
-  source_label: string;
-  destination_label: string;
-  scheduled_time_label: string | null;
-  commute_preference: 'self' | 'shared';
-  daily_ride_limit: 1 | 2;
-  rides_remaining: number;
-  total_rides: number;
-  assigned_rider_id: string | null;
-  valid_until_iso: string;
-  savings_inr: string;
-  price_paid_inr: string;
-}
-
-export function getTodayLocalDateIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-export function addDaysIso(dateIso: string, deltaDays: number): string {
-  const base = new Date(`${dateIso}T00:00:00Z`);
-  base.setUTCDate(base.getUTCDate() + deltaDays);
-  return base.toISOString().slice(0, 10);
-}
-
-export function deriveRoutePassStatus(row: RoutePassRow): RoutePassRow['status'] {
-  if (row.status === 'cancelled') return 'cancelled';
-  if (row.rides_remaining <= 0) return 'exhausted';
-  const exp = new Date(`${row.valid_until_iso}T23:59:59Z`).getTime();
-  const now = Date.now();
-  if (exp < now) return 'expired';
-  if (exp - now <= 2 * 24 * 60 * 60 * 1000) return 'expiring_soon';
-  return 'active';
-}
-
-export function toActivePassDto(row: RoutePassRow, captainName?: string | null) {
-  return {
-    id: row.id,
-    planId: row.plan_id,
-    tier: row.tier,
-    vehicleId: row.vehicle_id,
-    passType: 'route' as const,
-    status: deriveRoutePassStatus(row),
-    sourceLabel: row.source_label,
-    destinationLabel: row.destination_label,
-    scheduledTimeLabel: row.scheduled_time_label ?? undefined,
-    commutePreference: row.commute_preference,
-    dailyRideLimit: row.daily_ride_limit,
-    ridesRemaining: row.rides_remaining,
-    totalRides: row.total_rides,
-    validUntilIso: row.valid_until_iso,
-    savingsInr: Number(row.savings_inr),
-    assignedRiderId: row.assigned_rider_id ?? undefined,
-    assignedRiderName: captainName ?? undefined,
-  };
-}
-
-export async function listPassCatalog() {
-  const res = await query('SELECT * FROM pass_plans ORDER BY price_inr ASC');
-  return res.rows.map((r) => ({
-    id: r.id,
-    passType: r.pass_type,
-    tier: r.tier,
-    title: r.title,
-    subtitle: r.subtitle,
-    badgeLabel: r.badge_label,
-    durationDays: r.duration_days,
-    vehicleId: r.vehicle_id,
-    priceInr: Number(r.price_inr),
-    maxRides: r.max_rides,
-    isMultiRide: r.is_multi_ride,
-    isShared: r.is_shared,
+  return passes.map((p) => ({
+    id: p.id,
+    planId: p.planId,
+    title: p.title,
+    routeName: p.routeDetails?.routeName || p.title,
+    pickupStop: p.routeDetails?.pickupStop || p.routeDetails?.originAddress || '',
+    dropStop: p.routeDetails?.dropStop || p.routeDetails?.destinationAddress || '',
+    originAddress: p.routeDetails?.originAddress ?? '',
+    destinationAddress: p.routeDetails?.destinationAddress ?? '',
+    morningTime: p.routeDetails?.morningSlotLabel ?? '09:00 AM',
+    eveningTime: p.routeDetails?.eveningSlotLabel ?? '06:30 PM',
+    vehicleCategory: p.vehicleCategory,
+    priceInr: moneyNumber(p.priceInr),
+    savingsInr: moneyNumber(p.savingsInr),
+    totalPermittedRides: p.routeDetails?.totalPermittedRides ?? 60,
+    ridesUsed: p.routeDetails?.ridesUsed ?? 0,
+    totalDays: p.routeDetails?.totalDays ?? 30,
+    daysRemaining: p.routeDetails?.daysRemaining ?? 30,
+    status: p.status,
+    startsAtIso: p.startsAt.toISOString(),
+    expiresAtIso: p.expiresAt.toISOString(),
+    dailyRides: p.dailyRides,
+    scheduleChanges: p.scheduleChanges,
   }));
 }
 
-export async function listActiveRoutePasses(customerId: string) {
-  const res = await query<RoutePassRow & { captain_name: string | null }>(
-    `SELECT rp.*, u.full_name AS captain_name
-     FROM route_passes rp
-     LEFT JOIN users u ON u.id = rp.assigned_rider_id
-     WHERE rp.customer_id = $1 AND rp.status <> 'cancelled'
-     ORDER BY rp.created_at DESC`,
-    [customerId]
-  );
-
-  return res.rows
-    .map((r) => toActivePassDto(r, r.captain_name))
-    .filter((p) => p.status === 'active' || p.status === 'expiring_soon');
-}
-
 export async function purchaseRoutePass(
-  customerId: string,
+  userId: string,
   input: {
     planId: string;
-    tier: PassTier;
-    vehicleId: VehicleId;
-    paymentMethodId: string;
+    tier?: string;
+    vehicleId?: VehicleCategory;
+    pickupStop?: string;
+    dropStop?: string;
     pickupAddress?: string;
     dropAddress?: string;
+    routeName?: string;
+    morningTime?: string;
+    eveningTime?: string;
     scheduledTimeLabel?: string;
-    commutePreference?: 'self' | 'shared';
-    dailyRideLimit?: 1 | 2;
-    assignedRiderId?: string;
+    vehicleCategory?: VehicleCategory;
+    pickupLat?: number;
+    pickupLng?: number;
+    dropLat?: number;
+    dropLng?: number;
+    paymentMethodId?: string;
+    paymentMethod?: string;
   }
 ) {
-  const planRes = await query<{
-    id: string;
-    tier: PassTier;
-    duration_days: number;
-    vehicle_id: VehicleId;
-    price_inr: string;
-    max_rides: number;
-    is_shared: boolean;
-  }>('SELECT * FROM pass_plans WHERE id = $1', [input.planId]);
+  const prisma = getPrisma();
+  const plan = await prisma.passPlan.findUnique({ where: { id: input.planId } });
+  if (!plan || plan.passKind !== 'route_pass') {
+    throw new NotFoundError('Route Pass plan not found.');
+  }
 
-  const plan = planRes.rows[0];
-  const durationDays = plan?.duration_days ?? (input.tier === 'daily' ? 1 : input.tier === 'weekly' ? 7 : 30);
-  const totalRides = plan?.max_rides ?? (input.tier === 'daily' ? 2 : input.tier === 'weekly' ? 14 : 50);
-  const pricePaidInr = plan ? Number(plan.price_inr) : input.tier === 'daily' ? 79 : input.tier === 'weekly' ? 299 : 899;
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const validityDays = plan.validityDays || 30;
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + validityDays * 24 * 60 * 60 * 1000);
+  const price = d(plan.priceInr);
+  const vehicleCat =
+    input.vehicleCategory ??
+    input.vehicleId ??
+    (plan.defaultVehicleCategory as VehicleCategory) ??
+    'bike';
+  const todayIso = now.toISOString().slice(0, 10);
+  const pickupStop = input.pickupStop || input.pickupAddress || 'Madhapur Metro Station';
+  const dropStop = input.dropStop || input.dropAddress || 'Mindspace Hitech City';
+  const morningLabel = input.morningTime || input.scheduledTimeLabel || '09:00 AM';
+  const eveningLabel = input.eveningTime || '06:30 PM';
+  const payMode = input.paymentMethod ?? input.paymentMethodId ?? '';
 
-  const todayIso = getTodayLocalDateIso();
-  const validUntilIso = addDaysIso(todayIso, durationDays);
-  const passId = generatePrefixedId('act-pass');
-  const assignedRiderId = input.assignedRiderId ?? 'cap-1';
-  const dailyLimit: 1 | 2 = input.dailyRideLimit ?? 2;
-
-  const row = await withTransaction(async (client) => {
-    if (input.paymentMethodId === 'pm-wallet' || input.paymentMethodId === 'wallet') {
-      const wal = await client.query<{ id: string; balance_inr: string }>(
-        `SELECT id, balance_inr FROM wallet_accounts
-         WHERE user_id = $1 AND account_scope = 'customer' ${forUpdateClause()}`,
-        [customerId]
-      );
-      const wallet = wal.rows[0];
-      if (!wallet || Number(wallet.balance_inr) < pricePaidInr) {
-        throw new BadRequestError('Insufficient Ultra Wallet balance for Route Pass purchase.');
-      }
-      await client.query(
-        'UPDATE wallet_accounts SET balance_inr = balance_inr - $1, updated_at = NOW() WHERE id = $2',
-        [pricePaidInr, wallet.id]
-      );
-      await client.query(
-        `INSERT INTO wallet_transactions (id, wallet_id, tx_type, category, title, amount_inr, reference_id)
-         VALUES ($1, $2, 'debit', 'pass', $3, $4, $5)`,
-        [
-          generatePrefixedId('TX'),
-          wallet.id,
-          `Route Pass (${input.tier} • ${input.vehicleId})`,
-          pricePaidInr,
-          passId,
-        ]
-      );
-    }
-
-    const inserted = await client.query<RoutePassRow>(
-      `INSERT INTO route_passes (
-        id, customer_id, plan_id, tier, vehicle_id, status, source_label, destination_label,
-        scheduled_time_label, commute_preference, daily_ride_limit, rides_remaining, total_rides,
-        assigned_rider_id, valid_until_iso, savings_inr, price_paid_inr
-      ) VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15)
-      RETURNING *`,
-      [
-        passId,
-        customerId,
-        plan?.id ?? input.planId,
-        input.tier,
-        input.vehicleId,
-        input.pickupAddress ?? 'A.P.H.B. Colony',
-        input.dropAddress ?? 'RTC Complex / Collectorate',
-        input.scheduledTimeLabel ?? '09:00 AM',
-        input.commutePreference ?? (plan?.is_shared ? 'shared' : 'self'),
-        dailyLimit,
-        totalRides,
-        assignedRiderId,
-        validUntilIso,
-        0,
-        pricePaidInr,
-      ]
-    );
-
-    // Pre-generate daily ride schedule instances + independent daily OTPs for upcoming days (up to 7 days ahead)
-    const daysToSeed = Math.min(durationDays, 7);
-    for (let offset = 0; offset < daysToSeed; offset++) {
-      const dateIso = addDaysIso(todayIso, offset);
-      const slots: { slot: JourneySlot; timeLabel: string }[] =
-        dailyLimit === 2
-          ? [
-              { slot: 'morning', timeLabel: input.scheduledTimeLabel ?? '09:00 AM' },
-              { slot: 'evening', timeLabel: '06:30 PM' },
-            ]
-          : [{ slot: 'single', timeLabel: input.scheduledTimeLabel ?? '09:00 AM' }];
-
-      for (const s of slots) {
-        const rideId = `RP-${passId}-${dateIso}-${s.slot}`;
-        await client.query(
-          `INSERT INTO route_pass_daily_rides (
-            id, pass_id, scheduled_date_iso, scheduled_time_label, journey_slot, assigned_rider_id, status
-          ) VALUES ($1, $2, $3, $4, $5, $6, 'upcoming')
-          ON CONFLICT (pass_id, scheduled_date_iso, journey_slot) DO NOTHING`,
-          [rideId, passId, dateIso, s.timeLabel, s.slot, assignedRiderId]
-        );
-
-        const otpExpiry = new Date(`${dateIso}T23:59:59.999Z`);
-        await client.query(
-          `INSERT INTO ride_otps (
-            id, ride_id, booking_type, pass_id, scheduled_date_iso, journey_slot, assigned_rider_id,
-            otp_code, status, attempts_used, max_attempts, expires_at
-          ) VALUES ($1, $2, 'route_pass', $3, $4, $5, $6, $7, 'active', 0, 5, $8)`,
-          [
-            generatePrefixedId('ROTP'),
-            rideId,
-            passId,
-            dateIso,
-            s.slot,
-            assignedRiderId,
-            generateFourDigitOtp(),
-            otpExpiry.toISOString(),
-          ]
-        );
-      }
-    }
-
-    return inserted.rows[0];
+  const passType = await prisma.passType.upsert({
+    where: { code: 'route_pass' },
+    update: {},
+    create: {
+      id: 'pt-route',
+      code: 'route_pass',
+      name: 'Route Pass',
+      description: 'Fixed pickup-to-destination daily commute subscription pass',
+      defaultValidityDays: 30,
+    },
   });
 
-  const capRes = await query<{ full_name: string }>('SELECT full_name FROM users WHERE id = $1', [
-    assignedRiderId,
-  ]);
+  const cfg =
+    VEHICLE_PRICING_CATALOG[(vehicleCat as VehicleCategory) || 'bike'] ??
+    VEHICLE_PRICING_CATALOG.bike;
 
-  return toActivePassDto(row, capRes.rows[0]?.full_name ?? 'Vikram Singh');
+  const created = await prisma.$transaction(async (tx) => {
+    if (payMode === 'wallet' || payMode === 'pm-wallet') {
+      const wallet = await tx.wallet.findUnique({
+        where: { userId_accountScope: { userId, accountScope: 'customer' } },
+      });
+      if (!wallet || d(wallet.balanceInr).lt(price)) {
+        throw new BadRequestError('Insufficient wallet balance.', undefined, 'INSUFFICIENT_WALLET_BALANCE');
+      }
+      const before = d(wallet.balanceInr);
+      const after = before.minus(price);
+      await tx.wallet.update({
+        where: { id: wallet.id },
+        data: { balanceInr: after.toFixed(2) },
+      });
+      await tx.walletTransaction.create({
+        data: {
+          id: generatePrefixedId('WTX'),
+          walletId: wallet.id,
+          userId,
+          roleScope: 'customer',
+          txType: 'debit',
+          category: 'pass_purchase',
+          title: `Purchased ${plan.title}`,
+          subtitle: `${pickupStop} <-> ${dropStop}`,
+          amountInr: price.toFixed(2),
+          balanceBeforeInr: before.toFixed(2),
+          balanceAfterInr: after.toFixed(2),
+          status: 'completed',
+        },
+      });
+    }
+
+    const pass = await tx.pass.create({
+      data: {
+        id: generatePrefixedId('RP'),
+        passTypeId: passType.id,
+        planId: plan.id,
+        passKind: 'route_pass',
+        customerId: userId,
+        customerName: user?.fullName ?? null,
+        customerPhone: user?.phone ?? null,
+        title: input.routeName || `${pickupStop} <-> ${dropStop}`,
+        vehicleCategory: cfg.id,
+        priceInr: price.toFixed(2),
+        savingsInr: '0.00',
+        status: 'active',
+        startsAt: now,
+        expiresAt,
+      },
+    });
+
+    const detail = await tx.routePassDetail.create({
+      data: {
+        id: generatePrefixedId('RPD'),
+        passId: pass.id,
+        routeName: input.routeName || `${pickupStop} <-> ${dropStop}`,
+        pickupStop,
+        dropStop,
+        originAddress: pickupStop,
+        destinationAddress: dropStop,
+        originLat: input.pickupLat ?? 17.4486,
+        originLng: input.pickupLng ?? 78.3908,
+        destinationLat: input.dropLat ?? 17.4435,
+        destinationLng: input.dropLng ?? 78.3772,
+        totalPermittedRides: validityDays * 2,
+        ridesUsed: 0,
+        totalDays: validityDays,
+        daysRemaining: validityDays,
+        morningSlotLabel: morningLabel,
+        eveningSlotLabel: eveningLabel,
+      },
+    });
+
+    const morningRide = await tx.ride.create({
+      data: {
+        id: generatePrefixedId('RID'),
+        orderCode: `UR-RPM-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+        customerId: userId,
+        bookingType: 'route_pass',
+        passId: pass.id,
+        journeySlot: 'morning',
+        vehicleCategory: cfg.id,
+        vehicleLabel: cfg.name,
+        pickupAddress: pickupStop,
+        pickupLat: input.pickupLat ?? 17.4486,
+        pickupLng: input.pickupLng ?? 78.3908,
+        dropAddress: dropStop,
+        dropLat: input.dropLat ?? 17.4435,
+        dropLng: input.dropLng ?? 78.3772,
+        quotedFareInr: '0.00',
+        estimatedDistanceKm: '4.50',
+        estimatedDurationMins: 14,
+        estimatedFareInr: '72.00',
+        passCoverageStatus: 'covered_by_route_pass',
+        coveredDistanceKm: '4.50',
+        scheduledDateIso: todayIso,
+        scheduledTimeLabel: morningLabel,
+        status: 'upcoming',
+      },
+    });
+
+    const eveningRide = await tx.ride.create({
+      data: {
+        id: generatePrefixedId('RID'),
+        orderCode: `UR-RPE-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+        customerId: userId,
+        bookingType: 'route_pass',
+        passId: pass.id,
+        journeySlot: 'evening',
+        vehicleCategory: cfg.id,
+        vehicleLabel: cfg.name,
+        pickupAddress: dropStop,
+        pickupLat: input.dropLat ?? 17.4435,
+        dropLng: input.dropLng ?? 78.3772,
+        dropAddress: pickupStop,
+        dropLat: input.pickupLat ?? 17.4486,
+        pickupLng: input.pickupLng ?? 78.3908,
+        quotedFareInr: '0.00',
+        estimatedDistanceKm: '4.50',
+        estimatedDurationMins: 14,
+        estimatedFareInr: '72.00',
+        passCoverageStatus: 'covered_by_route_pass',
+        coveredDistanceKm: '4.50',
+        scheduledDateIso: todayIso,
+        scheduledTimeLabel: eveningLabel,
+        status: 'upcoming',
+      },
+    });
+
+    await tx.routePassDailyRide.create({
+      data: {
+        id: generatePrefixedId('RPDR'),
+        passId: pass.id,
+        rideDateIso: todayIso,
+        morningStatus: 'scheduled',
+        eveningStatus: 'scheduled',
+        morningRideId: morningRide.id,
+        eveningRideId: eveningRide.id,
+      },
+    });
+
+    await tx.passPayment.create({
+      data: {
+        id: generatePrefixedId('PPAY'),
+        passId: pass.id,
+        customerId: userId,
+        paymentKind: 'customer_purchase',
+        amountInr: price.toFixed(2),
+        status: 'completed',
+      },
+    });
+
+    await tx.passStatusHistory.create({
+      data: {
+        id: generatePrefixedId('PSH'),
+        passId: pass.id,
+        fromStatus: null,
+        toStatus: 'active',
+        changedById: userId,
+        reason: 'Purchased by customer',
+      },
+    });
+
+    return { pass, detail };
+  });
+
+  return {
+    id: created.pass.id,
+    planId: created.pass.planId,
+    title: created.pass.title,
+    routeName: created.detail.routeName,
+    pickupStop: created.detail.pickupStop,
+    dropStop: created.detail.dropStop,
+    morningTime: created.detail.morningSlotLabel,
+    eveningTime: created.detail.eveningSlotLabel,
+    vehicleCategory: created.pass.vehicleCategory,
+    priceInr: moneyNumber(created.pass.priceInr),
+    totalPermittedRides: created.detail.totalPermittedRides,
+    ridesUsed: created.detail.ridesUsed,
+    totalDays: created.detail.totalDays,
+    daysRemaining: created.detail.daysRemaining,
+    status: created.pass.status,
+    startsAtIso: created.pass.startsAt.toISOString(),
+    expiresAtIso: created.pass.expiresAt.toISOString(),
+  };
 }
 
-export async function listRoutePassDailyRides(
-  passId: string,
-  scheduledDateIso?: string
-) {
-  const passRes = await query<RoutePassRow>('SELECT * FROM route_passes WHERE id = $1', [passId]);
-  const pass = passRes.rows[0];
-  if (!pass) {
+export async function getRoutePassSchedule(passId: string) {
+  const prisma = getPrisma();
+  const pass = await prisma.pass.findUnique({
+    where: { id: passId },
+    include: {
+      routeDetails: true,
+      dailyRides: { orderBy: { rideDateIso: 'desc' }, take: 14 },
+      scheduleChanges: { orderBy: { createdAt: 'desc' }, take: 20 },
+    },
+  });
+  if (!pass || pass.passKind !== 'route_pass') {
     throw new NotFoundError('Route Pass not found.');
   }
 
-  const targetDate = scheduledDateIso ?? getTodayLocalDateIso();
-  const ridesRes = await query<{
-    id: string;
-    pass_id: string;
-    scheduled_date_iso: string;
-    scheduled_time_label: string;
-    journey_slot: JourneySlot;
-    assigned_rider_id: string | null;
-    status: 'upcoming' | 'in_progress' | 'completed' | 'cancelled';
-    rider_name: string | null;
-  }>(
-    `SELECT dr.*, u.full_name AS rider_name
-     FROM route_pass_daily_rides dr
-     LEFT JOIN users u ON u.id = dr.assigned_rider_id
-     WHERE dr.pass_id = $1 AND dr.scheduled_date_iso = $2
-     ORDER BY dr.scheduled_time_label ASC`,
-    [passId, targetDate]
-  );
+  return {
+    passId: pass.id,
+    title: pass.title,
+    routeName: pass.routeDetails?.routeName ?? pass.title,
+    morningTime: pass.routeDetails?.morningSlotLabel ?? '09:00 AM',
+    eveningTime: pass.routeDetails?.eveningSlotLabel ?? '06:30 PM',
+    dailyRides: pass.dailyRides,
+    scheduleChanges: pass.scheduleChanges,
+  };
+}
 
-  // If no daily rides exist yet for a valid date within pass window, synthesize on-demand
-  if (ridesRes.rowCount === 0 && targetDate <= pass.valid_until_iso) {
-    const slots: { slot: JourneySlot; timeLabel: string }[] =
-      pass.daily_ride_limit === 2
-        ? [
-            { slot: 'morning', timeLabel: pass.scheduled_time_label ?? '09:00 AM' },
-            { slot: 'evening', timeLabel: '06:30 PM' },
-          ]
-        : [{ slot: 'single', timeLabel: pass.scheduled_time_label ?? '09:00 AM' }];
+export async function bookDailyRoutePassRide(
+  userId: string,
+  passId: string,
+  input: {
+    slot: 'morning' | 'evening';
+    rideDateIso?: string;
+    scheduledTimeLabel?: string;
+  }
+) {
+  const prisma = getPrisma();
+  const pass = await prisma.pass.findUnique({
+    where: { id: passId },
+    include: { routeDetails: true },
+  });
+  if (!pass || !pass.routeDetails || pass.passKind !== 'route_pass') {
+    throw new NotFoundError('Route Pass not found.');
+  }
+  if (pass.status !== 'active' || pass.expiresAt.getTime() <= Date.now()) {
+    throw new BadRequestError('This Route Pass has expired or is inactive.');
+  }
 
-    for (const s of slots) {
-      const rideId = `RP-${passId}-${targetDate}-${s.slot}`;
-      await query(
-        `INSERT INTO route_pass_daily_rides (
-          id, pass_id, scheduled_date_iso, scheduled_time_label, journey_slot, assigned_rider_id, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, 'upcoming')
-        ON CONFLICT (pass_id, scheduled_date_iso, journey_slot) DO NOTHING`,
-        [rideId, passId, targetDate, s.timeLabel, s.slot, pass.assigned_rider_id ?? 'cap-1']
-      );
-    }
+  const dateIso = input.rideDateIso || new Date().toISOString().slice(0, 10);
+  const isMorning = input.slot === 'morning';
+  const pickupAddress = isMorning
+    ? pass.routeDetails.originAddress
+    : pass.routeDetails.destinationAddress;
+  const dropAddress = isMorning
+    ? pass.routeDetails.destinationAddress
+    : pass.routeDetails.originAddress;
+  const pickupLat = isMorning ? pass.routeDetails.originLat : pass.routeDetails.destinationLat;
+  const pickupLng = isMorning ? pass.routeDetails.originLng : pass.routeDetails.destinationLng;
+  const dropLat = isMorning ? pass.routeDetails.destinationLat : pass.routeDetails.originLat;
+  const dropLng = isMorning ? pass.routeDetails.destinationLng : pass.routeDetails.originLng;
+  const timeLabel =
+    input.scheduledTimeLabel ||
+    (isMorning ? pass.routeDetails.morningSlotLabel : pass.routeDetails.eveningSlotLabel);
 
-    const reloaded = await query<{
-      id: string;
-      pass_id: string;
-      scheduled_date_iso: string;
-      scheduled_time_label: string;
-      journey_slot: JourneySlot;
-      assigned_rider_id: string | null;
-      status: 'upcoming' | 'in_progress' | 'completed' | 'cancelled';
-      rider_name: string | null;
-    }>(
-      `SELECT dr.*, u.full_name AS rider_name
-       FROM route_pass_daily_rides dr
-       LEFT JOIN users u ON u.id = dr.assigned_rider_id
-       WHERE dr.pass_id = $1 AND dr.scheduled_date_iso = $2
-       ORDER BY dr.scheduled_time_label ASC`,
-      [passId, targetDate]
-    );
-    return reloaded.rows.map((r) => ({
+  const rideId = generatePrefixedId('RID');
+  const orderCode = `UR-RP-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+  const cfg =
+    VEHICLE_PRICING_CATALOG[(pass.vehicleCategory as VehicleCategory) || 'bike'] ??
+    VEHICLE_PRICING_CATALOG.bike;
+
+  const ride = await prisma.$transaction(async (tx) => {
+    const createdRide = await tx.ride.create({
+      data: {
+        id: rideId,
+        orderCode,
+        customerId: userId,
+        driverId: pass.assignedDriverId ?? null,
+        bookingType: 'route_pass',
+        passId: pass.id,
+        journeySlot: input.slot,
+        vehicleCategory: cfg.id,
+        vehicleLabel: cfg.name,
+        pickupAddress,
+        pickupLat,
+        pickupLng,
+        dropAddress,
+        dropLat,
+        dropLng,
+        quotedFareInr: '0.00',
+        estimatedDistanceKm: '4.50',
+        estimatedDurationMins: 14,
+        estimatedFareInr: '72.00',
+        passCoverageStatus: 'covered_by_route_pass',
+        coveredDistanceKm: '4.50',
+        scheduledDateIso: dateIso,
+        scheduledTimeLabel: timeLabel,
+        status: pass.assignedDriverId ? 'accepted' : 'requested',
+        acceptedAt: pass.assignedDriverId ? new Date() : null,
+        requestExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      },
+    });
+
+    await tx.routePassDailyRide.upsert({
+      where: { passId_rideDateIso: { passId: pass.id, rideDateIso: dateIso } },
+      update: isMorning
+        ? { morningStatus: 'booked', morningRideId: createdRide.id }
+        : { eveningStatus: 'booked', eveningRideId: createdRide.id },
+      create: {
+        id: generatePrefixedId('RPDR'),
+        passId: pass.id,
+        rideDateIso: dateIso,
+        morningStatus: isMorning ? 'booked' : 'scheduled',
+        eveningStatus: !isMorning ? 'booked' : 'scheduled',
+        morningRideId: isMorning ? createdRide.id : null,
+        eveningRideId: !isMorning ? createdRide.id : null,
+      },
+    });
+
+    return createdRide;
+  });
+
+  const otp = await rideOtpService.createOrRefreshRideOtp({
+    rideId: ride.id,
+    userId,
+    bookingType: 'route_pass',
+    passId: pass.id,
+    scheduledDateIso: dateIso,
+    journeySlot: input.slot,
+  });
+
+  if (pass.assignedDriverId) {
+    emitToDriver(pass.assignedDriverId, 'ride:new_request', { rideId: ride.id, passId: pass.id });
+  } else {
+    broadcastToHub('zone-1', 'ride:new_request', { rideId: ride.id, passId: pass.id });
+  }
+
+  return {
+    ride,
+    otpCode: otp.otpCode,
+    slot: input.slot,
+    scheduledDateIso: dateIso,
+    scheduledTimeLabel: timeLabel,
+  };
+}
+
+export async function getDailyRidesArray(passId: string, rideDateIso?: string) {
+  const prisma = getPrisma();
+  const dateIso = rideDateIso || new Date().toISOString().slice(0, 10);
+  const pass = await prisma.pass.findUnique({
+    where: { id: passId },
+    include: {
+      routeDetails: true,
+      dailyRides: { where: { rideDateIso: dateIso }, take: 1 },
+    },
+  });
+  if (!pass || pass.passKind !== 'route_pass') {
+    throw new NotFoundError('Route Pass not found.');
+  }
+
+  const daily = pass.dailyRides[0];
+  const rides = await prisma.ride.findMany({
+    where: {
+      passId: pass.id,
+      ...(rideDateIso ? { scheduledDateIso: dateIso } : {}),
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  if (rides.length > 0) {
+    return rides.map((r) => ({
       id: r.id,
-      passId: r.pass_id,
-      scheduledDateIso: r.scheduled_date_iso,
-      scheduledTimeLabel: r.scheduled_time_label,
-      journeySlot: r.journey_slot,
-      vehicleId: pass.vehicle_id,
-      pickupAddress: pass.source_label,
-      dropAddress: pass.destination_label,
-      assignedRiderId: r.assigned_rider_id ?? undefined,
-      assignedRiderName: r.rider_name ?? undefined,
+      passId: pass.id,
+      slot: r.journeySlot ?? 'morning',
+      journeySlot: r.journeySlot ?? 'morning',
+      scheduledDateIso: r.scheduledDateIso ?? dateIso,
+      scheduledTimeLabel:
+        r.scheduledTimeLabel ??
+        (r.journeySlot === 'evening'
+          ? pass.routeDetails?.eveningSlotLabel ?? '06:30 PM'
+          : pass.routeDetails?.morningSlotLabel ?? '09:00 AM'),
+      pickupAddress: r.pickupAddress,
+      dropAddress: r.dropAddress,
       status: r.status,
     }));
   }
 
-  return ridesRes.rows.map((r) => ({
-    id: r.id,
-    passId: r.pass_id,
-    scheduledDateIso: r.scheduled_date_iso,
-    scheduledTimeLabel: r.scheduled_time_label,
-    journeySlot: r.journey_slot,
-    vehicleId: pass.vehicle_id,
-    pickupAddress: pass.source_label,
-    dropAddress: pass.destination_label,
-    assignedRiderId: r.assigned_rider_id ?? undefined,
-    assignedRiderName: r.rider_name ?? undefined,
-    status: r.status,
-  }));
+  return [
+    {
+      id: daily?.morningRideId ?? `${pass.id}-morning`,
+      passId: pass.id,
+      slot: 'morning',
+      journeySlot: 'morning',
+      scheduledDateIso: dateIso,
+      scheduledTimeLabel: pass.routeDetails?.morningSlotLabel ?? '09:00 AM',
+      pickupAddress: pass.routeDetails?.originAddress ?? '',
+      dropAddress: pass.routeDetails?.destinationAddress ?? '',
+      status: daily?.morningStatus ?? 'scheduled',
+    },
+    {
+      id: daily?.eveningRideId ?? `${pass.id}-evening`,
+      passId: pass.id,
+      slot: 'evening',
+      journeySlot: 'evening',
+      scheduledDateIso: dateIso,
+      scheduledTimeLabel: pass.routeDetails?.eveningSlotLabel ?? '06:30 PM',
+      pickupAddress: pass.routeDetails?.destinationAddress ?? '',
+      dropAddress: pass.routeDetails?.originAddress ?? '',
+      status: daily?.eveningStatus ?? 'scheduled',
+    },
+  ];
 }
 
 export async function updateRoutePassSchedule(
-  customerId: string,
+  userId: string,
   passId: string,
   input: {
-    rideId: string;
-    action: 'reschedule' | 'cancel';
+    slot?: 'morning' | 'evening';
+    requestedTimeLabel?: string;
+    scheduledTimeLabel?: string;
     newTimeLabel?: string;
     reason?: string;
+    rideId?: string;
   }
 ) {
-  return withTransaction(async (client) => {
-    const passRes = await client.query<RoutePassRow>(
-      `SELECT * FROM route_passes WHERE id = $1 AND customer_id = $2 ${forUpdateClause()}`,
-      [passId, customerId]
-    );
-    if (passRes.rowCount === 0) {
-      throw new NotFoundError('Route Pass not found.');
-    }
-
-    const dailyRes = await client.query<{
-      id: string;
-      scheduled_time_label: string;
-      status: string;
-    }>(
-      `SELECT id, scheduled_time_label, status FROM route_pass_daily_rides
-       WHERE id = $1 AND pass_id = $2 ${forUpdateClause()}`,
-      [input.rideId, passId]
-    );
-    const daily = dailyRes.rows[0];
-    if (!daily) {
-      throw new NotFoundError('Scheduled daily pass ride not found.');
-    }
-
-    if (input.action === 'cancel') {
-      await client.query(
-        `UPDATE route_pass_daily_rides SET status = 'cancelled', updated_at = NOW() WHERE id = $1`,
-        [daily.id]
-      );
-      await client.query(
-        `UPDATE ride_otps SET status = 'invalidated' WHERE ride_id = $1 AND status = 'active'`,
-        [daily.id]
-      );
-      await client.query(
-        `INSERT INTO ride_schedule_changes (
-          id, pass_id, ride_id, change_type, previous_schedule_label, updated_schedule_label, reason
-        ) VALUES ($1, $2, $3, 'cancelled', $4, 'Cancelled', $5)`,
-        [
-          generatePrefixedId('SCH'),
-          passId,
-          daily.id,
-          daily.scheduled_time_label,
-          input.reason ?? 'Customer cancelled commute slot',
-        ]
-      );
-      return { rideId: daily.id, status: 'cancelled' };
-    }
-
-    if (!input.newTimeLabel) {
-      throw new BadRequestError('newTimeLabel is required to reschedule a commute slot.');
-    }
-
-    await client.query(
-      `UPDATE route_pass_daily_rides SET scheduled_time_label = $1, updated_at = NOW() WHERE id = $2`,
-      [input.newTimeLabel, daily.id]
-    );
-    await client.query(
-      `INSERT INTO ride_schedule_changes (
-        id, pass_id, ride_id, change_type, previous_schedule_label, updated_schedule_label, reason
-      ) VALUES ($1, $2, $3, 'rescheduled', $4, $5, $6)`,
-      [
-        generatePrefixedId('SCH'),
-        passId,
-        daily.id,
-        daily.scheduled_time_label,
-        input.newTimeLabel,
-        input.reason ?? 'Customer rescheduled commute time',
-      ]
-    );
-
-    return {
-      rideId: daily.id,
-      status: daily.status,
-      scheduledTimeLabel: input.newTimeLabel,
-    };
+  const prisma = getPrisma();
+  const slot = input.slot ?? 'morning';
+  const nextTimeLabel = (
+    input.newTimeLabel ??
+    input.requestedTimeLabel ??
+    input.scheduledTimeLabel ??
+    ''
+  ).trim();
+  const pass = await prisma.pass.findUnique({
+    where: { id: passId },
+    include: { routeDetails: true },
   });
-}
+  if (!pass || !pass.routeDetails) {
+    throw new NotFoundError('Route Pass not found.');
+  }
 
-export async function getRoutePassUsageAndBenefits(customerId: string, passId: string) {
-  const passRes = await query<RoutePassRow>(
-    'SELECT * FROM route_passes WHERE id = $1 AND customer_id = $2',
-    [passId, customerId]
-  );
-  const pass = passRes.rows[0];
-  if (!pass) throw new NotFoundError('Route Pass not found.');
+  const change = await prisma.$transaction(async (tx) => {
+    await tx.routePassDetail.update({
+      where: { passId: pass.id },
+      data:
+        slot === 'morning'
+          ? { morningSlotLabel: nextTimeLabel }
+          : { eveningSlotLabel: nextTimeLabel },
+    });
 
-  const ridesRes = await query(
-    'SELECT * FROM route_pass_daily_rides WHERE pass_id = $1 ORDER BY scheduled_date_iso DESC, scheduled_time_label ASC',
-    [passId]
-  );
-  const changesRes = await query(
-    'SELECT * FROM ride_schedule_changes WHERE pass_id = $1 ORDER BY created_at DESC',
-    [passId]
-  );
+    const createdChange = await tx.rideScheduleChange.create({
+      data: {
+        id: generatePrefixedId('RSC'),
+        passId: pass.id,
+        rideId: input.rideId ?? null,
+        customerId: userId,
+        slot,
+        requestedTimeLabel: nextTimeLabel,
+        reason: input.reason ?? 'Commute timing updated by rider',
+        status: 'applied',
+      },
+    });
+
+    if (input.rideId) {
+      const existingRide = await tx.ride.findUnique({ where: { id: input.rideId } });
+      if (existingRide) {
+        const prevList = existingRide.scheduleChangesJson
+          ? (JSON.parse(existingRide.scheduleChangesJson) as unknown[])
+          : [];
+        prevList.push({
+          slot,
+          requestedTimeLabel: nextTimeLabel,
+          reason: createdChange.reason,
+          changedAtIso: createdChange.createdAt.toISOString(),
+        });
+        await tx.ride.update({
+          where: { id: input.rideId },
+          data: {
+            scheduledTimeLabel: nextTimeLabel,
+            scheduleChangesJson: JSON.stringify(prevList),
+          },
+        });
+      }
+    }
+
+    return createdChange;
+  });
 
   return {
-    pass: toActivePassDto(pass),
-    ridesUsed: Math.max(0, pass.total_rides - pass.rides_remaining),
-    ridesRemaining: pass.rides_remaining,
-    totalSavingsInr: Number(pass.savings_inr),
-    dailyRides: ridesRes.rows,
-    scheduleChanges: changesRes.rows,
+    updated: true,
+    scheduledTimeLabel: nextTimeLabel,
+    change,
+    morningTime:
+      slot === 'morning'
+        ? nextTimeLabel
+        : pass.routeDetails.morningSlotLabel,
+    eveningTime:
+      slot === 'evening'
+        ? nextTimeLabel
+        : pass.routeDetails.eveningSlotLabel,
+  };
+}
+
+export async function cancelDailyRoutePassRide(
+  passId: string,
+  input: { slot: 'morning' | 'evening'; rideDateIso?: string; reason?: string }
+) {
+  const prisma = getPrisma();
+  const dateIso = input.rideDateIso || new Date().toISOString().slice(0, 10);
+  const daily = await prisma.routePassDailyRide.findUnique({
+    where: { passId_rideDateIso: { passId, rideDateIso: dateIso } },
+  });
+  if (!daily) {
+    throw new NotFoundError('No daily commute schedule found for this date.');
+  }
+
+  const targetRideId = input.slot === 'morning' ? daily.morningRideId : daily.eveningRideId;
+  await prisma.$transaction(async (tx) => {
+    await tx.routePassDailyRide.update({
+      where: { id: daily.id },
+      data:
+        input.slot === 'morning'
+          ? { morningStatus: 'cancelled' }
+          : { eveningStatus: 'cancelled' },
+    });
+    if (targetRideId) {
+      await tx.ride.updateMany({
+        where: { id: targetRideId, status: { in: ['requested', 'upcoming', 'accepted'] } },
+        data: {
+          status: 'cancelled',
+          cancelReason: input.reason ?? 'Daily slot cancelled by commuter',
+          cancelledBy: 'customer',
+          cancelledAt: new Date(),
+        },
+      });
+    }
+  });
+
+  return { cancelled: true, slot: input.slot, rideDateIso: dateIso, deductedRides: 0 };
+}
+
+export async function renewRoutePass(userId: string, passId: string, days = 30) {
+  const prisma = getPrisma();
+  const pass = await prisma.pass.findUnique({
+    where: { id: passId },
+    include: { routeDetails: true },
+  });
+  if (!pass) {
+    throw new NotFoundError('Route Pass not found.');
+  }
+
+  const baseDate = pass.expiresAt.getTime() > Date.now() ? pass.expiresAt : new Date();
+  const nextExpiry = new Date(baseDate.getTime() + days * 24 * 60 * 60 * 1000);
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const p = await tx.pass.update({
+      where: { id: pass.id },
+      data: { status: 'active', expiresAt: nextExpiry },
+    });
+    if (pass.routeDetails) {
+      await tx.routePassDetail.update({
+        where: { passId: pass.id },
+        data: {
+          daysRemaining: pass.routeDetails.daysRemaining + days,
+          totalDays: pass.routeDetails.totalDays + days,
+        },
+      });
+    }
+    await tx.passPayment.create({
+      data: {
+        id: generatePrefixedId('PPAY'),
+        passId: pass.id,
+        customerId: userId,
+        paymentKind: 'renewal',
+        amountInr: pass.priceInr,
+        status: 'completed',
+      },
+    });
+    return p;
+  });
+
+  return {
+    renewed: true,
+    passId: updated.id,
+    expiresAtIso: updated.expiresAt.toISOString(),
   };
 }

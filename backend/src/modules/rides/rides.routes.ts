@@ -54,6 +54,9 @@ const bookRideSchema = z.object({
 
 const completeRideSchema = z.object({
   actualDistanceKm: z.number().positive().optional(),
+  actualDurationMins: z.number().int().positive().optional(),
+  waitingMinutes: z.number().int().nonnegative().optional(),
+  tollsInr: z.number().nonnegative().optional(),
   idempotencyKey: z.string().min(3),
 });
 
@@ -116,7 +119,11 @@ ridesRouter.get(
   '/:rideId/otp',
   optionalAuthenticate,
   asyncHandler(async (req, res) => {
-    const bookingType = req.query.bookingType as 'standard' | 'route_pass' | 'distance_pass' | undefined;
+    const bookingType = req.query.bookingType as
+      | 'standard'
+      | 'route_pass'
+      | 'distance_pass'
+      | undefined;
     const journeySlot = req.query.journeySlot as 'morning' | 'evening' | 'single' | undefined;
     const otp = await rideOtpService.getCustomerRideOtp({
       rideId: req.params.rideId,
@@ -125,7 +132,9 @@ ridesRouter.get(
       scheduledDateIso:
         typeof req.query.scheduledDateIso === 'string' ? req.query.scheduledDateIso : undefined,
       scheduledTimeLabel:
-        typeof req.query.scheduledTimeLabel === 'string' ? req.query.scheduledTimeLabel : undefined,
+        typeof req.query.scheduledTimeLabel === 'string'
+          ? req.query.scheduledTimeLabel
+          : undefined,
       journeySlot,
     });
     res.json(otp);
@@ -137,7 +146,7 @@ ridesRouter.post(
   optionalAuthenticate,
   validateBody(completeRideSchema),
   asyncHandler(async (req, res) => {
-    const result = await ridesService.completeRide(req.params.rideId, req.body);
+    const result = await ridesService.completeRide(req.params.rideId, req.body, 'customer');
     res.json(result);
   })
 );

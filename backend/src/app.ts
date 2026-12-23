@@ -3,92 +3,116 @@ import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
-import path from 'node:path';
-import { query } from './config/db.js';
+import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env.js';
+import { getPrisma } from './db/prisma.js';
+import { openApiSpec } from './docs/openapi.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
+import { adminRouter } from './modules/admin/admin.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
+import { driverAuthRouter } from './modules/auth/driverAuth.routes.js';
+import { availabilityRouter } from './modules/availability/availability.routes.js';
+import { documentsRouter } from './modules/documents/documents.routes.js';
+import { financeRouter } from './modules/finance/finance.routes.js';
+import { driverNotificationsRouter } from './modules/notifications/driverNotifications.routes.js';
+import { driverPassesRouter } from './modules/passes/driverPasses.routes.js';
 import { passesRouter } from './modules/passes/passes.routes.js';
 import { placesRouter } from './modules/places/places.routes.js';
+import { profileRouter } from './modules/profile/profile.routes.js';
+import { driverRidesRouter } from './modules/rides/driverRides.routes.js';
 import { ridesRouter } from './modules/rides/rides.routes.js';
 import { safetyRouter } from './modules/safety/safety.routes.js';
+import { driverSupportRouter } from './modules/support/driverSupport.routes.js';
 import { supportRouter } from './modules/support/support.routes.js';
 import { usersRouter } from './modules/users/users.routes.js';
+import { vehiclesRouter } from './modules/vehicles/vehicles.routes.js';
 import { walletRouter } from './modules/wallet/wallet.routes.js';
 
 export function createApp() {
   const app = express();
 
-  app.use(helmet());
+  app.set('trust proxy', 1);
+  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(compression());
-  const allowedOrigins = new Set(
-    env.CORS_ORIGINS.split(',')
-      .map((o) => o.trim())
-      .filter(Boolean)
-  );
   app.use(
     cors({
-      origin(origin, callback) {
-        if (!origin || allowedOrigins.has(origin)) {
-          callback(null, true);
-          return;
-        }
-        if (
-          env.NODE_ENV !== 'production' &&
-          /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/i.test(
-            origin
-          )
-        ) {
-          callback(null, true);
-          return;
-        }
-        callback(new Error(`Origin ${origin} not allowed by CORS`));
-      },
+      origin: env.CORS_ORIGIN_LIST.length > 0 ? env.CORS_ORIGIN_LIST : true,
       credentials: true,
     })
   );
-  app.use(express.json({ limit: '2mb' }));
-  app.use(express.urlencoded({ extended: true }));
+  app.use(express.json({ limit: '5mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
-  if (env.NODE_ENV !== 'test') {
-    app.use(
-      rateLimit({
-        windowMs: env.RATE_LIMIT_WINDOW_MS,
-        max: env.RATE_LIMIT_MAX_REQUESTS,
-        standardHeaders: true,
-        legacyHeaders: false,
-      })
-    );
-  }
-
-  app.use('/uploads', express.static(path.resolve(env.UPLOAD_DIR)));
+  app.use('/uploads', express.static(env.UPLOAD_ABSOLUTE_DIR));
 
   app.get('/health', async (_req, res) => {
     try {
-      await query('SELECT 1');
-      res.json({ status: 'ok', service: 'ultra-rapido-customer-backend', db: 'connected' });
+      const prisma = getPrisma();
+      await prisma.$queryRaw`SELECT 1`;
+      res.json({
+        status: 'ok',
+        service: 'ultra-rapido-unified-backend',
+        db: 'connected',
+        database: 'connected',
+        databaseName: 'ultra_rapido',
+        timestampIso: new Date().toISOString(),
+      });
     } catch {
-      res.status(503).json({ status: 'degraded', service: 'ultra-rapido-customer-backend', db: 'disconnected' });
+      res.status(503).json({
+        status: 'degraded',
+        service: 'ultra-rapido-unified-backend',
+        db: 'disconnected',
+        database: 'disconnected',
+        timestampIso: new Date().toISOString(),
+      });
     }
   });
 
-  const apiRouter = express.Router();
-  apiRouter.use('/auth', authRouter);
-  apiRouter.use('/users', usersRouter);
-  apiRouter.use('/places', placesRouter);
-  apiRouter.use('/rides', ridesRouter);
-  apiRouter.use('/passes', passesRouter);
-  apiRouter.use('/wallet', walletRouter);
-  apiRouter.use('/safety', safetyRouter);
-  apiRouter.use('/support', supportRouter);
+  app.get('/api-docs.json', (_req, res) => {
+    res.json(openApiSpec);
+  });
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
-  app.use(env.API_PREFIX, apiRouter);
+  const apiLimiter = rateLimit({
+    windowMs: env.RATE_LIMIT_WINDOW_MS,
+    max: env.NODE_ENV === 'test' ? 5000 : env.RATE_LIMIT_MAX_REQUESTS,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
 
-  // Root compatibility paths for src/services/backendContract.ts
-  if (env.API_PREFIX !== '/') {
-    app.use('/rides', ridesRouter);
-    app.use('/passes', passesRouter);
-  }
+  // 1. Customer Backend APIs (/api/v1/*)
+  const customerRouter = express.Router();
+  customerRouter.use('/auth', authRouter);
+  customerRouter.use('/users', usersRouter);
+  customerRouter.use('/places', placesRouter);
+  customerRouter.use('/rides', ridesRouter);
+  customerRouter.use('/passes', passesRouter);
+  customerRouter.use('/wallet', walletRouter);
+  customerRouter.use('/safety', safetyRouter);
+  customerRouter.use('/support', supportRouter);
+  app.use(env.API_PREFIX, apiLimiter, customerRouter);
+
+  // Compatibility shortcuts
+  app.use('/rides', ridesRouter);
+  app.use('/passes', passesRouter);
+  app.use('/places', placesRouter);
+
+  // 2. Driver / Captain Backend APIs (/api/driver/*)
+  const driverRouter = express.Router();
+  driverRouter.use('/auth', driverAuthRouter);
+  driverRouter.use('/', profileRouter);
+  driverRouter.use('/', vehiclesRouter);
+  driverRouter.use('/', driverRidesRouter);
+  driverRouter.use('/', financeRouter);
+  driverRouter.use('/documents', documentsRouter);
+  driverRouter.use('/availability', availabilityRouter);
+  driverRouter.use('/passes', driverPassesRouter);
+  driverRouter.use('/notifications', driverNotificationsRouter);
+  driverRouter.use('/support', driverSupportRouter);
+  app.use(env.DRIVER_API_PREFIX, apiLimiter, driverRouter);
+
+  // 3. Admin Operations APIs (/api/admin/*)
+  app.use(env.ADMIN_API_PREFIX, apiLimiter, adminRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

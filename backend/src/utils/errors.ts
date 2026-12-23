@@ -26,8 +26,12 @@ export class UnauthorizedError extends AppError {
 }
 
 export class ForbiddenError extends AppError {
-  constructor(message = 'You are not allowed to perform this action.', code = 'FORBIDDEN') {
-    super(403, code, message);
+  constructor(
+    message = 'You are not allowed to perform this action.',
+    code = 'FORBIDDEN',
+    details?: unknown
+  ) {
+    super(403, code, message, details);
   }
 }
 
