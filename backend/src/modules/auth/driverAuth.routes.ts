@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.js';
-import { validateBody } from '../../middlewares/validate.js';
+import { validateBody, validateQuery } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import * as authService from './auth.service.js';
 import {
   driverChangePasswordSchema,
   driverFirebaseOAuthSchema,
   driverFirebasePhoneVerifySchema,
+  driverOtpStatusQuerySchema,
   driverSendOtpSchema,
   driverSignupVerifyOtpSchema,
   driverVerifyOtpSchema,
@@ -51,6 +52,21 @@ driverAuthRouter.post(
       ...req.body,
       bypassCooldown: true,
     });
+    res.json(result);
+  })
+);
+
+driverAuthRouter.get(
+  '/otp/status',
+  validateQuery(driverOtpStatusQuerySchema),
+  asyncHandler(async (req, res) => {
+    const result = await authService.getOtpVerificationStatus(
+      req.query as {
+        target: string;
+        channel?: 'sms' | 'email';
+        purpose?: 'signup' | 'login' | 'reset' | 'reset_password';
+      }
+    );
     res.json(result);
   })
 );

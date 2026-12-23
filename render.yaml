@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: ultra-rapido-backend
+    runtime: node
+    region: singapore
+    rootDir: backend
+    plan: free
+    healthCheckPath: /health
+    buildCommand: npm install && npm run prisma:generate && npm run build
+    startCommand: npm run db:migrate && npm run db:seed && npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: API_PREFIX
+        value: /api/v1
+      - key: DRIVER_API_PREFIX
+        value: /api/driver
+      - key: ADMIN_API_PREFIX
+        value: /api/admin
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
+      - key: OAUTH_ALLOW_UNVERIFIED_DEV_TOKENS
+        value: "false"
+      - key: FIREBASE_PROJECT_ID
+        value: super-rapido-auth
+      - key: GOOGLE_CLIENT_IDS
+        value: 773263489880-00kbaaa45hj4vpuae4j5v1jnughu8q9a.apps.googleusercontent.com,773263489880-bfc9tc2dg9i7v99cpp0qh0rptecsaa5g.apps.googleusercontent.com,773263489880-ge5k111bf5lirh12t43pm82ott4qahv2.apps.googleusercontent.com
+      - key: APPLE_CLIENT_IDS
+        value: com.ultrarapido.app,host.exp.Exponent
+      - key: STORAGE_PROVIDER
+        value: local
+      - key: UPLOAD_DIR
+        value: ./uploads
+      - key: STORAGE_PUBLIC_BASE_URL
+        sync: false

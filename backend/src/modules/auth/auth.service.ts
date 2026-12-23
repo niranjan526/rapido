@@ -622,6 +622,7 @@ export async function verifySignupOtps(input: {
 export async function getOtpVerificationStatus(input: {
   target: string;
   channel?: 'sms' | 'email';
+  purpose?: 'signup' | 'login' | 'reset' | 'reset_password';
 }) {
   const prisma = getPrisma();
   const inferredChannel = input.channel ?? (input.target.includes('@') ? 'email' : 'sms');
@@ -629,27 +630,37 @@ export async function getOtpVerificationStatus(input: {
     inferredChannel === 'email'
       ? input.target.trim().toLowerCase()
       : normalizePhoneCanonical(input.target);
+  const purpose = input.purpose ? normalizePurpose(input.purpose) : undefined;
 
   const user = await findUserByIdentifier(input.target);
   const latest = await prisma.otpVerification.findFirst({
     where: {
       target: normalizedTarget,
       channel: inferredChannel,
+      ...(purpose ? { purpose } : {}),
       status: { not: 'invalidated' },
     },
     orderBy: { createdAt: 'desc' },
   });
 
-  const hasActiveChallenge = Boolean(
-    latest &&
-      latest.status === 'pending' &&
-      latest.expiresAt.getTime() > Date.now()
+  const nowMs = Date.now();
+  const expired = Boolean(
+    latest && (latest.status === 'expired' || latest.expiresAt.getTime() <= nowMs)
   );
+  const hasActiveChallenge = Boolean(latest && latest.status === 'pending' && !expired);
+  const cooldownMs = env.OTP_RESEND_COOLDOWN_SECONDS * 1000;
+  const elapsedMs = latest ? nowMs - latest.createdAt.getTime() : cooldownMs;
+  const resendAvailableInSeconds =
+    hasActiveChallenge && elapsedMs < cooldownMs
+      ? Math.ceil((cooldownMs - elapsedMs) / 1000)
+      : 0;
 
   return {
     target: normalizedTarget,
     channel: inferredChannel,
     hasActiveChallenge,
+    expired,
+    resendAvailableInSeconds,
     status: latest?.status ?? 'none',
     verified:
       inferredChannel === 'email'

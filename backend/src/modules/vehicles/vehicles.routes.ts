@@ -78,6 +78,25 @@ vehiclesRouter.post(
   })
 );
 
+vehiclesRouter.post(
+  '/vehicles/:vehicleId/images',
+  upload.fields([
+    { name: 'frontView', maxCount: 1 },
+    { name: 'sideView', maxCount: 1 },
+    { name: 'rearView', maxCount: 1 },
+    { name: 'file', maxCount: 1 },
+  ]),
+  asyncHandler(async (req, res) => {
+    const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
+    const result = await vehiclesService.uploadVehicleImages(
+      req.user!.userId,
+      req.params.vehicleId,
+      files
+    );
+    res.status(201).json(result);
+  })
+);
+
 vehiclesRouter.get(
   '/services',
   asyncHandler(async (req, res) => {

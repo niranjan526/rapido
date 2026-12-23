@@ -103,6 +103,7 @@ export async function updateDriverProfile(
     city?: string;
     state?: string;
     postalCode?: string;
+    autoAcceptRides?: boolean;
   }
 ) {
   const prisma = getPrisma();
@@ -146,6 +147,9 @@ export async function updateDriverProfile(
         ...(input.city !== undefined ? { city: input.city } : {}),
         ...(input.state !== undefined ? { state: input.state } : {}),
         ...(input.postalCode !== undefined ? { postalCode: input.postalCode } : {}),
+        ...(input.autoAcceptRides !== undefined
+          ? { autoAcceptRides: Boolean(input.autoAcceptRides) }
+          : {}),
       },
     });
   });

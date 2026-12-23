@@ -479,13 +479,12 @@ export const authApi = {
     channel: 'sms' | 'email';
     purpose: 'signup' | 'login' | 'reset';
   }): Promise<OtpStatusDto> {
-    if (payload.scope === 'captain') assertDriverApiConfigured();
     const qs = new URLSearchParams({
       target: payload.target,
       channel: payload.channel,
       purpose: payload.purpose,
     }).toString();
-    return requestJson<OtpStatusDto>(`${CUSTOMER_API_BASE_URL}/auth/otp/status?${qs}`, {
+    return requestJson<OtpStatusDto>(`${getBaseUrl(payload.scope)}/auth/otp/status?${qs}`, {
       method: 'GET',
     });
   },
@@ -619,13 +618,12 @@ export const authApi = {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({
-        category: vehicle.vehicleType,
+        vehicleCategory: vehicle.vehicleType,
         make: vehicle.vehicleMake,
         model: vehicle.vehicleModel,
-        registrationNumber: vehicle.registrationNumber,
+        plateNumber: vehicle.registrationNumber,
         color: vehicle.vehicleColor,
-        year: Number(vehicle.manufacturingYear),
-        isPrimary: true,
+        manufactureYear: Number(vehicle.manufacturingYear),
       }),
     });
 
@@ -634,20 +632,23 @@ export const authApi = {
       'sideView',
       'rearView',
     ];
+    const imageForm = new FormData();
+    let hasVehicleImages = false;
     for (const slot of slots) {
       const img = vehicle.vehicleImages[slot];
       if (!img) continue;
-      const form = new FormData();
-      form.append('slot', slot);
-      form.append('file', {
+      hasVehicleImages = true;
+      imageForm.append(slot, {
         uri: img.uri,
         name: img.name,
         type: img.mimeType || 'image/jpeg',
       } as unknown as Blob);
+    }
+    if (hasVehicleImages) {
       await requestJson(`${DRIVER_API_BASE_URL}/vehicles/${createdVehicle.id}/images`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}` },
-        body: form,
+        body: imageForm,
       });
     }
 

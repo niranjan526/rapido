@@ -31,12 +31,16 @@ export async function listDriverVehicles(userId: string) {
 export async function addDriverVehicle(
   userId: string,
   input: {
-    registrationNumber: string;
-    vehicleCategory: string;
-    brand: string;
+    registrationNumber?: string;
+    plateNumber?: string;
+    vehicleCategory?: string;
+    category?: string;
+    brand?: string;
+    make?: string;
     model: string;
     color?: string;
     manufactureYear?: number;
+    year?: number;
     insurancePolicyNo?: string;
     insuranceExpiry?: string;
     permitNumber?: string;
@@ -49,7 +53,12 @@ export async function addDriverVehicle(
     throw new NotFoundError('Driver profile not found.');
   }
 
-  const normalizedReg = input.registrationNumber.trim().toUpperCase().replace(/\s+/g, ' ');
+  const rawReg = (input.registrationNumber ?? input.plateNumber ?? '').trim();
+  const normalizedReg = rawReg.toUpperCase().replace(/\s+/g, ' ');
+  const resolvedCategory = input.vehicleCategory ?? input.category ?? 'bike';
+  const resolvedBrand = input.brand ?? input.make ?? 'Unknown';
+  const resolvedYear = input.manufactureYear ?? input.year ?? null;
+
   const existingVehicle = await prisma.vehicle.findUnique({
     where: { registrationNumber: normalizedReg },
     include: { drivers: true },
@@ -73,11 +82,11 @@ export async function addDriverVehicle(
         data: {
           id: generatePrefixedId('VEH'),
           registrationNumber: normalizedReg,
-          vehicleCategory: input.vehicleCategory,
-          brand: input.brand,
+          vehicleCategory: resolvedCategory,
+          brand: resolvedBrand,
           model: input.model,
           color: input.color ?? null,
-          manufactureYear: input.manufactureYear ?? null,
+          manufactureYear: resolvedYear,
           insurancePolicyNo: input.insurancePolicyNo ?? null,
           insuranceExpiry: input.insuranceExpiry ? new Date(input.insuranceExpiry) : null,
           permitNumber: input.permitNumber ?? null,
@@ -191,6 +200,43 @@ export async function uploadVehicleDocument(
   });
 
   return updated;
+}
+
+export async function uploadVehicleImages(
+  userId: string,
+  vehicleId: string,
+  files: Record<string, Express.Multer.File[]>
+) {
+  const prisma = getPrisma();
+  const driver = await prisma.driver.findUnique({ where: { userId } });
+  if (!driver) {
+    throw new NotFoundError('Driver profile not found.');
+  }
+
+  const link = await prisma.driverVehicle.findUnique({
+    where: { driverId_vehicleId: { driverId: driver.id, vehicleId } },
+  });
+  if (!link) {
+    throw new NotFoundError('Vehicle assignment not found.');
+  }
+
+  const uploadedUrls: Record<string, string> = {};
+  for (const slot of ['frontView', 'sideView', 'rearView', 'file'] as const) {
+    const file = files?.[slot]?.[0];
+    if (!file) continue;
+    const saved = await storageService.saveBuffer({
+      folder: `vehicles/${driver.id}/${vehicleId}`,
+      originalName: file.originalname,
+      mimeType: file.mimetype,
+      buffer: file.buffer,
+    });
+    uploadedUrls[slot] = saved.publicUrl;
+  }
+
+  return {
+    vehicleId,
+    uploaded: uploadedUrls,
+  };
 }
 
 export async function updateDriverServices(

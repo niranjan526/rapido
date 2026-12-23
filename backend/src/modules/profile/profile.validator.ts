@@ -13,6 +13,7 @@ export const updateProfileSchema = z.object({
   city: z.string().trim().optional(),
   state: z.string().trim().optional(),
   postalCode: z.string().trim().optional(),
+  autoAcceptRides: z.boolean().optional(),
 });
 
 export const updateDriverSettingsSchema = z.object({
