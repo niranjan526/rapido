@@ -112,6 +112,7 @@ export const driverRidesService = {
       where: {
         status: { in: ['requested', 'searching'] },
         driverId: null,
+        customerId: { not: userId },
         id: rejectedIds.length > 0 ? { notIn: rejectedIds } : undefined,
         OR: [{ requestExpiresAt: null }, { requestExpiresAt: { gt: now } }],
       },
@@ -230,6 +231,12 @@ export const driverRidesService = {
     const ride = await prisma.ride.findUnique({ where: { id: rideId } });
     if (!ride) {
       throw new NotFoundError('Ride request not found.');
+    }
+    if (ride.customerId === userId) {
+      throw new ForbiddenError(
+        'You cannot accept your own customer ride request.',
+        'SELF_RIDE_FORBIDDEN'
+      );
     }
     if (ride.requestExpiresAt && ride.requestExpiresAt.getTime() < Date.now()) {
       throw new ConflictError('Ride request has timed out.', undefined, 'REQUEST_TIMEOUT');

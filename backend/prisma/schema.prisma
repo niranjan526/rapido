@@ -61,6 +61,7 @@ model User {
 model UserSession {
   id               String    @id
   userId           String    @map("user_id")
+  sessionRole      String    @default("customer") @map("session_role")
   refreshTokenHash String    @unique @map("refresh_token_hash")
   deviceId         String?   @map("device_id")
   deviceName       String?   @map("device_name")
