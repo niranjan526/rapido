@@ -699,13 +699,26 @@ describe('Ultra Rapido Customer Backend Integration Suite', () => {
     });
     expect(missing.status).toBe(404);
 
-    // Customer cannot sign in as captain (403)
+    // Dual-role: verified customer can also sign in on captain role and receive a captain session
     const custAsCap = await request(app).post('/api/v1/auth/login').send({
       identifier: 'raju@ultrarapido.in',
       password: 'rapido123',
       role: 'captain',
     });
-    expect(custAsCap.status).toBe(403);
+    expect(custAsCap.status).toBe(200);
+    expect(custAsCap.body.user.role).toBe('captain');
+    expect(custAsCap.body.riderProfile).toBeTruthy();
+
+    const dualDriverProfile = await request(app)
+      .get('/api/driver/profile')
+      .set('Authorization', `Bearer ${custAsCap.body.accessToken}`);
+    expect(dualDriverProfile.status).toBe(200);
+
+    // A customer-scoped session still cannot access captain endpoints (403)
+    const custOnlyOnDriver = await request(app)
+      .get('/api/driver/profile')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(custOnlyOnDriver.status).toBe(403);
 
     // Seeded captain can still sign in via captain role
     const capOk = await request(app).post('/api/v1/auth/login').send({

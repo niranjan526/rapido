@@ -77,6 +77,7 @@ driverAuthRouter.post(
   asyncHandler(async (req, res) => {
     const result = await authService.verifyOtpChallenge({
       ...req.body,
+      role: req.body.role ?? 'captain',
       sessionMeta: {
         ipAddress: req.ip,
         userAgent: req.get('user-agent') ?? undefined,
@@ -92,6 +93,7 @@ driverAuthRouter.post(
   asyncHandler(async (req, res) => {
     const result = await authService.verifySignupOtps({
       ...req.body,
+      role: req.body.role ?? 'captain',
       sessionMeta: {
         ipAddress: req.ip,
         userAgent: req.get('user-agent') ?? undefined,

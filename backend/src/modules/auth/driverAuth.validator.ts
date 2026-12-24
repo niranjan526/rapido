@@ -68,6 +68,7 @@ export const driverVerifyOtpSchema = z.object({
   code: z.string().trim().regex(/^\d{4,8}$/, 'OTP must be a 4 to 8 digit code.'),
   channel: z.enum(['sms', 'email']).default('sms'),
   purpose: z.enum(['signup', 'login', 'reset', 'reset_password']).default('signup'),
+  role: z.enum(['customer', 'captain']).optional(),
 });
 
 export const driverSignupVerifyOtpSchema = z
@@ -81,6 +82,7 @@ export const driverSignupVerifyOtpSchema = z
     target: z.string().trim().optional(),
     code: z.string().trim().regex(/^\d{4,8}$/).optional(),
     channel: z.enum(['sms', 'email']).optional(),
+    role: z.enum(['customer', 'captain']).optional(),
   })
   .refine(
     (d) =>

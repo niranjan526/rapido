@@ -39,15 +39,18 @@ export async function createUnifiedTestDb(preferredPort?: number): Promise<Unifi
   const pg = new PGlite();
   await pg.waitReady;
 
-  const migrationPath = path.resolve(
-    process.cwd(),
-    'prisma',
-    'migrations',
-    '0001_unified_init',
-    'migration.sql'
-  );
-  const migrationSql = await fs.readFile(migrationPath, 'utf8');
-  await pg.exec(migrationSql);
+  const migrationsDir = path.resolve(process.cwd(), 'prisma', 'migrations');
+  const entries = await fs.readdir(migrationsDir, { withFileTypes: true });
+  const migrationDirs = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
+  for (const dirName of migrationDirs) {
+    const migrationPath = path.join(migrationsDir, dirName, 'migration.sql');
+    const migrationSql = await fs.readFile(migrationPath, 'utf8');
+    await pg.exec(migrationSql);
+  }
 
   const port = preferredPort ?? (await getAvailablePort());
   const socketServer = new PGLiteSocketServer({

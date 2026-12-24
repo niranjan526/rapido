@@ -68,7 +68,7 @@ function normalizePhoneCanonical(raw: string): string {
   return stripped.startsWith('+') ? stripped.slice(1) : stripped;
 }
 
-function serializeUser(user: User) {
+function serializeUser(user: User, effectiveRole?: AppRole) {
   return {
     id: user.id,
     fullName: user.fullName,
@@ -77,7 +77,7 @@ function serializeUser(user: User) {
     email: user.email,
     countryCode: user.countryCode,
     phone: user.phone,
-    role: user.role as AppRole,
+    role: effectiveRole ?? (user.role as AppRole),
     authProvider: user.authProvider,
     isPhoneVerified: user.isPhoneVerified,
     isEmailVerified: user.isEmailVerified,
@@ -110,12 +110,52 @@ function serializeDriverSummary(driver: Driver | null) {
   };
 }
 
+function resolvePortalRole(user: User, requestedRole?: AppRole): AppRole {
+  if (!requestedRole) {
+    return user.role as AppRole;
+  }
+  if (requestedRole === 'admin') {
+    if (user.role !== 'admin') {
+      throw new ForbiddenError('Administrator privileges are required.', 'FORBIDDEN');
+    }
+    return 'admin';
+  }
+  if (requestedRole === 'captain' && user.role === 'admin') {
+    return 'admin';
+  }
+  return requestedRole;
+}
+
+async function ensurePortalProvisioning(
+  user: User,
+  effectiveRole: AppRole,
+  extras?: { dob?: string; city?: string }
+): Promise<Driver | null> {
+  if (effectiveRole === 'captain') {
+    const driver = await ensureCaptainProfile(user, extras);
+    if (driver.accountStatus === 'suspended') {
+      throw new ForbiddenError(
+        'Your Captain account has been suspended. Contact support.',
+        'ACCOUNT_SUSPENDED'
+      );
+    }
+    return driver;
+  }
+  if (effectiveRole === 'admin') {
+    return getPrisma().driver.findUnique({ where: { userId: user.id } });
+  }
+  await ensureCustomerDefaults(user.id);
+  return null;
+}
+
 async function createSessionAndTokens(
   user: User,
   driver: Driver | null,
-  meta?: SessionMeta
+  meta?: SessionMeta,
+  sessionRole?: AppRole
 ) {
   const prisma = getPrisma();
+  const effectiveRole: AppRole = sessionRole ?? (user.role as AppRole);
   const sessionId = generatePrefixedId('SES');
   const rawRefresh = generateOpaqueToken(32);
   const refreshTokenHash = sha256(rawRefresh);
@@ -125,6 +165,7 @@ async function createSessionAndTokens(
     data: {
       id: sessionId,
       userId: user.id,
+      sessionRole: effectiveRole,
       refreshTokenHash,
       deviceId: meta?.deviceId ?? null,
       deviceName: meta?.deviceName ?? null,
@@ -137,11 +178,14 @@ async function createSessionAndTokens(
 
   const accessToken = signAccessToken({
     userId: user.id,
-    role: user.role as AppRole,
+    role: effectiveRole,
     email: user.email ?? null,
     phone: user.phone ?? null,
     sessionId,
-    captainCode: driver?.captainCode ?? null,
+    captainCode:
+      effectiveRole === 'captain' || effectiveRole === 'admin'
+        ? driver?.captainCode ?? null
+        : null,
   });
 
   return {
@@ -276,11 +320,12 @@ async function findUserByIdentifier(identifier: string): Promise<User | null> {
   });
 }
 
-function buildVerificationStatus(user: User) {
+function buildVerificationStatus(user: User, effectiveRole?: AppRole) {
+  const role = effectiveRole ?? (user.role as AppRole);
   let signupCompleted = Boolean(user.isPhoneVerified || user.isEmailVerified);
-  if (user.role === 'captain' && user.authProvider === 'password' && user.email) {
+  if (role === 'captain' && user.authProvider === 'password' && user.email) {
     signupCompleted = Boolean(user.isPhoneVerified && user.isEmailVerified);
-  } else if (user.role === 'customer' && user.authProvider === 'password' && user.email) {
+  } else if (role === 'customer' && user.authProvider === 'password' && user.email) {
     signupCompleted = Boolean(user.isEmailVerified);
   }
   return {
@@ -440,6 +485,7 @@ export async function verifyOtpChallenge(input: {
   code: string;
   channel: 'sms' | 'email';
   purpose: 'signup' | 'login' | 'reset' | 'reset_password';
+  role?: AppRole;
   sessionMeta?: SessionMeta;
 }) {
   const prisma = getPrisma();
@@ -548,20 +594,26 @@ export async function verifyOtpChallenge(input: {
     };
   }
 
+  const effectiveRole = resolvePortalRole(updatedUser, input.role);
   const driver =
-    updatedUser.role === 'captain'
-      ? await prisma.driver.findUnique({ where: { userId: updatedUser.id } })
-      : null;
+    purpose === 'login'
+      ? await ensurePortalProvisioning(updatedUser, effectiveRole)
+      : await prisma.driver.findUnique({ where: { userId: updatedUser.id } });
 
-  const session = await createSessionAndTokens(updatedUser, driver, input.sessionMeta);
+  const session = await createSessionAndTokens(
+    updatedUser,
+    driver,
+    input.sessionMeta,
+    effectiveRole
+  );
 
   return {
     verified: true,
     channel: input.channel,
     target: normalizedTarget,
     purpose,
-    verificationStatus: buildVerificationStatus(updatedUser),
-    user: serializeUser(updatedUser),
+    verificationStatus: buildVerificationStatus(updatedUser, effectiveRole),
+    user: serializeUser(updatedUser, effectiveRole),
     ...(driver ? { driver: serializeDriverSummary(driver) } : {}),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
@@ -579,6 +631,7 @@ export async function verifySignupOtps(input: {
   target?: string;
   code?: string;
   channel?: 'sms' | 'email';
+  role?: AppRole;
   sessionMeta?: SessionMeta;
 }) {
   if (input.target && input.code) {
@@ -588,6 +641,7 @@ export async function verifySignupOtps(input: {
       code: input.code,
       channel,
       purpose: 'signup',
+      role: input.role,
       sessionMeta: input.sessionMeta,
     });
   }
@@ -601,6 +655,7 @@ export async function verifySignupOtps(input: {
       code: pCode,
       channel: 'sms',
       purpose: 'signup',
+      role: input.role,
       sessionMeta: input.sessionMeta,
     });
   }
@@ -610,6 +665,7 @@ export async function verifySignupOtps(input: {
       code: eCode,
       channel: 'email',
       purpose: 'signup',
+      role: input.role,
       sessionMeta: input.sessionMeta,
     });
   }
@@ -742,7 +798,7 @@ export async function registerUser(input: {
       bypassCooldown: true,
     });
     return {
-      user: serializeUser(user),
+      user: serializeUser(user, input.role),
       signupToken: rawSignupToken,
       signupOtpRequired: true,
       verification: {
@@ -757,9 +813,9 @@ export async function registerUser(input: {
     };
   }
 
-  const session = await createSessionAndTokens(user, driver);
+  const session = await createSessionAndTokens(user, driver, undefined, input.role);
   return {
-    user: serializeUser(user),
+    user: serializeUser(user, input.role),
     signupToken: rawSignupToken,
     signupOtpRequired: false,
     accessToken: session.accessToken,
@@ -833,10 +889,15 @@ export async function loginUser(input: {
     throw new UnauthorizedError('Invalid credentials.', 'INVALID_CREDENTIALS');
   }
 
-  if (user.role !== input.role) {
+  const effectiveRole = resolvePortalRole(user, input.role);
+  const existingDriver =
+    effectiveRole === 'captain' || effectiveRole === 'admin'
+      ? await prisma.driver.findUnique({ where: { userId: user.id } })
+      : null;
+  if (existingDriver?.accountStatus === 'suspended') {
     throw new ForbiddenError(
-      `This account belongs to a ${user.role} profile, not ${input.role}.`,
-      'ROLE_MISMATCH'
+      'Your Captain account has been suspended. Contact support.',
+      'ACCOUNT_SUSPENDED'
     );
   }
 
@@ -888,7 +949,7 @@ export async function loginUser(input: {
     });
     return {
       otpRequired: true,
-      user: serializeUser(user),
+      user: serializeUser(user, effectiveRole),
       verification: smsLoginChallenge,
     };
   } else {
@@ -904,15 +965,12 @@ export async function loginUser(input: {
     }
   }
 
-  const driver =
-    user.role === 'captain'
-      ? await prisma.driver.findUnique({ where: { userId: user.id } })
-      : null;
+  const driver = await ensurePortalProvisioning(user, effectiveRole);
 
-  const session = await createSessionAndTokens(user, driver, input.sessionMeta);
+  const session = await createSessionAndTokens(user, driver, input.sessionMeta, effectiveRole);
   const driverSummary = serializeDriverSummary(driver);
   return {
-    user: serializeUser(user),
+    user: serializeUser(user, effectiveRole),
     ...(driverSummary ? { driver: driverSummary, riderProfile: driverSummary } : {}),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
@@ -938,20 +996,129 @@ export async function registerDriver(input: {
   await verifyMobileNumberExists(input.phone);
   const normalizedEmail = input.email.trim().toLowerCase();
 
-  const existing = await prisma.user.findFirst({
+  const phoneCandidates = getPhoneLookupCandidates(cleanPhone);
+  const existingMatches = await prisma.user.findMany({
     where: {
       OR: [
         { email: normalizedEmail },
-        { phone: { in: getPhoneLookupCandidates(cleanPhone) } },
+        { phone: { in: phoneCandidates } },
       ],
     },
   });
-  if (existing) {
+  if (existingMatches.length > 1) {
     throw new ConflictError(
-      'A user or Captain with this phone or email already exists.',
+      'This email and phone number belong to two different accounts.',
       undefined,
       'DUPLICATE_ACCOUNT'
     );
+  }
+
+  const existing = existingMatches[0] ?? null;
+  if (existing) {
+    const existingDriver = await prisma.driver.findUnique({
+      where: { userId: existing.id },
+    });
+    if (
+      existingDriver &&
+      !(existingDriver.accountStatus === 'pending_verification' && !existingDriver.dob)
+    ) {
+      throw new ConflictError(
+        'A Captain profile with this phone or email already exists.',
+        undefined,
+        'DUPLICATE_ACCOUNT'
+      );
+    }
+
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    const [verifiedSms, verifiedEmail] = await Promise.all([
+      prisma.otpVerification.findFirst({
+        where: {
+          target: cleanPhone,
+          channel: 'sms',
+          status: 'verified',
+          verifiedAt: { gte: oneHourAgo },
+        },
+      }),
+      prisma.otpVerification.findFirst({
+        where: {
+          target: normalizedEmail,
+          channel: 'email',
+          status: 'verified',
+          verifiedAt: { gte: oneHourAgo },
+        },
+      }),
+    ]);
+    const passwordMatches = Boolean(
+      existing.passwordHash &&
+        input.password &&
+        (await verifyPassword(input.password, existing.passwordHash))
+    );
+    const ownsEmail =
+      Boolean(verifiedEmail) || (existing.email === normalizedEmail && passwordMatches);
+    const ownsPhone =
+      Boolean(verifiedSms) || (existing.phone === cleanPhone && passwordMatches);
+
+    if (!ownsEmail || !ownsPhone) {
+      throw new ConflictError(
+        'A Customer account with this phone or email already exists. Verify OTP for both phone and email, or sign in with your existing credentials.',
+        undefined,
+        'DUPLICATE_ACCOUNT'
+      );
+    }
+
+    const passwordHashToSet =
+      !existing.passwordHash && input.password
+        ? await hashPassword(input.password)
+        : undefined;
+    const upgradedUser = await prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        email: existing.email ?? normalizedEmail,
+        phone: existing.phone ?? cleanPhone,
+        isEmailVerified: existing.isEmailVerified || Boolean(verifiedEmail),
+        isPhoneVerified: existing.isPhoneVerified || Boolean(verifiedSms),
+        ...(passwordHashToSet ? { passwordHash: passwordHashToSet } : {}),
+      },
+    });
+
+    let driver = await ensureCaptainProfile(upgradedUser, {
+      dob: input.dob,
+      city: input.city,
+    });
+    if (!driver.dob && input.dob) {
+      driver = await prisma.driver.update({
+        where: { id: driver.id },
+        data: {
+          dob: input.dob,
+          ...(input.city ? { city: input.city } : {}),
+          profileCompletionPct: Math.max(driver.profileCompletionPct, 45),
+        },
+      });
+    }
+    const session = await createSessionAndTokens(
+      upgradedUser,
+      driver,
+      {
+        deviceId: input.deviceId,
+        deviceName: input.deviceName,
+        platform: input.platform,
+      },
+      'captain'
+    );
+
+    return {
+      isNewUser: false,
+      signupOtpRequired: false,
+      user: serializeUser(upgradedUser, 'captain'),
+      driver: serializeDriverSummary(driver),
+      verification: {
+        phoneVerified: upgradedUser.isPhoneVerified,
+        emailVerified: upgradedUser.isEmailVerified,
+      },
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
+      expiresIn: session.expiresIn,
+    };
   }
 
   const passwordHash = input.password ? await hashPassword(input.password) : null;
@@ -996,16 +1163,21 @@ export async function registerDriver(input: {
     }),
   ]);
 
-  const session = await createSessionAndTokens(user, driver, {
-    deviceId: input.deviceId,
-    deviceName: input.deviceName,
-    platform: input.platform,
-  });
+  const session = await createSessionAndTokens(
+    user,
+    driver,
+    {
+      deviceId: input.deviceId,
+      deviceName: input.deviceName,
+      platform: input.platform,
+    },
+    'captain'
+  );
 
   return {
     isNewUser: true,
     signupOtpRequired: true,
-    user: serializeUser(user),
+    user: serializeUser(user, 'captain'),
     driver: serializeDriverSummary(driver),
     otpVerifications: {
       sms: smsOtp,
@@ -1046,23 +1218,14 @@ export async function loginDriver(input: {
     throw new UnauthorizedError('Invalid Captain credentials.', 'INVALID_CREDENTIALS');
   }
 
-  if (user.role !== 'captain' && user.role !== 'admin') {
-    throw new ForbiddenError(
-      'This account is a Customer account. Sign in with a Captain account.',
-      'ROLE_MISMATCH'
-    );
-  }
+  const effectiveRole = resolvePortalRole(user, input.role ?? 'captain');
 
-  if (input.role === 'admin' && user.role !== 'admin') {
-    throw new ForbiddenError('Administrator privileges are required.', 'FORBIDDEN');
-  }
-
-  const driver =
-    user.role === 'captain'
+  const existingDriver =
+    effectiveRole === 'captain' || effectiveRole === 'admin'
       ? await prisma.driver.findUnique({ where: { userId: user.id } })
       : null;
 
-  if (driver?.accountStatus === 'suspended') {
+  if (existingDriver?.accountStatus === 'suspended') {
     throw new ForbiddenError(
       'Your Captain account has been suspended. Contact support.',
       'ACCOUNT_SUSPENDED'
@@ -1070,7 +1233,12 @@ export async function loginDriver(input: {
   }
 
   if (input.otp) {
-    if (user.role === 'captain' && !user.isPhoneVerified && !user.isEmailVerified) {
+    if (
+      (user.role === 'captain' || user.role === 'customer') &&
+      user.authProvider === 'password' &&
+      !user.isPhoneVerified &&
+      !user.isEmailVerified
+    ) {
       throw new ForbiddenError(
         'Please verify your mobile or email signup OTP before logging in.',
         'SIGNUP_OTP_VERIFICATION_REQUIRED'
@@ -1084,6 +1252,7 @@ export async function loginDriver(input: {
       code: input.otp,
       channel: 'sms',
       purpose: 'login',
+      role: effectiveRole,
       sessionMeta: input,
     });
   }
@@ -1111,6 +1280,23 @@ export async function loginDriver(input: {
     );
   }
 
+  if (
+    user.role === 'customer' &&
+    user.authProvider === 'password' &&
+    ((Boolean(user.email) && !user.isEmailVerified) ||
+      (!user.email && !user.isPhoneVerified))
+  ) {
+    const pendingChannels = [
+      !user.email && !user.isPhoneVerified ? 'sms' : null,
+      user.email && !user.isEmailVerified ? 'email' : null,
+    ].filter((c): c is string => Boolean(c));
+    throw new ForbiddenError(
+      'Please complete your signup OTP verification before logging in.',
+      'SIGNUP_OTP_VERIFICATION_REQUIRED',
+      { pendingChannels }
+    );
+  }
+
   if (!input.password) {
     throw new BadRequestError('Password or OTP is required to sign in.');
   }
@@ -1119,9 +1305,11 @@ export async function loginDriver(input: {
     throw new UnauthorizedError('Invalid password.', 'INVALID_CREDENTIALS');
   }
 
-  const session = await createSessionAndTokens(user, driver, input);
+  const driver = await ensurePortalProvisioning(user, effectiveRole);
+
+  const session = await createSessionAndTokens(user, driver, input, effectiveRole);
   return {
-    user: serializeUser(user),
+    user: serializeUser(user, effectiveRole),
     driver: serializeDriverSummary(driver),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
@@ -1275,18 +1463,12 @@ export async function oauthSignInOrSignUp(
 
   let isNewUser = false;
   if (user) {
-    if (input.role && user.role !== input.role && !(input.role === 'captain' && user.role === 'admin')) {
-      throw new ForbiddenError(
-        `This account is registered as a ${user.role}, not ${input.role}.`,
-        'ROLE_MISMATCH'
-      );
-    }
     user = await prisma.user.update({
       where: { id: user.id },
       data: {
         ...(provider === 'google'
-          ? { googleId: verified.providerUserId }
-          : { appleId: verified.providerUserId }),
+          ? { googleId: user.googleId ?? verified.providerUserId }
+          : { appleId: user.appleId ?? verified.providerUserId }),
         isEmailVerified: user.isEmailVerified || verified.emailVerified,
         avatarUrl: user.avatarUrl ?? input.avatarUrl ?? verified.avatarUrl ?? null,
       },
@@ -1320,28 +1502,27 @@ export async function oauthSignInOrSignUp(
     });
   }
 
-  let driver: Driver | null = null;
+  const effectiveRole = resolvePortalRole(user, input.role ?? targetRole);
+  const driver = await ensurePortalProvisioning(user, effectiveRole, {
+    dob: input.dob,
+    city: input.city,
+  });
   let otpVerification = null;
-  if (user.role === 'captain') {
-    driver = await ensureCaptainProfile(user, { dob: input.dob, city: input.city });
-    if (isNewUser && cleanPhone && !user.isPhoneVerified) {
-      otpVerification = await sendOtpChallenge({
-        target: cleanPhone,
-        channel: 'sms',
-        purpose: 'signup',
-        userId: user.id,
-        bypassCooldown: true,
-      });
-    }
-  } else if (user.role === 'customer') {
-    await ensureCustomerDefaults(user.id);
+  if (effectiveRole === 'captain' && isNewUser && cleanPhone && !user.isPhoneVerified) {
+    otpVerification = await sendOtpChallenge({
+      target: cleanPhone,
+      channel: 'sms',
+      purpose: 'signup',
+      userId: user.id,
+      bypassCooldown: true,
+    });
   }
 
-  const session = await createSessionAndTokens(user, driver, input);
+  const session = await createSessionAndTokens(user, driver, input, effectiveRole);
   return {
     isNewUser,
     provider,
-    user: serializeUser(user),
+    user: serializeUser(user, effectiveRole),
     ...(driver ? { driver: serializeDriverSummary(driver) } : {}),
     ...(otpVerification ? { otpVerification } : {}),
     accessToken: session.accessToken,
@@ -1385,12 +1566,6 @@ export async function firebaseOAuthSignIn(input: {
 
   let isNewUser = false;
   if (user) {
-    if (input.role && user.role !== input.role && !(input.role === 'captain' && user.role === 'admin')) {
-      throw new ForbiddenError(
-        `This account is registered as a ${user.role}, not ${input.role}.`,
-        'ROLE_MISMATCH'
-      );
-    }
     user = await prisma.user.update({
       where: { id: user.id },
       data: {
@@ -1425,19 +1600,18 @@ export async function firebaseOAuthSignIn(input: {
     });
   }
 
-  let driver: Driver | null = null;
-  if (user.role === 'captain') {
-    driver = await ensureCaptainProfile(user, { dob: input.dob, city: input.city });
-  } else if (user.role === 'customer') {
-    await ensureCustomerDefaults(user.id);
-  }
+  const effectiveRole = resolvePortalRole(user, input.role ?? targetRole);
+  const driver = await ensurePortalProvisioning(user, effectiveRole, {
+    dob: input.dob,
+    city: input.city,
+  });
 
-  const session = await createSessionAndTokens(user, driver, input);
+  const session = await createSessionAndTokens(user, driver, input, effectiveRole);
   return {
     isNewUser,
     provider: 'firebase',
     signInProvider: profile.signInProvider ?? 'firebase',
-    user: serializeUser(user),
+    user: serializeUser(user, effectiveRole),
     ...(driver ? { driver: serializeDriverSummary(driver) } : {}),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
@@ -1488,6 +1662,7 @@ export async function verifyFirebasePhoneOtp(input: {
     },
   });
 
+  const isNewFirebaseUser = !user;
   if (!user) {
     user = await prisma.user.create({
       data: {
@@ -1504,11 +1679,6 @@ export async function verifyFirebasePhoneOtp(input: {
         isEmailVerified: Boolean(profile.email && profile.emailVerified),
       },
     });
-    if (user.role === 'captain') {
-      await ensureCaptainProfile(user);
-    } else {
-      await ensureCustomerDefaults(user.id);
-    }
   } else {
     user = await prisma.user.update({
       where: { id: user.id },
@@ -1519,6 +1689,8 @@ export async function verifyFirebasePhoneOtp(input: {
     });
   }
 
+  const effectiveRole = resolvePortalRole(user, input.role);
+
   await prisma.otpVerification.updateMany({
     where: {
       target: tokenPhone,
@@ -1528,18 +1700,19 @@ export async function verifyFirebasePhoneOtp(input: {
     data: { status: 'verified', verifiedAt: new Date() },
   });
 
+  const resolvedPurpose = input.purpose ? normalizePurpose(input.purpose) : 'login';
   const driver =
-    user.role === 'captain'
-      ? await prisma.driver.findUnique({ where: { userId: user.id } })
-      : null;
+    isNewFirebaseUser || resolvedPurpose === 'login'
+      ? await ensurePortalProvisioning(user, effectiveRole)
+      : await prisma.driver.findUnique({ where: { userId: user.id } });
 
-  const session = await createSessionAndTokens(user, driver);
+  const session = await createSessionAndTokens(user, driver, undefined, effectiveRole);
   return {
     verified: true,
     provider: 'firebase',
     firebaseUid: profile.uid,
-    verificationStatus: buildVerificationStatus(user),
-    user: serializeUser(user),
+    verificationStatus: buildVerificationStatus(user, effectiveRole),
+    user: serializeUser(user, effectiveRole),
     ...(driver ? { driver: serializeDriverSummary(driver) } : {}),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
@@ -1574,14 +1747,15 @@ export async function refreshAccessToken(refreshToken: string) {
       },
     });
 
+    const sessionRole = (existing.sessionRole || existing.user.role) as AppRole;
     const driver =
-      existing.user.role === 'captain'
+      sessionRole === 'captain' || sessionRole === 'admin'
         ? await tx.driver.findUnique({ where: { userId: existing.user.id } })
         : null;
 
     const accessToken = signAccessToken({
       userId: existing.user.id,
-      role: existing.user.role as AppRole,
+      role: sessionRole,
       email: existing.user.email ?? null,
       phone: existing.user.phone ?? null,
       sessionId: existing.id,
@@ -1592,7 +1766,7 @@ export async function refreshAccessToken(refreshToken: string) {
       accessToken,
       refreshToken: nextRawRefresh,
       expiresIn: getAccessExpiresSeconds(),
-      user: serializeUser(existing.user),
+      user: serializeUser(existing.user, sessionRole),
       ...(driver ? { driver: serializeDriverSummary(driver) } : {}),
     };
   });
@@ -1638,6 +1812,7 @@ export async function listUserSessions(userId: string, currentSessionId?: string
   });
   return sessions.map((s) => ({
     id: s.id,
+    sessionRole: s.sessionRole,
     deviceId: s.deviceId,
     deviceName: s.deviceName,
     platform: s.platform,
