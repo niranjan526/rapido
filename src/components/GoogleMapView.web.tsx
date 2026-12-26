@@ -8,10 +8,13 @@ import {
   View,
 } from 'react-native';
 
+import { hasMapplsApiKey, MAPPLS_API_KEY } from '@/config/api';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import {
   ensureGoogleMapsJsLoaded,
+  ensureMapplsGlLoaded,
   GoogleMapsConfigError,
+  type MapplsGlGlobal,
 } from '@/services/googleMapsService';
 import { SHADOWS } from '@/styles/shadows';
 import type { GoogleMapViewProps } from './GoogleMapView.types';
@@ -33,6 +36,8 @@ export function GoogleMapView({
   style,
 }: GoogleMapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const providerModeRef = useRef<'mappls' | 'google' | null>(null);
+  const mapplsMapRef = useRef<InstanceType<MapplsGlGlobal['MapplsMap']> | null>(null);
   const mapRef = useRef<any>(null);
   const googleRef = useRef<any>(null);
   const selectedMarkerRef = useRef<any>(null);
@@ -41,6 +46,7 @@ export function GoogleMapView({
   const polylineRef = useRef<any>(null);
   const onSelectRef = useRef(onSelectCoordinates);
   const initialViewportRef = useRef({ center, zoom });
+  const hasRouteRef = useRef(Boolean(routeCoordinates && routeCoordinates.length > 1));
 
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -50,7 +56,85 @@ export function GoogleMapView({
   }, [onSelectCoordinates]);
 
   useEffect(() => {
+    hasRouteRef.current = Boolean(routeCoordinates && routeCoordinates.length > 1);
+  }, [routeCoordinates]);
+
+  useEffect(() => {
     let active = true;
+
+    if (hasMapplsApiKey()) {
+      let offClick: (() => void) | null = null;
+      let offDrag: (() => void) | null = null;
+      let localMap: InstanceType<MapplsGlGlobal['MapplsMap']> | null = null;
+
+      void ensureMapplsGlLoaded()
+        .then(async (mapplsSdk) => {
+          if (!active || !containerRef.current) return;
+          const { center: initCenter, zoom: initZoom } = initialViewportRef.current;
+
+          const map = new mapplsSdk.MapplsMap(containerRef.current, {
+            apiKey: MAPPLS_API_KEY,
+            style: 'day',
+            theme: 'light',
+            center: { lat: initCenter.latitude, lng: initCenter.longitude },
+            zoom: initZoom,
+            interactive,
+            credit: { position: 'bottom-left', press: 'open' },
+          });
+          localMap = map;
+          await map.ready();
+          if (!active) {
+            map.destroy();
+            return;
+          }
+
+          providerModeRef.current = 'mappls';
+          mapplsMapRef.current = map;
+          setMapError(null);
+          setMapReady(true);
+
+          if (interactive) {
+            offClick = map.on('click', (event: any) => {
+              const lat = event?.location?.lat;
+              const lng = event?.location?.lng;
+              if (typeof lat === 'number' && typeof lng === 'number') {
+                onSelectRef.current?.({ latitude: lat, longitude: lng });
+              }
+            });
+            offDrag = map.on('marker-dragend', (event: any) => {
+              if (event?.id !== 'selected') return;
+              const lat = event?.location?.lat;
+              const lng = event?.location?.lng;
+              if (typeof lat === 'number' && typeof lng === 'number') {
+                onSelectRef.current?.({ latitude: lat, longitude: lng });
+              }
+            });
+          }
+        })
+        .catch((error) => {
+          if (!active) return;
+          setMapReady(false);
+          setMapError(
+            error instanceof GoogleMapsConfigError || error instanceof Error
+              ? error.message
+              : 'Unable to load Mappls Maps.'
+          );
+        });
+
+      return () => {
+        active = false;
+        offClick?.();
+        offDrag?.();
+        if (mapplsMapRef.current) {
+          mapplsMapRef.current.destroy();
+          mapplsMapRef.current = null;
+        } else if (localMap && providerModeRef.current === 'mappls') {
+          localMap.destroy();
+        }
+        providerModeRef.current = null;
+      };
+    }
+
     let mapClickListener: { remove: () => void } | null = null;
 
     void ensureGoogleMapsJsLoaded()
@@ -67,6 +151,7 @@ export function GoogleMapView({
           clickableIcons: true,
         });
 
+        providerModeRef.current = 'google';
         mapRef.current = map;
         setMapError(null);
         setMapReady(true);
@@ -87,7 +172,7 @@ export function GoogleMapView({
         setMapError(
           error instanceof GoogleMapsConfigError || error instanceof Error
             ? error.message
-            : 'Unable to load Google Maps.'
+            : 'Unable to load Maps.'
         );
       });
 
@@ -99,25 +184,61 @@ export function GoogleMapView({
       dropMarkerRef.current?.setMap(null);
       polylineRef.current?.setMap(null);
       mapRef.current = null;
+      providerModeRef.current = null;
     };
   }, [interactive]);
 
   useEffect(() => {
+    if (!mapReady || hasRouteRef.current) return;
+    if (providerModeRef.current === 'mappls' && mapplsMapRef.current) {
+      mapplsMapRef.current.easeTo({
+        center: { lat: center.latitude, lng: center.longitude },
+        duration: 250,
+      });
+      return;
+    }
     const map = mapRef.current;
-    if (!map || !mapReady) return;
+    if (!map) return;
     map.panTo({ lat: center.latitude, lng: center.longitude });
   }, [center.latitude, center.longitude, mapReady]);
 
   useEffect(() => {
+    if (!mapReady || hasRouteRef.current) return;
+    if (providerModeRef.current === 'mappls' && mapplsMapRef.current) {
+      mapplsMapRef.current.easeTo({ zoom, duration: 200 });
+      return;
+    }
     const map = mapRef.current;
-    if (!map || !mapReady) return;
+    if (!map) return;
     map.setZoom(zoom);
   }, [zoom, mapReady]);
 
   useEffect(() => {
+    if (!mapReady) return;
+    if (providerModeRef.current === 'mappls' && mapplsMapRef.current) {
+      const mMap = mapplsMapRef.current;
+      mMap.removeMarker('selected');
+      if (selectedMarker) {
+        const colour =
+          selectedMarker.variant === 'pickup'
+            ? COLORS.successGreen
+            : COLORS.brandYellow;
+        mMap.addMarker({
+          id: 'selected',
+          location: { lat: selectedMarker.latitude, lng: selectedMarker.longitude },
+          kind: 'pin',
+          colour,
+          title: selectedMarker.title,
+          draggable: interactive,
+          selected: true,
+        });
+      }
+      return;
+    }
+
     const map = mapRef.current;
     const google = googleRef.current;
-    if (!map || !google || !mapReady) return;
+    if (!map || !google) return;
 
     let dragListener: { remove: () => void } | null = null;
 
@@ -170,9 +291,51 @@ export function GoogleMapView({
   }, [selectedMarker, interactive, mapReady]);
 
   useEffect(() => {
+    if (!mapReady) return;
+    if (providerModeRef.current === 'mappls' && mapplsMapRef.current) {
+      const mMap = mapplsMapRef.current;
+      mMap.removeMarker('pickup');
+      if (pickupMarker) {
+        mMap.addMarker({
+          id: 'pickup',
+          location: { lat: pickupMarker.latitude, lng: pickupMarker.longitude },
+          kind: 'you',
+          colour: COLORS.successGreen,
+          title: 'Pickup',
+        });
+      }
+
+      mMap.removeMarker('drop');
+      if (dropMarker) {
+        mMap.addMarker({
+          id: 'drop',
+          location: { lat: dropMarker.latitude, lng: dropMarker.longitude },
+          kind: 'destination',
+          colour: COLORS.brandYellow,
+          title: 'Drop',
+        });
+      }
+
+      if (routeCoordinates && routeCoordinates.length > 1) {
+        const path = routeCoordinates.map((pt) => ({
+          lat: pt.latitude,
+          lng: pt.longitude,
+        }));
+        mMap.drawLine('route', path, {
+          colour: '#111827',
+          width: 4,
+          opacity: 0.9,
+        });
+        mMap.fitBounds(path, { padding: 48, maxZoom: 16 });
+      } else {
+        mMap.removeShape('route');
+      }
+      return;
+    }
+
     const map = mapRef.current;
     const google = googleRef.current;
-    if (!map || !google || !mapReady) return;
+    if (!map || !google) return;
 
     if (pickupMarker) {
       if (!pickupMarkerRef.current) {
@@ -253,6 +416,14 @@ export function GoogleMapView({
   }, [pickupMarker, dropMarker, routeCoordinates, mapReady]);
 
   const handleZoomChange = (delta: number) => {
+    if (providerModeRef.current === 'mappls' && mapplsMapRef.current) {
+      if (delta > 0) {
+        mapplsMapRef.current.zoomIn();
+      } else {
+        mapplsMapRef.current.zoomOut();
+      }
+      return;
+    }
     const map = mapRef.current;
     if (!map) return;
     const current = map.getZoom() ?? zoom;
@@ -274,7 +445,9 @@ export function GoogleMapView({
       {!mapReady && !mapError ? (
         <View style={styles.overlayCenter}>
           <ActivityIndicator size="small" color={COLORS.textInk} />
-          <Text style={styles.loadingText}>Loading Google Maps...</Text>
+          <Text style={styles.loadingText}>
+            {hasMapplsApiKey() ? 'Loading Mappls Maps...' : 'Loading Google Maps...'}
+          </Text>
         </View>
       ) : null}
 
@@ -283,7 +456,7 @@ export function GoogleMapView({
           <View style={styles.errorIconCircle}>
             <Ionicons name="map-outline" size={24} color={COLORS.brandGoldText} />
           </View>
-          <Text style={styles.errorTitle}>Google Maps Unavailable</Text>
+          <Text style={styles.errorTitle}>Maps Unavailable</Text>
           <Text style={styles.errorMessage}>{mapError}</Text>
         </View>
       ) : null}
