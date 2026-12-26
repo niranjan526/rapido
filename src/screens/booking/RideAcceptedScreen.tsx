@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -10,6 +10,7 @@ import {
   ScreenContainer,
   SectionCard,
   StatusBadge,
+  showMobileToast,
 } from '@/components';
 import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
@@ -35,8 +36,9 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
     routeDistanceKm,
     passCoverage,
   } = route.params;
-  const { trips, refreshRideOtp } = useAppState();
+  const { trips, refreshRideOtp, syncTripFromBackend } = useAppState();
   const [refreshingOtp, setRefreshingOtp] = useState(false);
+  const autoNavigatedRef = useRef(false);
 
   const vehicle =
     VEHICLE_CATALOG.find((v) => v.id === vehicleId) ?? VEHICLE_CATALOG[2];
@@ -55,8 +57,8 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
       : 'standard',
     passId: passCoverage?.passId,
     scheduledDateIso: getLocalDateIso(),
-    driverName: 'Rajesh Kumar',
-    vehiclePlate: 'AP 30 UR 4829',
+    driverName: 'Assigned Captain',
+    vehiclePlate: 'Pending',
     otpStatus: 'unavailable',
     coveredByDistancePass: Boolean(passCoverage?.coveredByDistancePass),
     passCoverage,
@@ -69,15 +71,88 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
       if (!active) return;
       setRefreshingOtp(true);
       try {
-        await refreshRideOtp(tripId);
+        await Promise.all([
+          syncTripFromBackend(tripId),
+          refreshRideOtp(tripId),
+        ]);
       } finally {
         if (active) setRefreshingOtp(false);
       }
     })();
+
+    const poll = setInterval(() => {
+      if (active && !autoNavigatedRef.current) {
+        void syncTripFromBackend(tripId);
+      }
+    }, 2500);
+
     return () => {
       active = false;
+      clearInterval(poll);
     };
-  }, [refreshRideOtp, tripId]);
+  }, [refreshRideOtp, syncTripFromBackend, tripId]);
+
+  useEffect(() => {
+    if (autoNavigatedRef.current) return;
+    if (activeTrip.backendStatus === 'in_progress') {
+      autoNavigatedRef.current = true;
+      navigation.replace('RideInProgress', {
+        tripId,
+        vehicleId,
+        fareInr,
+        pickupAddress,
+        dropAddress,
+        paymentLabel,
+        routeDistanceKm,
+        passCoverage,
+      });
+      return;
+    }
+    if (
+      activeTrip.backendStatus === 'completed' ||
+      activeTrip.status === 'completed'
+    ) {
+      autoNavigatedRef.current = true;
+      navigation.replace('RideCompleted', {
+        tripId,
+        vehicleId,
+        fareInr,
+        pickupAddress,
+        dropAddress,
+        paymentLabel,
+        routeDistanceKm,
+        passCoverage,
+      });
+      return;
+    }
+    if (
+      activeTrip.backendStatus === 'cancelled' ||
+      activeTrip.status === 'cancelled'
+    ) {
+      autoNavigatedRef.current = true;
+      showMobileToast({
+        title: 'Ride Cancelled',
+        message: 'This ride request was cancelled.',
+        tone: 'danger',
+      });
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }],
+      });
+    }
+  }, [
+    activeTrip.backendStatus,
+    activeTrip.status,
+    dropAddress,
+    fareInr,
+    navigation,
+    passCoverage,
+    paymentLabel,
+    pickupAddress,
+    routeDistanceKm,
+    tripId,
+    vehicleId,
+  ]);
 
   const handleRefreshOtp = () => {
     setRefreshingOtp(true);
@@ -137,7 +212,14 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
             </View>
 
             <View style={styles.dottedPath}>
-              <StatusBadge label="Rider Accepted" variant="upcoming" />
+              <StatusBadge
+                label={
+                  activeTrip.backendStatus === 'arrived'
+                    ? 'Captain Arrived'
+                    : 'Rider Accepted'
+                }
+                variant="upcoming"
+              />
             </View>
 
             <Image
@@ -147,9 +229,15 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
             />
           </View>
 
-          <Text style={styles.headline}>Captain is on the way</Text>
+          <Text style={styles.headline}>
+            {activeTrip.backendStatus === 'arrived'
+              ? 'Captain has arrived at pickup'
+              : 'Captain is on the way'}
+          </Text>
           <Text style={styles.subheadline}>
-            {`Verify the rider and vehicle details when your ${vehicle.name} arrives.`}
+            {activeTrip.backendStatus === 'arrived'
+              ? 'Share your 4-digit ride start OTP above with your captain to begin.'
+              : `Verify the rider and vehicle details when your ${vehicle.name} arrives.`}
           </Text>
         </SectionCard>
 
@@ -185,11 +273,17 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
               </View>
               <View style={styles.captainInfo}>
                 <Text style={styles.captainName}>
-                  {activeTrip.driverName || 'Rajesh Kumar'}
+                  {activeTrip.driverName || 'Assigned Captain'}
                 </Text>
                 <View style={styles.ratingChip}>
                   <Ionicons name="star" size={12} color={COLORS.brandYellow} />
-                  <Text style={styles.ratingText}>4.9 • 1,420 rides</Text>
+                  <Text style={styles.ratingText}>
+                    {`${(activeTrip.driverRating ?? 4.9).toFixed(1)} • ${
+                      activeTrip.driverTotalTrips
+                        ? `${activeTrip.driverTotalTrips.toLocaleString('en-IN')} rides`
+                        : 'Verified Captain'
+                    }`}
+                  </Text>
                 </View>
                 <View style={styles.verifiedRow}>
                   <Ionicons
@@ -204,9 +298,11 @@ export function RideAcceptedScreen({ navigation, route }: Props) {
 
             <View style={styles.plateCol}>
               <Text style={styles.plateText}>
-                {activeTrip.vehiclePlate || 'AP 30 UR 4829'}
+                {activeTrip.vehiclePlate || 'Plate Pending'}
               </Text>
-              <Text style={styles.modelText}>{vehicle.name}</Text>
+              <Text style={styles.modelText}>
+                {activeTrip.vehicleModel || vehicle.name}
+              </Text>
             </View>
           </View>
         </SectionCard>

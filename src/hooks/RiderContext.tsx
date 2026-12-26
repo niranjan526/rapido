@@ -1,3 +1,4 @@
+import * as Location from 'expo-location';
 import React, {
   createContext,
   useCallback,
@@ -19,6 +20,14 @@ import {
   type RiderSummaryDto,
   type VerifyRideOtpResult,
 } from '@/services/backendContract';
+import {
+  emitDriverLocationTelemetry,
+  joinRideRoom,
+  subscribeHubRoom,
+  subscribeSocketEvent,
+  type RealtimeNewRequestEvent,
+  type RealtimeRideStatusEvent,
+} from '@/services/realtimeSocket';
 import { getLocalDateIso } from '@/utils/dailyOtp';
 
 export type RiderRideStatus = RiderDashboardRideDto['status'];
@@ -190,9 +199,11 @@ function extractErrorMessage(err: unknown, fallback: string): string {
  * Fails closed to empty/unconfigured states rather than inventing fake rider or ride records.
  */
 export function RiderProvider({ children }: { children: React.ReactNode }) {
-  const { user, appRole } = useAppState();
+  const { user, appRole, isAuthenticated, accessToken } = useAppState();
   const acceptedRequestIds = useRef(new Set<string>());
   const startedRideIds = useRef(new Set<string>());
+  const lastSocketLocAtRef = useRef(0);
+  const lastHttpLocAtRef = useRef(0);
 
   const [isLoading, setIsLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -267,6 +278,27 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
     };
   }, [appRole, user.id]);
 
+  const syncDashboardQuietly = useCallback(async () => {
+    if (appRole !== 'captain' || !backendConfig.isConfigured) {
+      return;
+    }
+    try {
+      const snapshot = await riderDashboardService.fetchDashboardSnapshot(
+        user.id || undefined
+      );
+      setSummary(snapshot.summary);
+      setIncomingRequests(
+        snapshot.summary.isOnline ? snapshot.incomingRequests : []
+      );
+      setRides(snapshot.rides);
+      setNotifications(snapshot.notifications);
+      setEligibleColleagues(snapshot.eligibleColleagues);
+      setBackendError(null);
+    } catch {
+      // Preserve current state during quiet background sync.
+    }
+  }, [appRole, user.id]);
+
   const toggleOnline = useCallback(async (): Promise<RiderActionResult<boolean>> => {
     const nextOnline = !summary.isOnline;
     if (!backendConfig.isConfigured) {
@@ -288,7 +320,12 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
       return { ok: true, data: res.isOnline };
     } catch (err) {
       const msg = extractErrorMessage(err, 'Failed to update rider duty status.');
-      setBackendError(msg);
+      const isConnectivityError =
+        err instanceof BackendNotConfiguredError ||
+        /unable to reach|network|timed out|failed to fetch/i.test(msg);
+      if (isConnectivityError) {
+        setBackendError(msg);
+      }
       return { ok: false, error: msg };
     } finally {
       setIsSyncing(false);
@@ -590,6 +627,177 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
       (r.status === 'active' || r.status === 'in_progress') &&
       r.assignmentStatus !== 'reassigned'
   );
+  const activeRideId = activeRide?.id;
+
+  useEffect(() => {
+    if (
+      appRole !== 'captain' ||
+      !isAuthenticated ||
+      !accessToken ||
+      !backendConfig.isConfigured
+    ) {
+      return;
+    }
+
+    subscribeHubRoom('zone-1');
+    if (activeRideId) {
+      joinRideRoom(activeRideId);
+    }
+
+    const offNewReq = subscribeSocketEvent<RealtimeNewRequestEvent>(
+      'ride:new_request',
+      () => {
+        if (summary.isOnline) {
+          void syncDashboardQuietly();
+        }
+      }
+    );
+    const offClaimed = subscribeSocketEvent<{ rideId?: string }>(
+      'ride:claimed',
+      (payload) => {
+        if (payload?.rideId) {
+          setIncomingRequests((prev) =>
+            prev.filter((r) => r.id !== payload.rideId)
+          );
+        }
+      }
+    );
+    const offCancelled = subscribeSocketEvent<{ rideId?: string }>(
+      'ride:cancelled',
+      (payload) => {
+        if (payload?.rideId) {
+          setIncomingRequests((prev) =>
+            prev.filter((r) => r.id !== payload.rideId)
+          );
+          void syncDashboardQuietly();
+        }
+      }
+    );
+    const offStatus = subscribeSocketEvent<RealtimeRideStatusEvent>(
+      'ride:status',
+      () => {
+        void syncDashboardQuietly();
+      }
+    );
+
+    return () => {
+      offNewReq();
+      offClaimed();
+      offCancelled();
+      offStatus();
+    };
+  }, [
+    accessToken,
+    activeRideId,
+    appRole,
+    isAuthenticated,
+    summary.isOnline,
+    syncDashboardQuietly,
+  ]);
+
+  useEffect(() => {
+    if (
+      appRole !== 'captain' ||
+      !isAuthenticated ||
+      !backendConfig.isConfigured ||
+      (!summary.isOnline && !activeRideId)
+    ) {
+      return;
+    }
+
+    const timer = setInterval(() => {
+      void syncDashboardQuietly();
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [activeRideId, appRole, isAuthenticated, summary.isOnline, syncDashboardQuietly]);
+
+  useEffect(() => {
+    if (
+      appRole !== 'captain' ||
+      !isAuthenticated ||
+      !backendConfig.isConfigured ||
+      (!summary.isOnline && !activeRideId)
+    ) {
+      return;
+    }
+
+    let active = true;
+    let subscription: Location.LocationSubscription | null = null;
+
+    const pushTelemetry = (coords: Location.LocationObjectCoords) => {
+      if (!active) return;
+      const nowMs = Date.now();
+      const heading =
+        typeof coords.heading === 'number' && coords.heading >= 0
+          ? coords.heading
+          : undefined;
+      const speedKmh =
+        typeof coords.speed === 'number' && coords.speed >= 0
+          ? Math.round(coords.speed * 3.6 * 10) / 10
+          : undefined;
+
+      if (nowMs - lastSocketLocAtRef.current >= 2500) {
+        lastSocketLocAtRef.current = nowMs;
+        emitDriverLocationTelemetry({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          heading,
+          speedKmh,
+          rideId: activeRideId,
+        });
+      }
+      if (nowMs - lastHttpLocAtRef.current >= 6000) {
+        lastHttpLocAtRef.current = nowMs;
+        void riderDashboardService
+          .sendLocationUpdate({
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            heading,
+            speedKmh,
+            rideId: activeRideId,
+          })
+          .catch(() => {
+            // Ignore transient GPS upload errors.
+          });
+      }
+    };
+
+    void (async () => {
+      try {
+        const perm = await Location.requestForegroundPermissionsAsync();
+        if (!active || perm.status !== 'granted') return;
+
+        try {
+          const current = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          });
+          if (active) {
+            pushTelemetry(current.coords);
+          }
+        } catch {
+          // Ignore single initial fix failure; watcher will continue trying.
+        }
+
+        subscription = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.Balanced,
+            timeInterval: 4000,
+            distanceInterval: 15,
+          },
+          (loc) => {
+            pushTelemetry(loc.coords);
+          }
+        );
+      } catch {
+        // Gracefully skip telemetry when browser/device location is unavailable.
+      }
+    })();
+
+    return () => {
+      active = false;
+      subscription?.remove();
+    };
+  }, [activeRideId, appRole, isAuthenticated, summary.isOnline]);
 
   const clearMissedNotice = useCallback(() => setLastMissedNotice(null), []);
 

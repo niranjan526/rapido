@@ -154,6 +154,22 @@ export interface WalletTransaction {
   category: 'ride' | 'topup' | 'pass' | 'refund';
 }
 
+export type BackendRideStatus =
+  | 'requested'
+  | 'searching'
+  | 'accepted'
+  | 'arrived'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled';
+
+export interface DriverLiveLocation {
+  latitude: number;
+  longitude: number;
+  heading?: number | null;
+  recordedAtIso?: string;
+}
+
 export interface TripRecord {
   id: string;
   dateLabel: string;
@@ -165,14 +181,19 @@ export interface TripRecord {
   vehicleId: VehicleId;
   fareInr: number;
   status: TripStatus;
+  backendStatus?: BackendRideStatus;
   bookingType?: BookingType;
   passId?: string;
   scheduledDateIso?: string;
   scheduledTimeLabel?: string;
   journeySlot?: JourneySlot;
   driverName?: string;
+  driverRating?: number;
+  driverTotalTrips?: number;
+  vehicleModel?: string;
   assignedRiderId?: string;
   vehiclePlate?: string;
+  driverLocation?: DriverLiveLocation;
   pinCode?: string;
   otpStatus?: RideOtpStatus;
   otpExpiresAtIso?: string;
@@ -182,6 +203,7 @@ export interface TripRecord {
   paymentLabel?: string;
   coveredByDistancePass?: boolean;
   passCoverage?: RidePassCoverage;
+  customerRatingSubmitted?: number;
 }
 
 export interface RoutePassDailyRide {

@@ -277,7 +277,8 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
                   if (!res.ok) {
                     showMobileToast({
                       title: 'Update Failed',
-                      message: 'Unable to update arrival status right now.',
+                      message:
+                        res.error || 'Unable to update arrival status right now.',
                       tone: 'warning',
                     });
                   }
@@ -335,7 +336,7 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
                   if (!res.ok) {
                     showMobileAlert(
                       'Cannot Complete Ride',
-                      'Live connection required to complete ride.'
+                      res.error || 'Live connection required to complete ride.'
                     );
                   }
                 });
@@ -406,7 +407,7 @@ export function RiderRideDetailScreen({ navigation, route }: Props) {
                 if (!res.ok) {
                   showMobileToast({
                     title: 'Cancel Failed',
-                    message: 'Could not cancel right now.',
+                    message: res.error || 'Could not cancel right now.',
                     tone: 'danger',
                   });
                 }

@@ -32,13 +32,18 @@ export function RideCompletedScreen({ navigation, route }: Props) {
     routeDistanceKm,
     passCoverage,
   } = route.params;
-  const { trips, activeDistancePass, completeBookedRide } = useAppState();
+  const { trips, activeDistancePass, completeBookedRide, rateBookedRide } =
+    useAppState();
   const [rating, setRating] = useState(5);
   const [completionMessage, setCompletionMessage] = useState<string | null>(null);
 
   const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
   const tripRecord = trips.find((item) => item.id === tripId);
   const resolvedCoverage = tripRecord?.passCoverage ?? passCoverage;
+  const displayFareInr =
+    typeof tripRecord?.fareInr === 'number' && tripRecord.fareInr >= 0
+      ? tripRecord.fareInr
+      : fareInr;
 
   useEffect(() => {
     let active = true;
@@ -61,6 +66,9 @@ export function RideCompletedScreen({ navigation, route }: Props) {
   }, [completeBookedRide, routeDistanceKm, tripId]);
 
   const finishRide = () => {
+    if (rating >= 1 && rating <= 5) {
+      void rateBookedRide(tripId, rating);
+    }
     navigation.reset({
       index: 0,
       routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }],
@@ -121,7 +129,7 @@ export function RideCompletedScreen({ navigation, route }: Props) {
         <View style={styles.metricsRow}>
           <SectionCard style={styles.metricTile}>
             <Text style={styles.metricLabel}>Total Fare</Text>
-            <Text style={styles.metricValue}>{`₹${fareInr}`}</Text>
+            <Text style={styles.metricValue}>{`₹${displayFareInr}`}</Text>
           </SectionCard>
           <SectionCard style={styles.metricTile}>
             <Ionicons

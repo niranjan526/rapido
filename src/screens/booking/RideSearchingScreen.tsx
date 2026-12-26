@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useCallback, useEffect, useRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   AppHeader,
@@ -10,7 +10,7 @@ import {
   SectionCard,
   StatusBadge,
 } from '@/components';
-import { NEARBY_CAPTAINS, VEHICLE_CATALOG } from '@/constants/rideCatalog';
+import { VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import { useBookingState } from '@/hooks/BookingContext';
@@ -22,25 +22,25 @@ const NEXT_STEPS = [
   {
     title: 'Request Broadcasted',
     badge: 'Live',
-    body: 'Captains along your route are reviewing your ride request.',
+    body: 'Nearby online captains can now see and accept your ride request.',
     active: true,
   },
   {
     title: 'Captain Acceptance',
-    badge: '~1–2 min',
-    body: 'Once accepted, your dedicated captain profile is assigned.',
+    badge: 'Live match',
+    body: 'Once a captain accepts, their live details and 4-digit PIN appear automatically.',
     active: false,
   },
   {
     title: 'Ride Confirmation',
     badge: 'PIN & Track',
-    body: 'Verify your 4-digit PIN and track your captain live.',
+    body: 'Verify your 4-digit PIN and track your captain live on the map.',
     active: false,
   },
 ] as const;
 
 /**
- * Captain search & broadcast screen matching Figma `rider request copy` (`3065:190`).
+ * Live Captain search & dispatch screen.
  */
 export function RideSearchingScreen({ navigation, route }: Props) {
   const {
@@ -50,24 +50,24 @@ export function RideSearchingScreen({ navigation, route }: Props) {
     dropAddress,
     paymentLabel,
     routeDistanceKm,
+    routeDurationMinutes,
     passCoverage,
   } = route.params;
-  const { registerBookedRide } = useAppState();
+  const { trips, registerBookedRide, syncTripFromBackend } = useAppState();
   const { pickupLocation, dropLocation } = useBookingState();
-  const dispatchedRef = useRef(false);
+  const bookingStartedRef = useRef(false);
+  const navigatedRef = useRef(false);
+  const [bookedTripId, setBookedTripId] = useState<string | null>(null);
+  const [isCreatingBooking, setIsCreatingBooking] = useState(true);
+  const [bookingError, setBookingError] = useState<string | null>(null);
   const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
 
-  const navigateToAccepted = useCallback(() => {
-    if (dispatchedRef.current) return;
-    dispatchedRef.current = true;
-    const tripId = `TRIP-${Date.now().toString().slice(-5)}`;
-    const assignedCaptain = NEARBY_CAPTAINS[0];
-    void registerBookedRide({
-      id: tripId,
+  const startLiveBooking = useCallback(async () => {
+    setIsCreatingBooking(true);
+    setBookingError(null);
+    const res = await registerBookedRide({
+      id: `DRAFT-${Date.now()}`,
       vehicleName: vehicle?.name ?? 'Ride',
-      driverName: assignedCaptain?.name ?? 'Rajesh Kumar',
-      assignedRiderId: assignedCaptain?.id ?? 'cap-1',
-      vehiclePlate: 'AP 30 UR 4829',
       vehicleId,
       fareInr,
       pickupAddress,
@@ -78,21 +78,19 @@ export function RideSearchingScreen({ navigation, route }: Props) {
       distanceKm: routeDistanceKm,
       passCoverage,
     });
-    navigation.replace('RideAccepted', {
-      tripId,
-      vehicleId,
-      fareInr,
-      pickupAddress,
-      dropAddress,
-      paymentLabel,
-      routeDistanceKm,
-      passCoverage,
-    });
+    setIsCreatingBooking(false);
+
+    if (!res.syncedWithBackend || !res.trip) {
+      setBookingError(
+        res.error || 'Unable to reach live dispatch server. Please try again.'
+      );
+      return;
+    }
+    setBookedTripId(res.trip.id);
   }, [
     dropAddress,
     dropLocation,
     fareInr,
-    navigation,
     passCoverage,
     paymentLabel,
     pickupAddress,
@@ -104,9 +102,64 @@ export function RideSearchingScreen({ navigation, route }: Props) {
   ]);
 
   useEffect(() => {
-    const timer = setTimeout(navigateToAccepted, 3500);
-    return () => clearTimeout(timer);
-  }, [navigateToAccepted]);
+    if (bookingStartedRef.current) return;
+    bookingStartedRef.current = true;
+    void startLiveBooking();
+  }, [startLiveBooking]);
+
+  const bookedTrip = bookedTripId
+    ? trips.find((item) => item.id === bookedTripId)
+    : undefined;
+
+  useEffect(() => {
+    if (!bookedTripId || navigatedRef.current) return;
+    const isMatched =
+      bookedTrip &&
+      (bookedTrip.backendStatus === 'accepted' ||
+        bookedTrip.backendStatus === 'arrived' ||
+        bookedTrip.backendStatus === 'in_progress' ||
+        Boolean(bookedTrip.assignedRiderId) ||
+        Boolean(bookedTrip.driverName));
+
+    if (isMatched) {
+      navigatedRef.current = true;
+      navigation.replace('RideAccepted', {
+        tripId: bookedTripId,
+        vehicleId,
+        fareInr,
+        pickupAddress,
+        dropAddress,
+        paymentLabel,
+        routeDistanceKm,
+        passCoverage,
+      });
+    }
+  }, [
+    bookedTrip,
+    bookedTripId,
+    dropAddress,
+    fareInr,
+    navigation,
+    passCoverage,
+    paymentLabel,
+    pickupAddress,
+    routeDistanceKm,
+    vehicleId,
+  ]);
+
+  useEffect(() => {
+    if (!bookedTripId) return;
+    let active = true;
+    const poll = () => {
+      if (!active || navigatedRef.current) return;
+      void syncTripFromBackend(bookedTripId);
+    };
+    const timer = setInterval(poll, 2500);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [bookedTripId, syncTripFromBackend]);
 
   return (
     <ScreenContainer scrollable backgroundColor={COLORS.canvasLight}>
@@ -132,28 +185,54 @@ export function RideSearchingScreen({ navigation, route }: Props) {
         {/* Broadcast Visual Card */}
         <SectionCard variant="cream" style={styles.broadcastCard}>
           <View style={styles.captainsRow}>
-            {NEARBY_CAPTAINS.map((cap) => (
-              <View key={cap.id} style={styles.captainNode}>
+            {[
+              { id: '1', label: vehicle?.name ?? 'Captain', meta: bookedTripId ? 'Notified' : 'Preparing' },
+              {
+                id: '2',
+                label: routeDistanceKm ? `${routeDistanceKm} km` : 'Route',
+                meta: routeDurationMinutes ? `${routeDurationMinutes} min` : 'Live',
+              },
+              { id: '3', label: `₹${fareInr}`, meta: paymentLabel },
+            ].map((node) => (
+              <View key={node.id} style={styles.captainNode}>
                 <View style={styles.captainCircle}>
-                  <Ionicons name="person" size={18} color={COLORS.textPrimary} />
+                  <Ionicons name="navigate" size={18} color={COLORS.textPrimary} />
                 </View>
                 <View style={styles.captainPill}>
-                  <Text style={styles.captainName}>{`${cap.name} • ${cap.eta}`}</Text>
+                  <Text style={styles.captainName}>{`${node.label} • ${node.meta}`}</Text>
                 </View>
               </View>
             ))}
           </View>
 
           <View style={styles.phoneBadge}>
-            <Ionicons name="radio" size={24} color={COLORS.brandDarkGoldText} />
-            <Text style={styles.phoneBadgeText}>Broadcasting</Text>
+            {isCreatingBooking ? (
+              <ActivityIndicator size="small" color={COLORS.brandDarkOnYellow} />
+            ) : (
+              <Ionicons name="radio" size={24} color={COLORS.brandDarkGoldText} />
+            )}
+            <Text style={styles.phoneBadgeText}>
+              {bookingError
+                ? 'Dispatch Offline'
+                : bookedTrip?.status === 'cancelled'
+                  ? 'Request Cancelled'
+                  : bookedTripId
+                    ? `Live Request • ${bookedTripId}`
+                    : 'Sending Request'}
+            </Text>
           </View>
         </SectionCard>
 
         <View style={styles.headlineBlock}>
-          <Text style={styles.headline}>Searching for nearby captains</Text>
+          <Text style={styles.headline}>
+            {bookingError
+              ? 'Could not reach live dispatch'
+              : 'Searching for nearby captains'}
+          </Text>
           <Text style={styles.subheadline}>
-            {`Looking for the closest ${vehicle?.name ?? 'ride'} near ${pickupAddress}`}
+            {bookingError
+              ? bookingError
+              : `Waiting for an online ${vehicle?.name ?? 'ride'} captain to accept near ${pickupAddress}`}
           </Text>
         </View>
 
@@ -208,16 +287,18 @@ export function RideSearchingScreen({ navigation, route }: Props) {
       </View>
 
       <View style={styles.footer}>
-        <PrimaryButton
-          label="Simulate Captain Accepted"
-          onPress={navigateToAccepted}
-        />
+        {bookingError ? (
+          <PrimaryButton
+            label="Retry Finding Captain"
+            onPress={() => void startLiveBooking()}
+          />
+        ) : null}
         <PrimaryButton
           label="Cancel Request"
           variant="secondary"
           onPress={() =>
             navigation.navigate('RideCancel', {
-              tripId: 'PENDING',
+              tripId: bookedTripId ?? 'PENDING',
               pickupAddress,
               dropAddress,
               fareInr,

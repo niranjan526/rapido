@@ -12,6 +12,7 @@ import {
 } from '@/services/firebasePhoneAuth';
 import type {
   ActivePass,
+  BackendRideStatus,
   BookingType,
   CustomerUser,
   DistancePassRecord,
@@ -24,6 +25,7 @@ import type {
   RoutePassDailyRide,
   SelectedLocationData,
   TripRecord,
+  TripStatus,
   TrustedContact,
   VehicleId,
   VehicleOption,
@@ -584,6 +586,221 @@ export const routePassService: Pick<
   },
 };
 
+function normalizeBackendStatus(status: unknown): BackendRideStatus {
+  const s = String(status ?? 'requested').toLowerCase();
+  if (
+    s === 'searching' ||
+    s === 'accepted' ||
+    s === 'arrived' ||
+    s === 'in_progress' ||
+    s === 'completed' ||
+    s === 'cancelled'
+  ) {
+    return s;
+  }
+  return 'requested';
+}
+
+function mapBackendStatusToTripStatus(status: BackendRideStatus): TripStatus {
+  if (status === 'completed') return 'completed';
+  if (status === 'cancelled') return 'cancelled';
+  if (status === 'requested' || status === 'searching') return 'pending';
+  return 'upcoming';
+}
+
+export function mapBackendRideToTripRecord(
+  raw: Record<string, any>,
+  options?: {
+    fallback?: Partial<TripRecord>;
+    otpCode?: string | null;
+    pickupLocation?: SelectedLocationData;
+    dropLocation?: SelectedLocationData;
+    paymentLabel?: string;
+  }
+): TripRecord {
+  const fallback = options?.fallback;
+  const backendStatus = normalizeBackendStatus(raw.status ?? fallback?.backendStatus);
+  const status = mapBackendStatusToTripStatus(backendStatus);
+  const vehicleId = (raw.vehicleCategory ??
+    raw.vehicleId ??
+    fallback?.vehicleId ??
+    'bike') as VehicleId;
+  const vehicleName = String(
+    raw.vehicleLabel ?? raw.vehicleName ?? fallback?.vehicleName ?? mapVehicleLabel(vehicleId)
+  );
+  const bookingType = (raw.bookingType ??
+    fallback?.bookingType ??
+    'standard') as BookingType;
+
+  const rawDriver = (raw.driver ?? {}) as Record<string, any>;
+  const pickupLat =
+    typeof raw.pickupLat === 'number' ? raw.pickupLat : options?.pickupLocation?.latitude;
+  const pickupLng =
+    typeof raw.pickupLng === 'number' ? raw.pickupLng : options?.pickupLocation?.longitude;
+  const dropLat =
+    typeof raw.dropLat === 'number' ? raw.dropLat : options?.dropLocation?.latitude;
+  const dropLng =
+    typeof raw.dropLng === 'number' ? raw.dropLng : options?.dropLocation?.longitude;
+
+  const resolvedPickupLocation =
+    options?.pickupLocation ??
+    fallback?.pickupLocation ??
+    (typeof pickupLat === 'number' && typeof pickupLng === 'number'
+      ? {
+          locationName: String(raw.pickupAddress ?? fallback?.pickupAddress ?? 'Pickup').split(',')[0],
+          address: String(raw.pickupAddress ?? fallback?.pickupAddress ?? ''),
+          latitude: pickupLat,
+          longitude: pickupLng,
+          locationType: 'pickup' as const,
+        }
+      : undefined);
+
+  const resolvedDropLocation =
+    options?.dropLocation ??
+    fallback?.dropLocation ??
+    (typeof dropLat === 'number' && typeof dropLng === 'number'
+      ? {
+          locationName: String(raw.dropAddress ?? fallback?.dropAddress ?? 'Drop').split(',')[0],
+          address: String(raw.dropAddress ?? fallback?.dropAddress ?? ''),
+          latitude: dropLat,
+          longitude: dropLng,
+          locationType: 'drop' as const,
+        }
+      : undefined);
+
+  const driverLat =
+    typeof rawDriver.currentLat === 'number'
+      ? rawDriver.currentLat
+      : fallback?.driverLocation?.latitude;
+  const driverLng =
+    typeof rawDriver.currentLng === 'number'
+      ? rawDriver.currentLng
+      : fallback?.driverLocation?.longitude;
+
+  const resolvedOtp =
+    backendStatus === 'in_progress' ||
+    backendStatus === 'completed' ||
+    backendStatus === 'cancelled'
+      ? undefined
+      : options?.otpCode ?? raw.otpCode ?? fallback?.pinCode;
+
+  const otpStatus: RideOtpStatus | undefined =
+    backendStatus === 'cancelled'
+      ? 'cancelled'
+      : backendStatus === 'in_progress' || backendStatus === 'completed'
+        ? 'verified'
+        : resolvedOtp
+          ? 'active'
+          : fallback?.otpStatus;
+
+  const driverRatingRaw =
+    raw.captainRating ?? rawDriver.ratingAvg ?? fallback?.driverRating;
+  const driverRatingNum =
+    driverRatingRaw !== undefined && driverRatingRaw !== null
+      ? Number(driverRatingRaw)
+      : undefined;
+
+  return {
+    ...(fallback ?? {}),
+    id: String(raw.id ?? fallback?.id ?? ''),
+    dateLabel:
+      fallback?.dateLabel ??
+      (raw.createdAt
+        ? new Date(String(raw.createdAt)).toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : 'Today'),
+    pickupAddress: String(raw.pickupAddress ?? fallback?.pickupAddress ?? ''),
+    dropAddress: String(raw.dropAddress ?? fallback?.dropAddress ?? ''),
+    pickupLocation: resolvedPickupLocation,
+    dropLocation: resolvedDropLocation,
+    vehicleName,
+    vehicleId,
+    fareInr: Number(
+      raw.finalFareInr ?? raw.estimatedFareInr ?? raw.quotedFareInr ?? raw.fareInr ?? fallback?.fareInr ?? 0
+    ),
+    status,
+    backendStatus,
+    bookingType,
+    passId: raw.passId ?? fallback?.passId ?? undefined,
+    scheduledDateIso: raw.scheduledDateIso ?? fallback?.scheduledDateIso ?? undefined,
+    scheduledTimeLabel: raw.scheduledTimeLabel ?? fallback?.scheduledTimeLabel ?? undefined,
+    journeySlot: raw.journeySlot ?? fallback?.journeySlot ?? undefined,
+    driverName: raw.captainName ?? raw.driverName ?? fallback?.driverName ?? undefined,
+    driverRating:
+      driverRatingNum !== undefined && Number.isFinite(driverRatingNum)
+        ? driverRatingNum
+        : undefined,
+    driverTotalTrips:
+      rawDriver.totalTrips !== undefined && rawDriver.totalTrips !== null
+        ? Number(rawDriver.totalTrips)
+        : fallback?.driverTotalTrips,
+    vehicleModel:
+      raw.vehicleModelLabel ?? raw.vehicleModel ?? fallback?.vehicleModel ?? undefined,
+    assignedRiderId:
+      raw.driverId ?? raw.assignedRiderId ?? fallback?.assignedRiderId ?? undefined,
+    vehiclePlate:
+      raw.vehiclePlateNumber ?? raw.vehiclePlate ?? fallback?.vehiclePlate ?? undefined,
+    driverLocation:
+      typeof driverLat === 'number' && typeof driverLng === 'number'
+        ? {
+            latitude: driverLat,
+            longitude: driverLng,
+            recordedAtIso: rawDriver.lastLocationAt
+              ? String(rawDriver.lastLocationAt)
+              : fallback?.driverLocation?.recordedAtIso,
+          }
+        : undefined,
+    pinCode: resolvedOtp,
+    otpStatus,
+    distanceKm:
+      raw.actualDistanceKm !== undefined && raw.actualDistanceKm !== null
+        ? Number(raw.actualDistanceKm)
+        : raw.estimatedDistanceKm !== undefined && raw.estimatedDistanceKm !== null
+          ? Number(raw.estimatedDistanceKm)
+          : raw.routeDistanceKm !== undefined && raw.routeDistanceKm !== null
+            ? Number(raw.routeDistanceKm)
+            : fallback?.distanceKm,
+    paymentLabel:
+      options?.paymentLabel ??
+      fallback?.paymentLabel ??
+      (raw.paymentMethodType ? mapPaymentModeLabel(raw.paymentMethodType) : undefined),
+    coveredByDistancePass:
+      fallback?.coveredByDistancePass ??
+      (raw.passCoverageStatus
+        ? raw.passCoverageStatus === 'covered_by_pass' ||
+          raw.passCoverageStatus === 'covered_by_distance_pass' ||
+          raw.passCoverageStatus === 'partially_covered'
+        : bookingType === 'distance_pass'),
+    passCoverage: fallback?.passCoverage,
+  };
+}
+
+export const customerRideService = {
+  async fetchTripById(
+    rideId: string,
+    fallback?: Partial<TripRecord>
+  ): Promise<TripRecord> {
+    const raw = await requestCustomerJson<Record<string, any>>(
+      `/rides/${encodeURIComponent(rideId)}`,
+      { method: 'GET' }
+    );
+    return mapBackendRideToTripRecord((raw.ride ?? raw) as Record<string, any>, {
+      fallback,
+    });
+  },
+  async rateTrip(rideId: string, rating: number, feedback?: string): Promise<void> {
+    await requestCustomerJson(`/rides/${encodeURIComponent(rideId)}/rate`, {
+      method: 'POST',
+      body: JSON.stringify({
+        rating,
+        ...(feedback?.trim() ? { feedback: feedback.trim() } : {}),
+      }),
+    });
+  },
+};
+
 export const distancePassService: DistancePassBackendContract = {
   async fetchDistancePasses() {
     if (!customerBackendConfig.isConfigured) {
@@ -610,18 +827,30 @@ export const distancePassService: DistancePassBackendContract = {
   },
 
   async bookRideWithDistancePass(payload) {
-    return requestCustomerJson<{
-      trip: TripRecord;
+    const res = await requestCustomerJson<{
+      trip?: Record<string, any>;
+      ride?: Record<string, any>;
+      otpCode?: string | null;
       updatedPass?: DistancePassRecord | null;
     }>('/rides/book', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    const rawTrip = (res.trip ?? res.ride ?? {}) as Record<string, any>;
+    return {
+      trip: mapBackendRideToTripRecord(rawTrip, {
+        otpCode: res.otpCode ?? null,
+        pickupLocation: payload.pickupLocation,
+        dropLocation: payload.dropLocation,
+      }),
+      updatedPass: res.updatedPass ?? null,
+    };
   },
 
   async completeRideWithPassDeduction(payload) {
-    return requestCustomerJson<{
-      trip: TripRecord;
+    const res = await requestCustomerJson<{
+      trip?: Record<string, any>;
+      ride?: Record<string, any>;
       updatedPass?: DistancePassRecord | null;
       deductedDistanceKm: number;
       duplicatePrevented?: boolean;
@@ -632,6 +861,16 @@ export const distancePassService: DistancePassBackendContract = {
         idempotencyKey: payload.idempotencyKey,
       }),
     });
+    const rawTrip = (res.trip ?? res.ride ?? { id: payload.rideId, status: 'completed' }) as Record<
+      string,
+      any
+    >;
+    return {
+      trip: mapBackendRideToTripRecord(rawTrip),
+      updatedPass: res.updatedPass ?? null,
+      deductedDistanceKm: Number(res.deductedDistanceKm ?? 0),
+      duplicatePrevented: res.duplicatePrevented,
+    };
   },
 
   async cancelRideWithoutDeduction(payload) {
@@ -784,6 +1023,13 @@ export interface RiderDashboardBackendContract {
     targetRiderName?: string;
     note?: string;
   }): Promise<RiderDashboardRideDto>;
+  sendLocationUpdate(payload: {
+    latitude: number;
+    longitude: number;
+    heading?: number;
+    speedKmh?: number;
+    rideId?: string;
+  }): Promise<void>;
 }
 
 function mapPaymentModeLabel(
@@ -884,7 +1130,7 @@ function mapDriverRideToDto(raw: Record<string, any>): RiderDashboardRideDto {
     fareInr: Number.isFinite(fareNum) ? fareNum : 0,
     bonusInr: Number(raw.bonusInr ?? 0),
     tipInr: raw.tipInr !== undefined ? Number(raw.tipInr) : undefined,
-    paymentMode: mapPaymentModeLabel(raw.paymentMode),
+    paymentMode: mapPaymentModeLabel(raw.paymentMode ?? raw.paymentMethodType),
     bookingType,
     isPassRide: Boolean(raw.isPassRide ?? bookingType !== 'standard'),
     passTypeLabel:
@@ -902,8 +1148,9 @@ function mapDriverRideToDto(raw: Record<string, any>): RiderDashboardRideDto {
     arrivedAtPickup: Boolean(
       raw.arrivedAtPickup ?? (String(raw.status) === 'arrived' || raw.arrivedAt)
     ),
-    assignedRiderId: raw.assignedRiderId ?? raw.assignedDriverId ?? undefined,
-    assignedRiderName: raw.assignedRiderName ?? undefined,
+    assignedRiderId:
+      raw.assignedRiderId ?? raw.assignedDriverId ?? raw.driverId ?? undefined,
+    assignedRiderName: raw.assignedRiderName ?? raw.captainName ?? undefined,
     vehicleId,
     vehicleLabel: String(raw.vehicleLabel ?? mapVehicleLabel(vehicleId)),
     status,
@@ -951,7 +1198,7 @@ function mapDriverNotificationToDto(
 
 export const riderDashboardService: RiderDashboardBackendContract = {
   async fetchDashboardSnapshot() {
-    const [dashboard, ridesRes, notificationsRes, colleaguesRes] =
+    const [dashboard, ridesRes, notificationsRes, colleaguesRes, openRequestsRes] =
       await Promise.all([
         requestJson<Record<string, any>>('/dashboard', { method: 'GET' }),
         requestJson<{ items?: Record<string, any>[] }>('/rides?limit=25', {
@@ -965,10 +1212,17 @@ export const riderDashboardService: RiderDashboardBackendContract = {
           '/passes/eligible-colleagues',
           { method: 'GET' }
         ).catch(() => ({ colleagues: [] })),
+        requestJson<{ requests?: Record<string, any>[] }>(
+          '/rides/requests',
+          { method: 'GET' }
+        ).catch(() => ({ requests: [] })),
       ]);
 
     const driver = (dashboard.driver ?? {}) as Record<string, any>;
-    const dashSummary = (dashboard.summary ?? {}) as Record<string, any>;
+    const dashSummary = (dashboard.summary ?? dashboard.metrics ?? {}) as Record<
+      string,
+      any
+    >;
     const passStats = (dashboard.passStats ?? {}) as Record<string, any>;
 
     const ridesMap = new Map<string, RiderDashboardRideDto>();
@@ -983,24 +1237,37 @@ export const riderDashboardService: RiderDashboardBackendContract = {
       ridesMap.set(activeDto.id, activeDto);
     }
 
-    const incomingRequests = Array.isArray(dashboard.incomingRequests)
-      ? dashboard.incomingRequests.map((r: Record<string, any>) =>
-          mapDriverRideToDto(r)
-        )
-      : [];
+    const requestSource = Array.isArray(dashboard.nearbyRequests)
+      ? dashboard.nearbyRequests
+      : Array.isArray(dashboard.incomingRequests)
+        ? dashboard.incomingRequests
+        : [];
+    const reqMap = new Map<string, RiderDashboardRideDto>();
+    for (const r of requestSource) {
+      const dto = mapDriverRideToDto(r as Record<string, any>);
+      reqMap.set(dto.id, dto);
+    }
+    for (const r of openRequestsRes.requests ?? []) {
+      const dto = mapDriverRideToDto(r);
+      reqMap.set(dto.id, dto);
+    }
+    const incomingRequests = Array.from(reqMap.values());
+
+    const completedCountRaw =
+      dashSummary.completedCountToday ?? dashSummary.todayTripsCount;
 
     return {
       summary: {
         isOnline: Boolean(driver.isOnline),
-        currentZone: String(driver.operatingZone ?? 'Hyderabad'),
+        currentZone: String(
+          driver.activeZoneName ?? driver.operatingZone ?? 'Hyderabad'
+        ),
         todayEarningsInr:
           dashSummary.todayEarningsInr !== undefined
             ? Number(dashSummary.todayEarningsInr)
             : null,
         completedCount:
-          dashSummary.completedCountToday !== undefined
-            ? Number(dashSummary.completedCountToday)
-            : null,
+          completedCountRaw !== undefined ? Number(completedCountRaw) : null,
         acceptedCount: ridesMap.size,
         totalDistanceKm:
           dashSummary.totalDistanceTodayKm !== undefined
@@ -1125,6 +1392,21 @@ export const riderDashboardService: RiderDashboardBackendContract = {
       ...mapDriverRideToDto(updated),
       assignmentStatus: 'reassigned',
     };
+  },
+  async sendLocationUpdate(payload) {
+    const path = payload.rideId
+      ? `/rides/${encodeURIComponent(payload.rideId)}/location`
+      : '/location';
+    await requestJson(path, {
+      method: 'POST',
+      body: JSON.stringify({
+        latitude: payload.latitude,
+        longitude: payload.longitude,
+        ...(payload.heading !== undefined ? { heading: payload.heading } : {}),
+        ...(payload.speedKmh !== undefined ? { speedKmh: payload.speedKmh } : {}),
+        ...(payload.rideId ? { rideId: payload.rideId } : {}),
+      }),
+    });
   },
 };
 

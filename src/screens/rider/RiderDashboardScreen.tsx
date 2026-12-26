@@ -94,7 +94,7 @@ export function RiderDashboardScreen({ navigation }: Props) {
     if (!res.ok) {
       showMobileToast({
         title: 'Cannot Change Status',
-        message: 'Live ride service is not connected right now.',
+        message: res.error || 'Live ride service is not connected right now.',
         tone: 'warning',
       });
       return;
