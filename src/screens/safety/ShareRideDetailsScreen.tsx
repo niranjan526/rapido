@@ -1,6 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
 import { FigmaIcon, ScreenContainer } from '@/components';
 import { VEHICLE_IMAGES } from '@/constants/rideCatalog';
@@ -14,24 +14,52 @@ type Props = NativeStackScreenProps<RootStackParamList, 'ShareRideDetails'>;
  * Share Ride Details screen matching Figma Prototype node `1574:4`.
  */
 export function ShareRideDetailsScreen({ navigation, route }: Props) {
-  const { trips, trustedContacts } = useAppState();
+  const { trips, trustedContacts, shareRideLink } = useAppState();
   const trip =
     trips.find((t) => t.id === route.params?.tripId) ??
-    trips.find((t) => t.status === 'upcoming') ??
+    trips.find((t) => t.status === 'upcoming' || t.status === 'pending') ??
     trips[0];
 
   const [selectedContactId, setSelectedContactId] = useState<string | null>(
     trustedContacts[0]?.id ?? null
   );
   const [notice, setNotice] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
 
   const selectedContact = trustedContacts.find((c) => c.id === selectedContactId);
 
-  const handleShare = () => {
+  const handleShare = async () => {
+    if (sharing) return;
     const recipient = selectedContact?.name ?? 'trusted contacts';
-    setNotice(
-      `Ride summary prepared for ${recipient}. Real-time GPS tracking and SMS dispatch require native permissions and Stage 6 backend services.`
-    );
+    let shareMessage = `Ultra Rapido Live Ride: ${trip?.vehicleName ?? 'Ride'} (${trip?.vehiclePlate ?? 'Vehicle assigned'}) from ${trip?.pickupAddress ?? 'Pickup'} to ${trip?.dropAddress ?? 'Drop'}.`;
+
+    if (trip?.id?.startsWith('RID-')) {
+      setSharing(true);
+      try {
+        const res = await shareRideLink(trip.id);
+        if (res.ok && res.fullUrl) {
+          shareMessage = `${shareMessage} Track live: ${res.fullUrl}`;
+        }
+      } finally {
+        setSharing(false);
+      }
+    }
+
+    try {
+      if (
+        Platform.OS === 'web' &&
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard?.writeText
+      ) {
+        await navigator.clipboard.writeText(shareMessage);
+        setNotice(`Live ride link copied and ready to send to ${recipient}.`);
+        return;
+      }
+      await Share.share({ message: shareMessage });
+      setNotice(`Ride tracking details shared with ${recipient}.`);
+    } catch {
+      setNotice(`Live ride link prepared for ${recipient}: ${shareMessage}`);
+    }
   };
 
   return (
@@ -89,10 +117,10 @@ export function ShareRideDetailsScreen({ navigation, route }: Props) {
               </View>
               <View style={styles.vehicleTextCol}>
                 <Text style={styles.vehicleLabel}>
-                  {trip.vehicleName ? trip.vehicleName.toUpperCase() : 'BIKE'}
+                  {trip?.vehicleName ? trip.vehicleName.toUpperCase() : 'BIKE'}
                 </Text>
                 <Text style={styles.plateLabel}>
-                  {trip.vehiclePlate ?? 'MH01AB1234'}
+                  {trip?.vehiclePlate ?? 'Pending assignment'}
                 </Text>
               </View>
             </View>
@@ -173,11 +201,14 @@ export function ShareRideDetailsScreen({ navigation, route }: Props) {
 
       <View style={styles.stickyBottom}>
         <Pressable
-          onPress={handleShare}
+          onPress={() => void handleShare()}
+          disabled={sharing}
           accessibilityRole="button"
           style={({ pressed }) => [styles.shareBtn, pressed && styles.pressed]}>
           <FigmaIcon name="sh-btn" width={15} height={17} />
-          <Text style={styles.shareBtnText}>SHARE RIDE DETAILS</Text>
+          <Text style={styles.shareBtnText}>
+            {sharing ? 'GENERATING LINK...' : 'SHARE RIDE DETAILS'}
+          </Text>
         </Pressable>
         <View style={styles.secureRow}>
           <FigmaIcon name="sh-lock" width={11} height={14} />

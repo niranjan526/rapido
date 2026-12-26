@@ -127,7 +127,7 @@ export function TrustedContactsScreen({ navigation }: Props) {
             variant="danger"
             onPress={() => {
               if (pendingRemove) {
-                removeTrustedContact(pendingRemove.id);
+                void removeTrustedContact(pendingRemove.id);
               }
               setPendingRemove(null);
             }}

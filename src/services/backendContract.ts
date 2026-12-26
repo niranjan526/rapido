@@ -1,4 +1,5 @@
 import {
+  API_HOST,
   CUSTOMER_API_BASE_URL,
   DRIVER_API_BASE_URL,
   IS_DRIVER_API_CONFIGURED,
@@ -778,6 +779,14 @@ export function mapBackendRideToTripRecord(
 }
 
 export const customerRideService = {
+  async fetchTrips(): Promise<TripRecord[]> {
+    const raw = await requestCustomerJson<{ trips?: Record<string, any>[] } | Record<string, any>[]>(
+      '/rides',
+      { method: 'GET' }
+    );
+    const items = Array.isArray(raw) ? raw : raw.trips ?? [];
+    return items.map((item) => mapBackendRideToTripRecord(item));
+  },
   async fetchTripById(
     rideId: string,
     fallback?: Partial<TripRecord>
@@ -798,6 +807,374 @@ export const customerRideService = {
         ...(feedback?.trim() ? { feedback: feedback.trim() } : {}),
       }),
     });
+  },
+};
+
+function mapWalletCategory(raw: unknown): WalletTransaction['category'] {
+  const c = String(raw ?? '').toLowerCase();
+  if (c === 'topup') return 'topup';
+  if (c === 'pass' || c.includes('pass')) return 'pass';
+  if (c === 'refund') return 'refund';
+  return 'ride';
+}
+
+function mapWalletTransaction(raw: Record<string, any>): WalletTransaction {
+  const created = raw.createdAtIso ?? raw.createdAt;
+  const timestampLabel = created
+    ? new Date(String(created)).toLocaleString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : 'Recently';
+  return {
+    id: String(raw.id),
+    title: String(raw.title ?? 'Wallet Transaction'),
+    timestampLabel,
+    amountInr: Number(raw.amountInr ?? 0),
+    direction: String(raw.txType ?? '').toLowerCase() === 'credit' ? 'credit' : 'debit',
+    category: mapWalletCategory(raw.category),
+  };
+}
+
+function mapPaymentMethodItem(raw: Record<string, any>): PaymentMethodItem {
+  const rawType = String(raw.methodType ?? raw.type ?? 'upi').toLowerCase();
+  const type: PaymentMethodItem['type'] =
+    rawType === 'cash' ||
+    rawType === 'wallet' ||
+    rawType === 'card' ||
+    rawType === 'pass'
+      ? rawType
+      : 'upi';
+  return {
+    id: String(raw.id),
+    type,
+    label: String(raw.label ?? type.toUpperCase()),
+    subtitle: String(raw.subtitle ?? ''),
+    isDefault: Boolean(raw.isDefault),
+  };
+}
+
+export const customerWalletService = {
+  async fetchWalletSummary(): Promise<{
+    balanceInr: number;
+    transactions: WalletTransaction[];
+    paymentMethods: PaymentMethodItem[];
+  }> {
+    const res = await requestCustomerJson<{
+      wallet?: { balanceInr?: number | string };
+      transactions?: Record<string, any>[];
+      paymentMethods?: Record<string, any>[];
+    }>('/wallet', { method: 'GET' });
+    return {
+      balanceInr: Number(res.wallet?.balanceInr ?? 0),
+      transactions: (res.transactions ?? []).map(mapWalletTransaction),
+      paymentMethods: (res.paymentMethods ?? []).map(mapPaymentMethodItem),
+    };
+  },
+  async topUpWallet(payload: {
+    amountInr: number;
+    paymentMethodId?: string;
+    paymentMethod?: string;
+    idempotencyKey?: string;
+  }): Promise<{ balanceInr: number; transaction?: WalletTransaction }> {
+    const res = await requestCustomerJson<{
+      balanceInr?: number;
+      wallet?: { balanceInr?: number };
+      transaction?: Record<string, any>;
+    }>('/wallet/topup', {
+      method: 'POST',
+      body: JSON.stringify({
+        amountInr: payload.amountInr,
+        ...(payload.paymentMethodId ? { paymentMethodId: payload.paymentMethodId } : {}),
+        ...(payload.paymentMethod ? { paymentMethod: payload.paymentMethod } : {}),
+        idempotencyKey:
+          payload.idempotencyKey ??
+          `topup-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      }),
+    });
+    return {
+      balanceInr: Number(res.balanceInr ?? res.wallet?.balanceInr ?? 0),
+      transaction: res.transaction ? mapWalletTransaction(res.transaction) : undefined,
+    };
+  },
+  async addPaymentMethod(payload: {
+    methodType: 'cash' | 'upi' | 'card' | 'wallet';
+    label: string;
+    subtitle?: string;
+    isDefault?: boolean;
+  }): Promise<PaymentMethodItem> {
+    const res = await requestCustomerJson<Record<string, any>>(
+      '/wallet/payment-methods',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          methodType: payload.methodType,
+          label: payload.label,
+          subtitle: payload.subtitle ?? '',
+          isDefault: Boolean(payload.isDefault),
+        }),
+      }
+    );
+    return mapPaymentMethodItem(res);
+  },
+};
+
+export const customerProfileService = {
+  async fetchProfile(): Promise<{
+    user: CustomerUser;
+    selectedLanguageCode: string;
+    notificationPrefs?: {
+      rideUpdates?: boolean;
+      promoOffers?: boolean;
+      walletAlerts?: boolean;
+      safetyAlerts?: boolean;
+    };
+  }> {
+    const res = await requestCustomerJson<Record<string, any>>('/users/me', {
+      method: 'GET',
+    });
+    const settings = (res.settings ?? {}) as Record<string, any>;
+    return {
+      user: {
+        id: String(res.id ?? ''),
+        fullName: String(res.fullName ?? ''),
+        email: String(res.email ?? ''),
+        phone: String(res.phone ?? ''),
+        avatarUri: res.avatarUrl ? String(res.avatarUrl) : undefined,
+        emergencyContactPhone: res.emergencyContactPhone
+          ? String(res.emergencyContactPhone)
+          : undefined,
+      },
+      selectedLanguageCode: String(
+        settings.selectedLanguageCode ?? settings.appLanguageCode ?? 'en'
+      ),
+      notificationPrefs: settings.notificationPrefs as
+        | {
+            rideUpdates?: boolean;
+            promoOffers?: boolean;
+            walletAlerts?: boolean;
+            safetyAlerts?: boolean;
+          }
+        | undefined,
+    };
+  },
+  async updateProfile(payload: {
+    fullName?: string;
+    email?: string;
+    phone?: string;
+    emergencyContactPhone?: string;
+  }): Promise<CustomerUser> {
+    const res = await requestCustomerJson<Record<string, any>>('/users/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    return {
+      id: String(res.id ?? ''),
+      fullName: String(res.fullName ?? ''),
+      email: String(res.email ?? ''),
+      phone: String(res.phone ?? ''),
+      emergencyContactPhone: res.emergencyContactPhone
+        ? String(res.emergencyContactPhone)
+        : undefined,
+    };
+  },
+  async updateSettings(payload: {
+    selectedLanguageCode?: string;
+    notificationPrefs?: {
+      rideUpdates?: boolean;
+      promoOffers?: boolean;
+      walletAlerts?: boolean;
+      safetyAlerts?: boolean;
+    };
+  }): Promise<void> {
+    await requestCustomerJson('/users/me/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+};
+
+export const customerSafetyService = {
+  async fetchTrustedContacts(): Promise<TrustedContact[]> {
+    const res = await requestCustomerJson<{ contacts?: Record<string, any>[] }>(
+      '/safety/contacts',
+      { method: 'GET' }
+    );
+    return (res.contacts ?? []).map((c) => ({
+      id: String(c.id),
+      name: String(c.name ?? ''),
+      phone: String(c.phone ?? ''),
+      relationship: c.relation
+        ? String(c.relation)
+        : c.relationship
+          ? String(c.relationship)
+          : 'Emergency',
+    }));
+  },
+  async addTrustedContact(
+    contact: Omit<TrustedContact, 'id'>
+  ): Promise<TrustedContact> {
+    const res = await requestCustomerJson<Record<string, any>>(
+      '/safety/contacts',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: contact.name,
+          phone: contact.phone,
+          relation: contact.relationship ?? 'Emergency',
+          notifyOnSos: true,
+        }),
+      }
+    );
+    return {
+      id: String(res.id),
+      name: String(res.name ?? contact.name),
+      phone: String(res.phone ?? contact.phone),
+      relationship: String(res.relation ?? contact.relationship ?? 'Emergency'),
+    };
+  },
+  async deleteTrustedContact(contactId: string): Promise<void> {
+    await requestCustomerJson(
+      `/safety/contacts/${encodeURIComponent(contactId)}`,
+      { method: 'DELETE' }
+    );
+  },
+  async triggerSos(payload: {
+    rideId?: string;
+    latitude?: number;
+    longitude?: number;
+    locationLabel?: string;
+  }): Promise<{ emergencyDialNumber: string; notifiedCount: number }> {
+    const res = await requestCustomerJson<{
+      emergencyDialNumber?: string;
+      notifiedContacts?: unknown[];
+    }>('/safety/sos', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(payload.rideId ? { rideId: payload.rideId } : {}),
+        ...(payload.latitude !== undefined ? { latitude: payload.latitude } : {}),
+        ...(payload.longitude !== undefined ? { longitude: payload.longitude } : {}),
+        locationLabel: payload.locationLabel ?? 'Live Trip Location',
+      }),
+    });
+    return {
+      emergencyDialNumber: res.emergencyDialNumber ?? '112',
+      notifiedCount: Array.isArray(res.notifiedContacts)
+        ? res.notifiedContacts.length
+        : 0,
+    };
+  },
+  async shareRide(rideId: string): Promise<{
+    shareToken: string;
+    shareUrl: string;
+    fullUrl: string;
+    expiresAtIso: string;
+  }> {
+    const res = await requestCustomerJson<{
+      shareToken: string;
+      shareUrl: string;
+      expiresAtIso: string;
+    }>('/safety/share-ride', {
+      method: 'POST',
+      body: JSON.stringify({ rideId }),
+    });
+    const hostBase = API_HOST.replace(/\/+$/, '');
+    const fullUrl = res.shareUrl.startsWith('http')
+      ? res.shareUrl
+      : `${hostBase}${res.shareUrl.startsWith('/') ? '' : '/'}${res.shareUrl}`;
+    return {
+      shareToken: res.shareToken,
+      shareUrl: res.shareUrl,
+      fullUrl,
+      expiresAtIso: res.expiresAtIso,
+    };
+  },
+};
+
+export const customerSupportService = {
+  async createTicket(payload: {
+    topic: string;
+    description: string;
+    rideId?: string;
+  }): Promise<{
+    id: string;
+    ticketCode: string;
+    topic: string;
+    description: string;
+    rideId?: string;
+    createdAtIso: string;
+  }> {
+    const safeDesc =
+      payload.description.trim().length >= 5
+        ? payload.description.trim()
+        : `${payload.topic}: ${payload.description.trim() || 'Issue report'}`.slice(0, 500);
+    const res = await requestCustomerJson<Record<string, any>>(
+      '/support/tickets',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          topic: payload.topic,
+          description: safeDesc,
+          ...(payload.rideId ? { rideId: payload.rideId } : {}),
+        }),
+      }
+    );
+    return {
+      id: String(res.id),
+      ticketCode: String(res.ticketCode ?? res.id),
+      topic: String(res.topic ?? payload.topic),
+      description: String(res.description ?? safeDesc),
+      rideId: res.rideId ? String(res.rideId) : payload.rideId,
+      createdAtIso: String(res.createdAt ?? new Date().toISOString()),
+    };
+  },
+  async fetchChatMessages(): Promise<
+    { id: string; sender: 'user' | 'bot'; text: string; createdAtIso: string }[]
+  > {
+    const res = await requestCustomerJson<{ messages?: Record<string, any>[] }>(
+      '/support/chat',
+      { method: 'GET' }
+    );
+    return (res.messages ?? []).map((m) => ({
+      id: String(m.id),
+      sender: String(m.sender).toLowerCase() === 'user' ? 'user' : 'bot',
+      text: String(m.text ?? m.message ?? ''),
+      createdAtIso: String(m.createdAt ?? new Date().toISOString()),
+    }));
+  },
+  async sendChatMessage(text: string): Promise<{
+    userMessage?: { id: string; text: string; createdAtIso: string };
+    botReply?: { id: string; text: string; createdAtIso: string };
+  }> {
+    const res = await requestCustomerJson<{
+      userMessage?: Record<string, any>;
+      botReply?: Record<string, any>;
+    }>('/support/chat', {
+      method: 'POST',
+      body: JSON.stringify({ message: text, text }),
+    });
+    return {
+      userMessage: res.userMessage
+        ? {
+            id: String(res.userMessage.id),
+            text: String(res.userMessage.text ?? res.userMessage.message ?? text),
+            createdAtIso: String(
+              res.userMessage.createdAt ?? new Date().toISOString()
+            ),
+          }
+        : undefined,
+      botReply: res.botReply
+        ? {
+            id: String(res.botReply.id),
+            text: String(res.botReply.text ?? res.botReply.message ?? ''),
+            createdAtIso: String(
+              res.botReply.createdAt ?? new Date().toISOString()
+            ),
+          }
+        : undefined,
+    };
   },
 };
 

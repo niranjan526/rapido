@@ -36,7 +36,11 @@ import {
   BackendNotConfiguredError,
   type RideOtpDetails,
   customerBackendConfig,
+  customerProfileService,
   customerRideService,
+  customerSafetyService,
+  customerSupportService,
+  customerWalletService,
   distancePassService,
   rideOtpService,
   routePassService,
@@ -218,7 +222,11 @@ interface AppStateValue {
   signOutCustomer: () => Promise<void>;
 
   user: CustomerUser;
-  updateUserProfile: (updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'>) => void;
+  updateUserProfile: (
+    updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'> & {
+      emergencyContactPhone?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
 
   trips: TripRecord[];
   activePasses: ActivePass[];
@@ -293,6 +301,18 @@ interface AppStateValue {
   walletBalanceInr: number;
   walletTransactions: WalletTransaction[];
   paymentMethods: PaymentMethodItem[];
+  refreshWallet: () => Promise<void>;
+  topUpWallet: (payload: {
+    amountInr: number;
+    paymentMethodId?: string;
+    paymentMethod?: string;
+  }) => Promise<{ ok: boolean; balanceInr?: number; error?: string }>;
+  addWalletPaymentMethod: (payload: {
+    methodType: 'cash' | 'upi' | 'card' | 'wallet';
+    label: string;
+    subtitle?: string;
+    isDefault?: boolean;
+  }) => Promise<{ ok: boolean; method?: PaymentMethodItem; error?: string }>;
 
   notifications: AppNotification[];
   markNotificationRead: (id: string) => void;
@@ -305,8 +325,21 @@ interface AppStateValue {
   setSelectedLanguageCode: (code: string) => void;
 
   trustedContacts: TrustedContact[];
-  addTrustedContact: (contact: Omit<TrustedContact, 'id'>) => void;
-  removeTrustedContact: (id: string) => void;
+  addTrustedContact: (
+    contact: Omit<TrustedContact, 'id'>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  removeTrustedContact: (id: string) => Promise<void>;
+  triggerEmergencySos: (payload?: {
+    rideId?: string;
+    latitude?: number;
+    longitude?: number;
+    locationLabel?: string;
+  }) => Promise<{ ok: boolean; emergencyDialNumber: string; notifiedCount: number }>;
+  shareRideLink: (rideId: string) => Promise<{
+    ok: boolean;
+    fullUrl?: string;
+    error?: string;
+  }>;
 
   lastSubmittedTicket: SubmittedIssueTicket | null;
   submitIssueReport: (payload: {
@@ -314,7 +347,7 @@ interface AppStateValue {
     description: string;
     tripId?: string;
     vehicleId?: VehicleId;
-  }) => SubmittedIssueTicket;
+  }) => Promise<SubmittedIssueTicket>;
 
   chatMessages: ChatMessage[];
   sendChatMessage: (text: string) => void;
@@ -333,15 +366,15 @@ function buildAssistantReply(input: string): string {
     return 'You can view or configure Daily, Weekly, and Monthly passes from the Passes tab. Active pass ride history is in Pass Usage.';
   }
   if (lower.includes('refund') || lower.includes('wallet') || lower.includes('fare') || lower.includes('pay')) {
-    return 'Wallet balances and recent ride deductions appear in the Wallet tab. Live payment processing and automated refunds await Stage 6 gateway setup.';
+    return 'Wallet balances, top-ups, and recent ride deductions appear in the Wallet tab.';
   }
   if (lower.includes('cancel') || lower.includes('trip')) {
     return 'Open any trip from the Trips tab to inspect its route, fare breakdown, or raise a Trip Issue report.';
   }
   if (lower.includes('safe') || lower.includes('sos') || lower.includes('emergency') || lower.includes('contact')) {
-    return 'For urgent help, open Safety Center to verify your ride PIN, manage Trusted Contacts, or locate a nearby Safe Place.';
+    return 'For urgent help, open Safety Center to verify your ride PIN, manage Trusted Contacts, trigger SOS, or share ride tracking.';
   }
-  return 'Thanks for sharing that. Local FAQ guidance is active right now; live support-agent escalation will connect in Stage 6, or you can log details via Report an Issue.';
+  return 'Thanks for sharing that. Open Report an Issue to create a live support ticket or share your Ride ID here.';
 }
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
@@ -369,9 +402,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [processedDeductionTripIds, setProcessedDeductionTripIds] = useState<
     string[]
   >([]);
-  const [walletBalanceInr] = useState<number>(1250);
-  const [walletTransactions] = useState<WalletTransaction[]>(INITIAL_WALLET_TRANSACTIONS);
-  const [paymentMethods] = useState<PaymentMethodItem[]>(RIDE_PAYMENT_METHODS);
+  const [walletBalanceInr, setWalletBalanceInr] = useState<number>(0);
+  const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>(
+    customerBackendConfig.isConfigured ? [] : INITIAL_WALLET_TRANSACTIONS
+  );
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>(
+    RIDE_PAYMENT_METHODS
+  );
 
   const [notifications, setNotifications] = useState<AppNotification[]>(
     INITIAL_NOTIFICATIONS
@@ -390,7 +427,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     emailNotifications: true,
     smsNotifications: true,
   });
-  const [selectedLanguageCode, setSelectedLanguageCode] = useState('en');
+  const [selectedLanguageCode, setSelectedLanguageCodeState] = useState('en');
   const [trustedContacts, setTrustedContacts] = useState<TrustedContact[]>(
     INITIAL_TRUSTED_CONTACTS
   );
@@ -607,30 +644,35 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     email: dto.email || '',
     phone: dto.phone || '',
     avatarUri: dto.avatarUrl ?? undefined,
+    emergencyContactPhone:
+      dto.emergencyContactPhone ?? dto.emergencyContact ?? undefined,
   });
 
-  const persistSession = async (
-    nextUser: CustomerUser,
-    role: 'customer' | 'captain' = appRole,
-    nextAccessToken: string | null = accessToken,
-    nextRefreshToken: string | null = refreshToken
-  ) => {
-    try {
-      const payload: PersistedCustomerSession = {
-        isAuthenticated: true,
-        user: nextUser,
-        role,
-        accessToken: nextAccessToken,
-        refreshToken: nextRefreshToken,
-      };
-      await AsyncStorage.setItem(
-        CUSTOMER_SESSION_STORAGE_KEY,
-        JSON.stringify(payload)
-      );
-    } catch {
-      // Ignore non-fatal storage failures while preserving in-memory session state.
-    }
-  };
+  const persistSession = useCallback(
+    async (
+      nextUser: CustomerUser,
+      role: 'customer' | 'captain' = appRole,
+      nextAccessToken: string | null = accessToken,
+      nextRefreshToken: string | null = refreshToken
+    ) => {
+      try {
+        const payload: PersistedCustomerSession = {
+          isAuthenticated: true,
+          user: nextUser,
+          role,
+          accessToken: nextAccessToken,
+          refreshToken: nextRefreshToken,
+        };
+        await AsyncStorage.setItem(
+          CUSTOMER_SESSION_STORAGE_KEY,
+          JSON.stringify(payload)
+        );
+      } catch {
+        // Ignore non-fatal storage failures while preserving in-memory session state.
+      }
+    },
+    [accessToken, appRole, refreshToken]
+  );
 
   const registerCustomerWithBackend: AppStateValue['registerCustomerWithBackend'] =
     async ({ fullName, countryCode, phone, password, email }) => {
@@ -1046,6 +1088,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setRoutePasses([]);
     setDistancePasses([]);
     setRoutePassDailyRides([]);
+    setWalletBalanceInr(0);
+    setWalletTransactions([]);
+    setPaymentMethods(RIDE_PAYMENT_METHODS);
+    setTrustedContacts(INITIAL_TRUSTED_CONTACTS);
+    setChatMessages(INITIAL_CHAT_MESSAGES);
+    setLastSubmittedTicket(null);
     try {
       await AsyncStorage.multiRemove([
         CUSTOMER_SESSION_STORAGE_KEY,
@@ -1826,16 +1874,218 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       [persistRoutePassDailyRides]
     );
 
-  const updateUserProfile = (
-    updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'>
-  ) => {
-    setUser((prev) => {
-      const next = { ...prev, ...updates };
-      if (isAuthenticated) {
-        void persistSession(next);
+  const refreshWallet = useCallback(async () => {
+    if (!customerBackendConfig.isConfigured || !accessToken) {
+      return;
+    }
+    try {
+      const summary = await customerWalletService.fetchWalletSummary();
+      setWalletBalanceInr(summary.balanceInr);
+      setWalletTransactions(summary.transactions);
+      if (summary.paymentMethods.length > 0) {
+        setPaymentMethods(summary.paymentMethods);
       }
-      return next;
-    });
+    } catch {
+      // Preserve last loaded wallet state on transient failure.
+    }
+  }, [accessToken]);
+
+  const topUpWallet: AppStateValue['topUpWallet'] = useCallback(
+    async ({ amountInr, paymentMethodId, paymentMethod }) => {
+      if (!customerBackendConfig.isConfigured || !accessToken) {
+        return {
+          ok: false,
+          error: 'Sign in while connected to the backend to top up your wallet.',
+        };
+      }
+      try {
+        const res = await customerWalletService.topUpWallet({
+          amountInr,
+          paymentMethodId,
+          paymentMethod,
+        });
+        setWalletBalanceInr(res.balanceInr);
+        if (res.transaction) {
+          setWalletTransactions((prev) => [
+            res.transaction!,
+            ...prev.filter((item) => item.id !== res.transaction!.id),
+          ]);
+        } else {
+          void refreshWallet();
+        }
+        return { ok: true, balanceInr: res.balanceInr };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Unable to top up wallet.',
+        };
+      }
+    },
+    [accessToken, refreshWallet]
+  );
+
+  const addWalletPaymentMethod: AppStateValue['addWalletPaymentMethod'] =
+    useCallback(
+      async (payload) => {
+        if (!customerBackendConfig.isConfigured || !accessToken) {
+          return {
+            ok: false,
+            error: 'Backend connection required to save payment methods.',
+          };
+        }
+        try {
+          const method = await customerWalletService.addPaymentMethod(payload);
+          setPaymentMethods((prev) => {
+            const base = payload.isDefault
+              ? prev.map((m) => ({ ...m, isDefault: false }))
+              : prev;
+            return [method, ...base.filter((m) => m.id !== method.id)];
+          });
+          return { ok: true, method };
+        } catch (err) {
+          return {
+            ok: false,
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Unable to save payment method.',
+          };
+        }
+      },
+      [accessToken]
+    );
+
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      !accessToken ||
+      appRole !== 'customer' ||
+      !customerBackendConfig.isConfigured
+    ) {
+      return;
+    }
+    let active = true;
+    void (async () => {
+      await Promise.allSettled([
+        refreshWallet(),
+        customerRideService.fetchTrips().then((remoteTrips) => {
+          if (!active || !Array.isArray(remoteTrips)) return;
+          setTrips((prev) => {
+            const merged = new Map<string, TripRecord>();
+            for (const item of remoteTrips) {
+              merged.set(item.id, item);
+            }
+            for (const item of prev) {
+              if (!merged.has(item.id) && !item.id.startsWith('TRP-')) {
+                merged.set(item.id, item);
+              }
+            }
+            const next = Array.from(merged.values());
+            void persistTrips(next);
+            return next;
+          });
+        }),
+        customerProfileService.fetchProfile().then((profileRes) => {
+          if (!active) return;
+          setUser((prev) => {
+            const next: CustomerUser = {
+              ...prev,
+              id: profileRes.user.id || prev.id,
+              fullName: profileRes.user.fullName || prev.fullName,
+              email: profileRes.user.email || prev.email,
+              phone: profileRes.user.phone || prev.phone,
+              avatarUri: profileRes.user.avatarUri ?? prev.avatarUri,
+              emergencyContactPhone:
+                profileRes.user.emergencyContactPhone ??
+                prev.emergencyContactPhone,
+            };
+            void persistSession(next, 'customer', accessToken, refreshToken);
+            return next;
+          });
+          if (profileRes.selectedLanguageCode) {
+            setSelectedLanguageCodeState(profileRes.selectedLanguageCode);
+          }
+          if (profileRes.notificationPrefs) {
+            setNotificationPrefs((prev) => ({
+              ...prev,
+              ...profileRes.notificationPrefs,
+            }));
+          }
+        }),
+        customerSafetyService.fetchTrustedContacts().then((contacts) => {
+          if (!active) return;
+          setTrustedContacts(contacts);
+        }),
+        customerSupportService.fetchChatMessages().then((msgs) => {
+          if (!active || msgs.length === 0) return;
+          setChatMessages(
+            msgs.map((m) => ({
+              id: m.id,
+              sender: m.sender,
+              text: m.text,
+              timestampLabel: new Date(m.createdAtIso).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            }))
+          );
+        }),
+      ]);
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [
+    accessToken,
+    appRole,
+    isAuthenticated,
+    persistSession,
+    persistTrips,
+    refreshToken,
+    refreshWallet,
+  ]);
+
+  const updateUserProfile: AppStateValue['updateUserProfile'] = async (
+    updates
+  ) => {
+    const optimisticUser: CustomerUser = { ...user, ...updates };
+    setUser(optimisticUser);
+    if (isAuthenticated) {
+      void persistSession(optimisticUser);
+    }
+
+    if (customerBackendConfig.isConfigured && accessToken) {
+      try {
+        const updated = await customerProfileService.updateProfile({
+          fullName: updates.fullName,
+          email: updates.email || undefined,
+          emergencyContactPhone: updates.emergencyContactPhone,
+        });
+        setUser((prev) => {
+          const next = {
+            ...prev,
+            ...updated,
+            avatarUri: prev.avatarUri,
+          };
+          if (isAuthenticated) {
+            void persistSession(next);
+          }
+          return next;
+        });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Saved locally, but backend profile sync failed.',
+        };
+      }
+    }
+    return { ok: true };
   };
 
   const markNotificationRead = (id: string) => {
@@ -1849,29 +2099,145 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleNotificationPref = (key: keyof NotificationPrefs) => {
-    setNotificationPrefs((prev) => ({ ...prev, [key]: !prev[key] }));
+    setNotificationPrefs((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      if (customerBackendConfig.isConfigured && accessToken) {
+        void customerProfileService
+          .updateSettings({
+            notificationPrefs: {
+              rideUpdates: next.rideUpdates,
+              promoOffers: next.promoOffers,
+              walletAlerts: next.walletUpdates,
+              safetyAlerts: true,
+            },
+          })
+          .catch(() => {});
+      }
+      return next;
+    });
   };
 
-  const addTrustedContact = (contact: Omit<TrustedContact, 'id'>) => {
+  const setSelectedLanguageCode = (code: string) => {
+    setSelectedLanguageCodeState(code);
+    if (customerBackendConfig.isConfigured && accessToken) {
+      void customerProfileService
+        .updateSettings({ selectedLanguageCode: code })
+        .catch(() => {});
+    }
+  };
+
+  const addTrustedContact: AppStateValue['addTrustedContact'] = async (
+    contact
+  ) => {
+    if (customerBackendConfig.isConfigured && accessToken) {
+      try {
+        const created = await customerSafetyService.addTrustedContact(contact);
+        setTrustedContacts((prev) => [
+          created,
+          ...prev.filter((item) => item.id !== created.id),
+        ]);
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Unable to save trusted contact.',
+        };
+      }
+    }
+
     setTrustedContacts((prev) => [
       { ...contact, id: `tc-${Date.now()}` },
       ...prev,
     ]);
+    return { ok: true };
   };
 
-  const removeTrustedContact = (id: string) => {
+  const removeTrustedContact: AppStateValue['removeTrustedContact'] = async (
+    id
+  ) => {
     setTrustedContacts((prev) => prev.filter((item) => item.id !== id));
+    if (customerBackendConfig.isConfigured && accessToken) {
+      try {
+        await customerSafetyService.deleteTrustedContact(id);
+      } catch {
+        // Ignore transient network failures after optimistic UI removal.
+      }
+    }
   };
 
-  const submitIssueReport: AppStateValue['submitIssueReport'] = ({
+  const triggerEmergencySos: AppStateValue['triggerEmergencySos'] = async (
+    payload
+  ) => {
+    if (customerBackendConfig.isConfigured) {
+      try {
+        const res = await customerSafetyService.triggerSos(payload ?? {});
+        return {
+          ok: true,
+          emergencyDialNumber: res.emergencyDialNumber,
+          notifiedCount: res.notifiedCount,
+        };
+      } catch {
+        return { ok: false, emergencyDialNumber: '112', notifiedCount: 0 };
+      }
+    }
+    return { ok: false, emergencyDialNumber: '112', notifiedCount: 0 };
+  };
+
+  const shareRideLink: AppStateValue['shareRideLink'] = async (rideId) => {
+    if (!customerBackendConfig.isConfigured || !accessToken) {
+      return {
+        ok: false,
+        error: 'Live ride sharing link requires an active signed-in session.',
+      };
+    }
+    try {
+      const res = await customerSafetyService.shareRide(rideId);
+      return { ok: true, fullUrl: res.fullUrl };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to create shareable tracking link right now.',
+      };
+    }
+  };
+
+  const submitIssueReport: AppStateValue['submitIssueReport'] = async ({
     topic,
     description,
     tripId,
   }) => {
+    const cleanDesc = description.trim();
+    if (customerBackendConfig.isConfigured && accessToken) {
+      try {
+        const created = await customerSupportService.createTicket({
+          topic,
+          description: cleanDesc,
+          rideId: tripId,
+        });
+        const ticket: SubmittedIssueTicket = {
+          ticketId: created.ticketCode,
+          topic: created.topic,
+          description: created.description,
+          tripId: created.rideId,
+          createdAtLabel: `Submitted to support desk • ${formatNowTime()}`,
+        };
+        setLastSubmittedTicket(ticket);
+        return ticket;
+      } catch {
+        // Fall back to local ticket reference if request fails.
+      }
+    }
+
     const ticket: SubmittedIssueTicket = {
       ticketId: `UR-${Math.floor(100000 + Math.random() * 900000)}`,
       topic,
-      description: description.trim(),
+      description: cleanDesc,
       tripId,
       createdAtLabel: `Draft saved locally • ${formatNowTime()}`,
     };
@@ -1891,6 +2257,34 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       text: trimmed,
       timestampLabel: time,
     };
+
+    if (customerBackendConfig.isConfigured && accessToken) {
+      setChatMessages((prev) => [...prev, userMsg]);
+      void customerSupportService
+        .sendChatMessage(trimmed)
+        .then((res) => {
+          const replyText =
+            res.botReply?.text || buildAssistantReply(trimmed);
+          const botMsg: ChatMessage = {
+            id: res.botReply?.id ?? `msg-b-${Date.now() + 1}`,
+            sender: 'bot',
+            text: replyText,
+            timestampLabel: formatNowTime(),
+          };
+          setChatMessages((prev) => [...prev, botMsg]);
+        })
+        .catch(() => {
+          const botMsg: ChatMessage = {
+            id: `msg-b-${Date.now() + 1}`,
+            sender: 'bot',
+            text: buildAssistantReply(trimmed),
+            timestampLabel: formatNowTime(),
+          };
+          setChatMessages((prev) => [...prev, botMsg]);
+        });
+      return;
+    }
+
     const botMsg: ChatMessage = {
       id: `msg-b-${Date.now() + 1}`,
       sender: 'bot',
@@ -1947,6 +2341,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         walletBalanceInr,
         walletTransactions,
         paymentMethods,
+        refreshWallet,
+        topUpWallet,
+        addWalletPaymentMethod,
         notifications,
         markNotificationRead,
         markAllNotificationsRead,
@@ -1957,6 +2354,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         trustedContacts,
         addTrustedContact,
         removeTrustedContact,
+        triggerEmergencySos,
+        shareRideLink,
         lastSubmittedTicket,
         submitIssueReport,
         chatMessages,

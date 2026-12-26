@@ -31,7 +31,10 @@ export function EditProfileScreen({ navigation }: Props) {
   const [email, setEmail] = useState(user.email);
   const [dob, setDob] = useState('15 Aug 2000');
   const [genderIndex, setGenderIndex] = useState(0);
-  const [emergencyContact, setEmergencyContact] = useState('+91 91234 56789');
+  const [emergencyContact, setEmergencyContact] = useState(
+    user.emergencyContactPhone || '+91 91234 56789'
+  );
+  const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<{
     fullName?: string | null;
     email?: string | null;
@@ -41,7 +44,8 @@ export function EditProfileScreen({ navigation }: Props) {
     SUPPORTED_LANGUAGES.find((lang) => lang.code === selectedLanguageCode)
       ?.nativeName ?? 'English';
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saving) return;
     const nameError = validateFullName(fullName);
     const emailError = validateEmail(email);
 
@@ -50,12 +54,22 @@ export function EditProfileScreen({ navigation }: Props) {
       return;
     }
 
-    updateUserProfile({
-      fullName: fullName.trim(),
-      email: email.trim(),
-      phone: user.phone,
-    });
-    navigation.goBack();
+    setSaving(true);
+    try {
+      const res = await updateUserProfile({
+        fullName: fullName.trim(),
+        email: email.trim(),
+        phone: user.phone,
+        emergencyContactPhone: emergencyContact.trim() || undefined,
+      });
+      if (!res.ok && res.error) {
+        showMobileAlert('Profile Update', res.error);
+        return;
+      }
+      navigation.goBack();
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -83,7 +97,7 @@ export function EditProfileScreen({ navigation }: Props) {
             onPress={() =>
               showMobileAlert(
                 'Profile Photo',
-                'Photo gallery picker connects in Stage 6 device storage integration.'
+                'Custom avatar image upload requires cloud storage configuration (S3/R2).'
               )
             }
             accessibilityRole="button"
@@ -222,10 +236,13 @@ export function EditProfileScreen({ navigation }: Props) {
         </View>
 
         <Pressable
-          onPress={handleSave}
+          onPress={() => void handleSave()}
+          disabled={saving}
           accessibilityRole="button"
           style={({ pressed }) => [styles.saveBtn, pressed && styles.pressed]}>
-          <Text style={styles.saveBtnText}>Save Changes</Text>
+          <Text style={styles.saveBtnText}>
+            {saving ? 'Saving...' : 'Save Changes'}
+          </Text>
         </Pressable>
       </View>
     </ScreenContainer>

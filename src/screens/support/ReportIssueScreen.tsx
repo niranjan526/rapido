@@ -71,16 +71,24 @@ export function ReportIssueScreen({ navigation, route }: Props) {
   const [selectedId, setSelectedId] = useState<string>('unsafe_driving');
   const [description, setDescription] = useState('');
 
-  const handleSubmit = () => {
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async () => {
+    if (submitting) return;
     const selectedOption =
       INCIDENT_OPTIONS.find((item) => item.id === selectedId) ?? INCIDENT_OPTIONS[0];
-    submitIssueReport({
-      topic: selectedOption.title,
-      description: description.trim() || selectedOption.description,
-      tripId,
-      vehicleId,
-    });
-    navigation.replace('ReportSubmitted');
+    setSubmitting(true);
+    try {
+      await submitIssueReport({
+        topic: selectedOption.title,
+        description: description.trim() || selectedOption.description,
+        tripId,
+        vehicleId,
+      });
+      navigation.replace('ReportSubmitted');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -170,11 +178,14 @@ export function ReportIssueScreen({ navigation, route }: Props) {
 
         <View style={styles.submitSection}>
           <Pressable
-            onPress={handleSubmit}
+            onPress={() => void handleSubmit()}
+            disabled={submitting}
             accessibilityRole="button"
             style={({ pressed }) => [styles.submitBtn, pressed && styles.pressed]}>
             <FigmaIcon name="rep-send" width={19} height={16} />
-            <Text style={styles.submitBtnText}>SUBMIT REPORT</Text>
+            <Text style={styles.submitBtnText}>
+              {submitting ? 'SUBMITTING...' : 'SUBMIT REPORT'}
+            </Text>
           </Pressable>
           <Text style={styles.footerNote}>
             Your report will be reviewed by our safety team.

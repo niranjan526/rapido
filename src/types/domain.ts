@@ -59,6 +59,7 @@ export interface CustomerUser {
   email: string;
   phone: string;
   avatarUri?: string;
+  emergencyContactPhone?: string;
 }
 
 export interface VehicleOption {
