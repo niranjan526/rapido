@@ -1,8 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ImageBackground,
   Pressable,
   StyleSheet,
   Text,
@@ -11,23 +10,29 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
+  GoogleMapView,
   PrimaryButton,
   ScreenContainer,
   SectionCard,
   SelectableChip,
   StatusBadge,
+  showMobileToast,
 } from '@/components';
 import { LIVE_RIDE_ISSUE_CHIPS, VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
+import { useAppState } from '@/hooks/AppStateContext';
+import { useBookingState } from '@/hooks/BookingContext';
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
+import {
+  fetchRouteDirections,
+  type LatLngPoint,
+} from '@/services/googleMapsService';
 import type { RootStackParamList } from '@/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RideInProgress'>;
 
-const MAP_BG = require('../../../assets/images/dashboard-map.png');
-
 /**
- * Live ride / reaching drop screen matching Figma `reaching drop location` (`1469:541`).
+ * Live ride / reaching drop screen with Mappls live tracking.
  */
 export function RideInProgressScreen({ navigation, route }: Props) {
   const { isShortScreen, isTightHeight } = useResponsiveLayout();
@@ -41,36 +46,196 @@ export function RideInProgressScreen({ navigation, route }: Props) {
     routeDistanceKm,
     passCoverage,
   } = route.params;
+  const { trips, syncTripFromBackend } = useAppState();
+  const { pickupLocation, dropLocation, routeMetrics } = useBookingState();
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
+  const [fallbackRouteCoords, setFallbackRouteCoords] = useState<LatLngPoint[]>([]);
+  const autoNavigatedRef = useRef(false);
 
   const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
-  const mapHeight = isTightHeight ? 120 : isShortScreen ? 136 : 155;
+  const activeTrip = trips.find((t) => t.id === tripId);
+  const mapHeight = isTightHeight ? 185 : isShortScreen ? 215 : 245;
+
+  const pickupCoord = useMemo<LatLngPoint>(
+    () => ({
+      latitude:
+        activeTrip?.pickupLocation?.latitude ?? pickupLocation?.latitude ?? 17.4486,
+      longitude:
+        activeTrip?.pickupLocation?.longitude ?? pickupLocation?.longitude ?? 78.3908,
+    }),
+    [
+      activeTrip?.pickupLocation?.latitude,
+      activeTrip?.pickupLocation?.longitude,
+      pickupLocation?.latitude,
+      pickupLocation?.longitude,
+    ]
+  );
+
+  const dropCoord = useMemo<LatLngPoint>(
+    () => ({
+      latitude:
+        activeTrip?.dropLocation?.latitude ?? dropLocation?.latitude ?? 17.4326,
+      longitude:
+        activeTrip?.dropLocation?.longitude ?? dropLocation?.longitude ?? 78.4071,
+    }),
+    [
+      activeTrip?.dropLocation?.latitude,
+      activeTrip?.dropLocation?.longitude,
+      dropLocation?.latitude,
+      dropLocation?.longitude,
+    ]
+  );
+
+  const routeCoordinates =
+    routeMetrics?.polyline && routeMetrics.polyline.length > 1
+      ? routeMetrics.polyline
+      : fallbackRouteCoords;
+
+  useEffect(() => {
+    if (routeMetrics?.polyline && routeMetrics.polyline.length > 1) {
+      return;
+    }
+    let active = true;
+    void fetchRouteDirections(pickupCoord, dropCoord)
+      .then((res) => {
+        if (!active) return;
+        if (res.polyline && res.polyline.length > 1) {
+          setFallbackRouteCoords(res.polyline);
+        }
+      })
+      .catch(() => {
+        // Keep map rendered with markers even if polyline fetch fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, [dropCoord, pickupCoord, routeMetrics?.polyline]);
+
+  useEffect(() => {
+    let active = true;
+    void syncTripFromBackend(tripId);
+    const poll = setInterval(() => {
+      if (active && !autoNavigatedRef.current) {
+        void syncTripFromBackend(tripId);
+      }
+    }, 2500);
+    return () => {
+      active = false;
+      clearInterval(poll);
+    };
+  }, [syncTripFromBackend, tripId]);
+
+  useEffect(() => {
+    if (autoNavigatedRef.current) return;
+    if (
+      activeTrip?.backendStatus === 'completed' ||
+      activeTrip?.status === 'completed'
+    ) {
+      autoNavigatedRef.current = true;
+      navigation.replace('RideCompleted', {
+        tripId,
+        vehicleId,
+        fareInr: activeTrip.fareInr ?? fareInr,
+        pickupAddress,
+        dropAddress,
+        paymentLabel,
+        routeDistanceKm: activeTrip.distanceKm ?? routeDistanceKm,
+        passCoverage,
+      });
+      return;
+    }
+    if (
+      activeTrip?.backendStatus === 'cancelled' ||
+      activeTrip?.status === 'cancelled'
+    ) {
+      autoNavigatedRef.current = true;
+      showMobileToast({
+        title: 'Ride Cancelled',
+        message: 'This ride was cancelled.',
+        tone: 'danger',
+      });
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }],
+      });
+    }
+  }, [
+    activeTrip?.backendStatus,
+    activeTrip?.distanceKm,
+    activeTrip?.fareInr,
+    activeTrip?.status,
+    dropAddress,
+    fareInr,
+    navigation,
+    passCoverage,
+    paymentLabel,
+    pickupAddress,
+    routeDistanceKm,
+    tripId,
+    vehicleId,
+  ]);
+
+  const driverMarker = activeTrip?.driverLocation
+    ? {
+        latitude: activeTrip.driverLocation.latitude,
+        longitude: activeTrip.driverLocation.longitude,
+        title: activeTrip.driverName || 'Captain',
+        variant: 'pickup' as const,
+      }
+    : null;
+  const mapCenter = driverMarker
+    ? { latitude: driverMarker.latitude, longitude: driverMarker.longitude }
+    : pickupCoord;
+  const statusTitle =
+    activeTrip?.backendStatus === 'arrived'
+      ? 'Captain arrived at pickup'
+      : activeTrip?.backendStatus === 'accepted'
+        ? 'Captain is arriving'
+        : 'Heading to drop location';
+  const statusSubtitle =
+    activeTrip?.driverLocation
+      ? 'Live GPS connected'
+      : routeMetrics?.durationMinutes
+        ? `Estimated trip ~${routeMetrics.durationMinutes} mins`
+        : 'Tracking live ride status';
 
   return (
     <ScreenContainer scrollable backgroundColor={COLORS.canvasLight} edges={['bottom']}>
-      <ImageBackground
-        source={MAP_BG}
-        style={[styles.mapBackdrop, { height: mapHeight }]}
-        imageStyle={styles.fullSizeImage}
-        resizeMode="cover"
-      >
-        <SafeAreaView style={styles.topHeader} edges={['top']}>
-          <Pressable
-            onPress={() => navigation.goBack()}
-            style={styles.headerRoundBtn}
-          >
-            <Ionicons name="chevron-down" size={20} color={COLORS.textInk} />
-          </Pressable>
+      <View style={[styles.mapBackdrop, { height: mapHeight }]}>
+        <GoogleMapView
+          center={mapCenter}
+          zoom={14}
+          pickupMarker={pickupCoord}
+          dropMarker={dropCoord}
+          selectedMarker={driverMarker}
+          routeCoordinates={routeCoordinates}
+          interactive
+          showControls={false}
+          style={styles.fullSizeMap}
+        />
+        <SafeAreaView
+          style={styles.topHeaderOverlay}
+          edges={['top']}
+          pointerEvents="box-none"
+        >
+          <View style={styles.topHeader}>
+            <Pressable
+              onPress={() => navigation.goBack()}
+              style={styles.headerRoundBtn}
+            >
+              <Ionicons name="chevron-down" size={20} color={COLORS.textInk} />
+            </Pressable>
 
-          <Pressable
-            onPress={() => navigation.navigate('SafetyCenter')}
-            style={styles.sosBtn}
-          >
-            <Ionicons name="shield-checkmark" size={15} color={COLORS.dangerRed} />
-            <Text style={styles.sosText}>Safety</Text>
-          </Pressable>
+            <Pressable
+              onPress={() => navigation.navigate('SafetyCenter')}
+              style={styles.sosBtn}
+            >
+              <Ionicons name="shield-checkmark" size={15} color={COLORS.dangerRed} />
+              <Text style={styles.sosText}>Safety</Text>
+            </Pressable>
+          </View>
         </SafeAreaView>
-      </ImageBackground>
+      </View>
 
       <View style={styles.content}>
         {/* Arrival Status Card */}
@@ -79,8 +244,8 @@ export function RideInProgressScreen({ navigation, route }: Props) {
             <Ionicons name="navigate" size={20} color={COLORS.brandDarkGoldText} />
           </View>
           <View style={styles.arrivalTextWrap}>
-            <Text style={styles.arrivalTitle}>Reaching drop location</Text>
-            <Text style={styles.arrivalSub}>Arriving in ~4 mins</Text>
+            <Text style={styles.arrivalTitle}>{statusTitle}</Text>
+            <Text style={styles.arrivalSub}>{statusSubtitle}</Text>
           </View>
         </SectionCard>
 
@@ -132,16 +297,24 @@ export function RideInProgressScreen({ navigation, route }: Props) {
         {/* Driver Info */}
         <SectionCard style={styles.driverCard}>
           <View style={styles.driverInfoCol}>
-            <Text style={styles.driverName}>Rajesh Kumar</Text>
+            <Text style={styles.driverName}>
+              {activeTrip?.driverName || 'Assigned Captain'}
+            </Text>
             <View style={styles.driverChips}>
               <View style={styles.plateTag}>
-                <Text style={styles.plateText}>AP 30 UR 4829</Text>
+                <Text style={styles.plateText}>
+                  {activeTrip?.vehiclePlate || 'Plate Pending'}
+                </Text>
               </View>
               <View style={styles.ratingBadge}>
-                <Text style={styles.ratingText}>4.9 ★</Text>
+                <Text style={styles.ratingText}>
+                  {`${(activeTrip?.driverRating ?? 4.9).toFixed(1)} ★`}
+                </Text>
               </View>
             </View>
-            <Text style={styles.vehicleSub}>{vehicle?.name ?? 'Auto'}</Text>
+            <Text style={styles.vehicleSub}>
+              {activeTrip?.vehicleModel || vehicle?.name || 'Ride'}
+            </Text>
           </View>
           <View style={styles.driverAvatar}>
             <Ionicons name="person" size={28} color={COLORS.textSecondary} />
@@ -170,19 +343,8 @@ export function RideInProgressScreen({ navigation, route }: Props) {
         ) : null}
 
         <PrimaryButton
-          label="Complete Ride (Preview)"
-          onPress={() =>
-            navigation.replace('RideCompleted', {
-              tripId,
-              vehicleId,
-              fareInr,
-              pickupAddress,
-              dropAddress,
-              paymentLabel,
-              routeDistanceKm,
-              passCoverage,
-            })
-          }
+          label="Share Live Ride"
+          onPress={() => navigation.navigate('ShareRideDetails', { tripId })}
         />
       </View>
     </ScreenContainer>
@@ -191,12 +353,20 @@ export function RideInProgressScreen({ navigation, route }: Props) {
 
 const styles = StyleSheet.create({
   mapBackdrop: {
-    height: 155,
+    height: 220,
     backgroundColor: '#E5E3DF',
+    position: 'relative',
   },
-  fullSizeImage: {
+  fullSizeMap: {
     width: '100%',
     height: '100%',
+  },
+  topHeaderOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
   },
   topHeader: {
     flexDirection: 'row',

@@ -79,6 +79,7 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
     }
     if (socket.data.driverId) {
       socket.join(`driver:${socket.data.driverId}`);
+      socket.join('captains:online');
     }
     if (socket.data.activeZoneId) {
       socket.join(`hub:${socket.data.activeZoneId}`);
@@ -141,15 +142,29 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
             },
           });
           if (rideId) {
-            emitToRide(rideId, 'ride:driver_location', {
-              rideId,
-              driverId: socket.data.driverId,
-              latitude,
-              longitude,
-              heading: heading ?? null,
-              speedKmh: speedKmh ?? null,
-              recordedAt: now.toISOString(),
+            const ride = await prisma.ride.findUnique({
+              where: { id: rideId },
+              select: { id: true, customerId: true, driverId: true },
             });
+            if (ride && ride.driverId === socket.data.driverId) {
+              const recordedAtIso = now.toISOString();
+              const locPayload = {
+                rideId: ride.id,
+                driverId: socket.data.driverId,
+                latitude,
+                longitude,
+                heading: heading ?? null,
+                speedKmh: speedKmh ?? null,
+                recordedAt: recordedAtIso,
+                recordedAtIso,
+              };
+              emitToRide(ride.id, 'ride:driver_location', locPayload);
+              emitToRide(ride.id, 'trip:driver_location', locPayload);
+              if (ride.customerId) {
+                emitToUser(ride.customerId, 'ride:driver_location', locPayload);
+                emitToUser(ride.customerId, 'trip:driver_location', locPayload);
+              }
+            }
           }
         } catch {
           // Ignore transient socket telemetry write failures
@@ -179,4 +194,8 @@ export function emitToRide(rideId: string, event: string, payload: unknown): voi
 
 export function broadcastToHub(zoneId: string, event: string, payload: unknown): void {
   io?.to(`hub:${zoneId}`).emit(event, payload);
+}
+
+export function broadcastToOnlineCaptains(event: string, payload: unknown): void {
+  io?.to('captains:online').emit(event, payload);
 }

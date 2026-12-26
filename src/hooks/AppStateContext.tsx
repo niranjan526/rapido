@@ -36,11 +36,20 @@ import {
   BackendNotConfiguredError,
   type RideOtpDetails,
   customerBackendConfig,
+  customerRideService,
   distancePassService,
   rideOtpService,
   routePassService,
   setBackendAuthToken,
 } from '@/services/backendContract';
+import {
+  joinRideRoom,
+  leaveRideRoomTracking,
+  setRealtimeAuthToken,
+  subscribeSocketEvent,
+  type RealtimeDriverLocationEvent,
+  type RealtimeRideStatusEvent,
+} from '@/services/realtimeSocket';
 import type {
   ActivePass,
   AppNotification,
@@ -257,7 +266,9 @@ interface AppStateValue {
     journeySlot?: JourneySlot;
     distanceKm?: number;
     passCoverage?: RidePassCoverage;
-  }) => Promise<{ syncedWithBackend: boolean; error?: string }>;
+  }) => Promise<{ syncedWithBackend: boolean; trip?: TripRecord; error?: string }>;
+  syncTripFromBackend: (tripId: string) => Promise<TripRecord | null>;
+  rateBookedRide: (tripId: string, rating: number, feedback?: string) => Promise<void>;
   routePassDailyRides: RoutePassDailyRide[];
   refreshRideOtp: (tripId: string) => Promise<RideOtpDetails>;
   refreshRoutePassRideOtp: (rideInstanceId: string) => Promise<RideOtpDetails>;
@@ -1155,6 +1166,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
       if (customerBackendConfig.isConfigured) {
         try {
+          const payLower = (payload.paymentLabel ?? '').toLowerCase();
+          const paymentMethodId = effectiveCoverage
+            ? 'pass'
+            : payLower.includes('wallet')
+              ? 'wallet'
+              : payLower.includes('upi')
+                ? 'upi'
+                : payLower.includes('card')
+                  ? 'card'
+                  : 'cash';
+
           const response = await distancePassService.bookRideWithDistancePass({
             pickupAddress: payload.pickupAddress,
             dropAddress: payload.dropAddress,
@@ -1165,19 +1187,33 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
             pickupLocation: payload.pickupLocation,
             dropLocation: payload.dropLocation,
             vehicleId: payload.vehicleId,
-            paymentMethodId: effectiveCoverage ? 'pass' : 'cash',
+            paymentMethodId,
             quotedFareInr: payload.fareInr,
             routeDistanceKm: payload.distanceKm,
             passId: effectiveCoverage?.passId,
           });
+          const mergedTrip: TripRecord = {
+            ...response.trip,
+            pickupLocation: payload.pickupLocation ?? response.trip.pickupLocation,
+            dropLocation: payload.dropLocation ?? response.trip.dropLocation,
+            paymentLabel:
+              payload.paymentLabel ??
+              response.trip.paymentLabel ??
+              (effectiveCoverage?.coveredByDistancePass ? 'Distance Pass' : 'Cash'),
+            coveredByDistancePass:
+              Boolean(effectiveCoverage?.coveredByDistancePass) ||
+              response.trip.coveredByDistancePass,
+            passCoverage: effectiveCoverage ?? response.trip.passCoverage,
+          };
           setTrips((prev) => {
             const next = [
-              response.trip,
-              ...prev.filter((item) => item.id !== response.trip.id),
+              mergedTrip,
+              ...prev.filter((item) => item.id !== mergedTrip.id),
             ];
             void persistTrips(next);
             return next;
           });
+          joinRideRoom(mergedTrip.id);
           if (response.updatedPass) {
             const updatedPass = normalizeDistancePass(response.updatedPass);
             setDistancePasses((prev) => {
@@ -1188,7 +1224,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
               return next;
             });
           }
-          return { syncedWithBackend: true };
+          return { syncedWithBackend: true, trip: mergedTrip };
         } catch (error) {
           return {
             syncedWithBackend: false,
@@ -1347,6 +1383,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const cancelBookedRide: AppStateValue['cancelBookedRide'] = useCallback(
     async (tripId, reason = 'Cancelled by customer') => {
       if (customerBackendConfig.isConfigured) {
+        leaveRideRoomTracking(tripId);
         try {
           await distancePassService.cancelRideWithoutDeduction({
             rideId: tripId,
@@ -1428,6 +1465,232 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     },
     [persistTrips, trips]
   );
+
+  const syncTripFromBackend: AppStateValue['syncTripFromBackend'] = useCallback(
+    async (tripId: string) => {
+      if (!customerBackendConfig.isConfigured || !tripId) {
+        return null;
+      }
+      const existing = trips.find((t) => t.id === tripId);
+      try {
+        const fetched = await customerRideService.fetchTripById(tripId, existing);
+        let merged = fetched;
+
+        if (
+          (fetched.backendStatus === 'accepted' ||
+            fetched.backendStatus === 'arrived') &&
+          !fetched.pinCode
+        ) {
+          try {
+            const otpDetails = await rideOtpService.fetchCustomerRideOtp({
+              rideId: tripId,
+              bookingType: fetched.bookingType,
+              passId: fetched.passId,
+              scheduledDateIso: fetched.scheduledDateIso,
+              scheduledTimeLabel: fetched.scheduledTimeLabel,
+              journeySlot: fetched.journeySlot,
+            });
+            merged = {
+              ...fetched,
+              pinCode: otpDetails.otpCode ?? fetched.pinCode,
+              otpStatus: otpDetails.status,
+              otpExpiresAtIso: otpDetails.expiresAtIso ?? fetched.otpExpiresAtIso,
+              otpVerifiedAtIso: otpDetails.verifiedAtIso ?? fetched.otpVerifiedAtIso,
+              otpUnavailableReason:
+                otpDetails.unavailableReason ?? fetched.otpUnavailableReason,
+            };
+          } catch {
+            // Keep fetched trip even if OTP refresh fails transiently.
+          }
+        }
+
+        setTrips((prev) => {
+          const exists = prev.some((item) => item.id === tripId);
+          const next = exists
+            ? prev.map((item) => (item.id === tripId ? { ...item, ...merged } : item))
+            : [merged, ...prev];
+          void persistTrips(next);
+          return next;
+        });
+
+        if (merged.backendStatus === 'completed' || merged.backendStatus === 'cancelled') {
+          leaveRideRoomTracking(tripId);
+        } else {
+          joinRideRoom(tripId);
+        }
+
+        return merged;
+      } catch {
+        return null;
+      }
+    },
+    [persistTrips, trips]
+  );
+
+  const rateBookedRide: AppStateValue['rateBookedRide'] = useCallback(
+    async (tripId: string, rating: number, feedback?: string) => {
+      if (customerBackendConfig.isConfigured && tripId.startsWith('RID-')) {
+        try {
+          await customerRideService.rateTrip(tripId, rating, feedback);
+        } catch {
+          // Non-fatal if rating fails on transient offline state.
+        }
+      }
+      setTrips((prev) => {
+        const next = prev.map((item) =>
+          item.id === tripId
+            ? { ...item, customerRatingSubmitted: rating }
+            : item
+        );
+        void persistTrips(next);
+        return next;
+      });
+    },
+    [persistTrips]
+  );
+
+  useEffect(() => {
+    setRealtimeAuthToken(isAuthenticated ? accessToken : null);
+  }, [accessToken, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !accessToken || appRole !== 'customer') {
+      return;
+    }
+
+    const applyRealtimeStatus = (event: RealtimeRideStatusEvent) => {
+      if (!event?.rideId) return;
+      const nextBackendStatus = event.status;
+      const nextStatus: TripRecord['status'] =
+        nextBackendStatus === 'completed'
+          ? 'completed'
+          : nextBackendStatus === 'cancelled'
+            ? 'cancelled'
+            : nextBackendStatus === 'requested' || nextBackendStatus === 'searching'
+              ? 'pending'
+              : 'upcoming';
+
+      setTrips((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          if (item.id !== event.rideId) return item;
+          changed = true;
+          const clearOtp =
+            nextBackendStatus === 'in_progress' ||
+            nextBackendStatus === 'completed' ||
+            nextBackendStatus === 'cancelled';
+          return {
+            ...item,
+            status: nextStatus,
+            backendStatus: nextBackendStatus,
+            assignedRiderId: event.driverId ?? item.assignedRiderId,
+            driverName: event.captainName ?? item.driverName,
+            driverRating:
+              event.captainRating !== undefined ? event.captainRating : item.driverRating,
+            driverTotalTrips:
+              event.driverTotalTrips !== undefined
+                ? event.driverTotalTrips
+                : item.driverTotalTrips,
+            vehicleModel:
+              event.vehicleModelLabel !== undefined && event.vehicleModelLabel !== null
+                ? event.vehicleModelLabel
+                : item.vehicleModel,
+            vehiclePlate:
+              event.vehiclePlateNumber !== undefined && event.vehiclePlateNumber !== null
+                ? event.vehiclePlateNumber
+                : item.vehiclePlate,
+            driverLocation:
+              typeof event.driverLat === 'number' && typeof event.driverLng === 'number'
+                ? { latitude: event.driverLat, longitude: event.driverLng }
+                : item.driverLocation,
+            ...(clearOtp
+              ? {
+                  pinCode: undefined,
+                  otpStatus:
+                    nextBackendStatus === 'cancelled'
+                      ? ('cancelled' as const)
+                      : ('verified' as const),
+                }
+              : {}),
+          };
+        });
+        if (changed) {
+          void persistTrips(next);
+        }
+        return changed ? next : prev;
+      });
+    };
+
+    const applyDriverLocation = (event: RealtimeDriverLocationEvent) => {
+      if (!event?.rideId) return;
+      if (typeof event.latitude !== 'number' || typeof event.longitude !== 'number') {
+        return;
+      }
+      setTrips((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          if (item.id !== event.rideId) return item;
+          changed = true;
+          return {
+            ...item,
+            driverLocation: {
+              latitude: event.latitude,
+              longitude: event.longitude,
+              heading: event.heading ?? null,
+              recordedAtIso: event.recordedAtIso ?? event.recordedAt,
+            },
+          };
+        });
+        return changed ? next : prev;
+      });
+    };
+
+    const offStatus = subscribeSocketEvent<RealtimeRideStatusEvent>(
+      'ride:status',
+      applyRealtimeStatus
+    );
+    const offAccepted = subscribeSocketEvent<RealtimeRideStatusEvent>(
+      'ride:accepted',
+      (payload) =>
+        applyRealtimeStatus({
+          ...payload,
+          status: payload.status ?? 'accepted',
+        })
+    );
+    const offArrived = subscribeSocketEvent<RealtimeRideStatusEvent>(
+      'ride:arrived',
+      (payload) =>
+        applyRealtimeStatus({
+          ...payload,
+          status: 'arrived',
+        })
+    );
+    const offStarted = subscribeSocketEvent<RealtimeRideStatusEvent>(
+      'ride:started',
+      (payload) =>
+        applyRealtimeStatus({
+          ...payload,
+          status: 'in_progress',
+        })
+    );
+    const offLoc1 = subscribeSocketEvent<RealtimeDriverLocationEvent>(
+      'ride:driver_location',
+      applyDriverLocation
+    );
+    const offLoc2 = subscribeSocketEvent<RealtimeDriverLocationEvent>(
+      'trip:driver_location',
+      applyDriverLocation
+    );
+
+    return () => {
+      offStatus();
+      offAccepted();
+      offArrived();
+      offStarted();
+      offLoc1();
+      offLoc2();
+    };
+  }, [accessToken, appRole, isAuthenticated, persistTrips]);
 
   const refreshRoutePassRideOtp: AppStateValue['refreshRoutePassRideOtp'] =
     useCallback(
@@ -1672,6 +1935,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         refreshDistancePasses,
         purchaseDistancePass,
         registerBookedRide,
+        syncTripFromBackend,
+        rateBookedRide,
         completeBookedRide,
         cancelBookedRide,
         refreshRideOtp,

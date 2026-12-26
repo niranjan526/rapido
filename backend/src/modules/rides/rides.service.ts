@@ -5,7 +5,13 @@ import {
   type VehicleCategory,
 } from '../../config/catalog.js';
 import { getPrisma } from '../../db/prisma.js';
-import { broadcastToHub, emitToDriver, emitToRide, emitToUser } from '../../realtime/socket.js';
+import {
+  broadcastToHub,
+  broadcastToOnlineCaptains,
+  emitToDriver,
+  emitToRide,
+  emitToUser,
+} from '../../realtime/socket.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
 import { d, moneyNumber } from '../../utils/decimal.js';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
@@ -372,15 +378,26 @@ export async function bookRide(
     journeySlot: 'single',
   });
 
-  broadcastToHub('zone-1', 'ride:new_request', {
+  const newRequestPayload = {
     rideId: ride.id,
     orderCode: ride.orderCode,
     vehicleCategory: ride.vehicleCategory,
+    vehicleLabel: ride.vehicleLabel,
     pickupAddress: ride.pickupAddress,
     dropAddress: ride.dropAddress,
+    pickupLat: ride.pickupLat,
+    pickupLng: ride.pickupLng,
+    dropLat: ride.dropLat,
+    dropLng: ride.dropLng,
+    paymentMethodType: ride.paymentMethodType,
     estimatedDistanceKm: Number(ride.estimatedDistanceKm),
+    estimatedDurationMins: ride.estimatedDurationMins,
     estimatedFareInr: moneyNumber(ride.estimatedFareInr),
-  });
+    requestExpiresAtIso: ride.requestExpiresAt?.toISOString() ?? null,
+    createdAtIso: ride.createdAt.toISOString(),
+  };
+  broadcastToHub('zone-1', 'ride:new_request', newRequestPayload);
+  broadcastToOnlineCaptains('ride:new_request', newRequestPayload);
 
   const ridePayload = {
     ...ride,
@@ -447,6 +464,7 @@ export async function getTripById(customerId: string, rideId: string) {
           currentLng: true,
           lastLocationAt: true,
           ratingAvg: true,
+          totalTrips: true,
         },
       },
     },
@@ -935,7 +953,20 @@ export async function cancelRideWithoutDeduction(rideId: string, reason: string)
   });
 
   await rideOtpService.invalidateRideOtpsForRide(ride.id);
-  emitToRide(ride.id, 'ride:status', { rideId: ride.id, status: 'cancelled', reason });
+  const cancelPayload = {
+    rideId: ride.id,
+    status: 'cancelled',
+    cancelledBy: 'customer',
+    reason,
+  };
+  emitToRide(ride.id, 'ride:status', cancelPayload);
+  broadcastToOnlineCaptains('ride:cancelled', cancelPayload);
+  if (ride.driverId) {
+    emitToDriver(ride.driverId, 'ride:status', cancelPayload);
+  }
+  if (ride.customerId) {
+    emitToUser(ride.customerId, 'ride:status', cancelPayload);
+  }
 
   return {
     cancelled: true,

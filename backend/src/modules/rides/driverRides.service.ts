@@ -1,6 +1,11 @@
 import { env } from '../../config/env.js';
 import { getPrisma } from '../../db/prisma.js';
-import { emitToDriver, emitToRide, emitToUser } from '../../realtime/socket.js';
+import {
+  broadcastToOnlineCaptains,
+  emitToDriver,
+  emitToRide,
+  emitToUser,
+} from '../../realtime/socket.js';
 import { decryptOtpCode, generatePrefixedId, sha256 } from '../../utils/crypto.js';
 import { d, moneyNumber } from '../../utils/decimal.js';
 import {
@@ -49,7 +54,10 @@ export const driverRidesService = {
             driverId: driver.id,
             status: { in: ['accepted', 'arrived', 'in_progress'] },
           },
-          include: { fareBreakdown: true },
+          include: {
+            fareBreakdown: true,
+            customer: { select: { id: true, fullName: true, phone: true, ratingAvg: true } },
+          },
         }),
         this.getEligibleRideRequests(userId),
         prisma.pass.count({
@@ -116,6 +124,9 @@ export const driverRidesService = {
         id: rejectedIds.length > 0 ? { notIn: rejectedIds } : undefined,
         OR: [{ requestExpiresAt: null }, { requestExpiresAt: { gt: now } }],
       },
+      include: {
+        customer: { select: { id: true, fullName: true, phone: true, ratingAvg: true } },
+      },
       orderBy: { createdAt: 'desc' },
       take: 25,
     });
@@ -165,7 +176,11 @@ export const driverRidesService = {
       prisma.ride.count({ where }),
       prisma.ride.findMany({
         where,
-        include: { fareBreakdown: true, earnings: true },
+        include: {
+          fareBreakdown: true,
+          earnings: true,
+          customer: { select: { id: true, fullName: true, phone: true, ratingAvg: true } },
+        },
         orderBy: { createdAt: 'desc' },
         skip: pagination.skip,
         take: pagination.limit,
@@ -324,14 +339,27 @@ export const driverRidesService = {
       }
     }
 
-    emitToRide(ride.id, 'ride:status', { rideId: ride.id, status: 'accepted', driverId: driver.id });
+    const acceptedPayload = {
+      rideId: ride.id,
+      status: 'accepted',
+      driverId: driver.id,
+      captainCode: driver.captainCode,
+      captainName: driver.user.fullName,
+      captainRating: Number(driver.ratingAvg),
+      driverTotalTrips: driver.totalTrips,
+      driverLat: driver.currentLat ?? null,
+      driverLng: driver.currentLng ?? null,
+      vehicleModelLabel: primaryVehicle
+        ? `${primaryVehicle.brand} ${primaryVehicle.model}`
+        : null,
+      vehiclePlateNumber: primaryVehicle?.registrationNumber ?? null,
+    };
+    emitToRide(ride.id, 'ride:status', acceptedPayload);
     if (ride.customerId) {
-      emitToUser(ride.customerId, 'ride:accepted', {
-        rideId: ride.id,
-        captainName: driver.user.fullName,
-        vehiclePlateNumber: primaryVehicle?.registrationNumber ?? null,
-      });
+      emitToUser(ride.customerId, 'ride:status', acceptedPayload);
+      emitToUser(ride.customerId, 'ride:accepted', acceptedPayload);
     }
+    broadcastToOnlineCaptains('ride:claimed', { rideId: ride.id, driverId: driver.id });
 
     return {
       ...updated,
@@ -392,9 +420,15 @@ export const driverRidesService = {
       return u;
     });
 
-    emitToRide(ride.id, 'ride:status', { rideId: ride.id, status: 'arrived' });
+    const arrivedPayload = {
+      rideId: ride.id,
+      status: 'arrived',
+      arrivedAtIso: updated.arrivedAt?.toISOString() ?? new Date().toISOString(),
+    };
+    emitToRide(ride.id, 'ride:status', arrivedPayload);
     if (ride.customerId) {
-      emitToUser(ride.customerId, 'ride:arrived', { rideId: ride.id });
+      emitToUser(ride.customerId, 'ride:status', arrivedPayload);
+      emitToUser(ride.customerId, 'ride:arrived', arrivedPayload);
     }
     return updated;
   },
@@ -524,9 +558,15 @@ export const driverRidesService = {
       return r;
     });
 
-    emitToRide(ride.id, 'ride:status', { rideId: ride.id, status: 'in_progress' });
+    const startedPayload = {
+      rideId: ride.id,
+      status: 'in_progress',
+      startedAtIso: updatedRide.startedAt?.toISOString() ?? new Date().toISOString(),
+    };
+    emitToRide(ride.id, 'ride:status', startedPayload);
     if (ride.customerId) {
-      emitToUser(ride.customerId, 'ride:started', { rideId: ride.id });
+      emitToUser(ride.customerId, 'ride:status', startedPayload);
+      emitToUser(ride.customerId, 'ride:started', startedPayload);
     }
 
     return {
@@ -800,7 +840,17 @@ export const driverRidesService = {
     });
 
     await rideOtpService.invalidateRideOtpsForRide(ride.id);
-    emitToRide(ride.id, 'ride:status', { rideId: ride.id, status: 'cancelled' });
+    const cancelPayload = {
+      rideId: ride.id,
+      status: 'cancelled',
+      cancelledBy: input.cancelledBy,
+      reason: input.reason,
+    };
+    emitToRide(ride.id, 'ride:status', cancelPayload);
+    if (ride.customerId) {
+      emitToUser(ride.customerId, 'ride:status', cancelPayload);
+    }
+    broadcastToOnlineCaptains('ride:cancelled', cancelPayload);
 
     return {
       cancelled: true,
