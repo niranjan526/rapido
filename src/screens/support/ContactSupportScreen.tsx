@@ -16,14 +16,22 @@ export function ContactSupportScreen({ navigation }: Props) {
   const { submitIssueReport } = useAppState();
   const [message, setMessage] = useState('');
 
-  const handleAction = () => {
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleAction = async () => {
+    if (submitting) return;
     if (message.trim().length > 0) {
-      submitIssueReport({
-        topic: 'Support Request',
-        description: message.trim(),
-      });
-      setMessage('');
-      navigation.navigate('ReportSubmitted');
+      setSubmitting(true);
+      try {
+        await submitIssueReport({
+          topic: 'Support Request',
+          description: message.trim(),
+        });
+        setMessage('');
+        navigation.navigate('ReportSubmitted');
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
     navigation.navigate('ChatbotSupport');
@@ -111,10 +119,13 @@ export function ContactSupportScreen({ navigation }: Props) {
 
         <View style={styles.ctaWrap}>
           <Pressable
-            onPress={handleAction}
+            onPress={() => void handleAction()}
+            disabled={submitting}
             accessibilityRole="button"
             style={({ pressed }) => [styles.ctaBtn, pressed && styles.pressed]}>
-            <Text style={styles.ctaText}>select your Request</Text>
+            <Text style={styles.ctaText}>
+              {submitting ? 'Submitting...' : 'select your Request'}
+            </Text>
           </Pressable>
           <Text style={styles.bottomMsg}>
             {"We're here to help. Our support team will review your request and get back to you."}

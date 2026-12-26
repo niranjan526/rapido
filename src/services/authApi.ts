@@ -17,6 +17,7 @@ export interface AuthUserDto {
   isEmailVerified?: boolean;
   avatarUrl?: string | null;
   emergencyContact?: string | null;
+  emergencyContactPhone?: string | null;
   rating?: number;
   totalRides?: number;
   passwordConfigured?: boolean;
@@ -136,7 +137,7 @@ async function requestJson<T>(
   url: string,
   options: RequestInit & { timeoutMs?: number } = {}
 ): Promise<T> {
-  const { timeoutMs = 12000, headers, ...rest } = options;
+  const { timeoutMs = 60000, headers, ...rest } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 

@@ -123,11 +123,7 @@ export function RidePaymentSelectionScreen({ navigation, route }: Props) {
         </View>
 
         <Pressable
-          onPress={() =>
-            setNotice(
-              'Adding new cards/UPI IDs will be enabled with Stage 6 payment gateway integration.'
-            )
-          }
+          onPress={() => navigation.navigate('MainTabs', { screen: 'WalletTab' })}
           style={styles.addMethodBtn}
         >
           <Ionicons name="add" size={18} color={COLORS.textPrimary} />

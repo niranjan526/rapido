@@ -2,10 +2,16 @@ import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { FigmaIcon, PrimaryButton, ScreenContainer, TextField } from '@/components';
+import {
+  BottomSheetModal,
+  FigmaIcon,
+  PrimaryButton,
+  ScreenContainer,
+  TextField,
+} from '@/components';
 import type { FigmaIconName } from '@/constants/figmaIcons';
 import { COLORS, FONT_FAMILIES, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
@@ -33,19 +39,40 @@ const ICON_BY_TYPE: Record<PaymentMethodType, FigmaIconName> = {
  */
 export function WalletScreen({ navigation }: Props) {
   const { horizontalPadding } = useResponsiveLayout();
-  const { walletBalanceInr, walletTransactions, paymentMethods } = useAppState();
+  const {
+    walletBalanceInr,
+    walletTransactions,
+    paymentMethods,
+    refreshWallet,
+    topUpWallet,
+    addWalletPaymentMethod,
+  } = useAppState();
 
   const savedMethods = paymentMethods.filter(
     (m) => m.type === 'card' || m.type === 'upi'
   );
+  const activeMethodPool = savedMethods.length > 0 ? savedMethods : paymentMethods;
   const [selectedMethodId, setSelectedMethodId] = useState(
-    savedMethods[0]?.id ?? paymentMethods[0].id
+    activeMethodPool[0]?.id ?? ''
   );
+  const effectiveSelectedMethodId = activeMethodPool.some(
+    (m) => m.id === selectedMethodId
+  )
+    ? selectedMethodId
+    : (activeMethodPool[0]?.id ?? '');
   const [selectedQuickAmount, setSelectedQuickAmount] = useState<number | 'custom'>(500);
   const [showTopUpPanel, setShowTopUpPanel] = useState(false);
   const [customAmount, setCustomAmount] = useState('500');
   const [amountError, setAmountError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [isToppingUp, setIsToppingUp] = useState(false);
+  const [addMethodOpen, setAddMethodOpen] = useState(false);
+  const [newMethodLabel, setNewMethodLabel] = useState('');
+  const [newMethodType, setNewMethodType] = useState<'upi' | 'card'>('upi');
+
+  useEffect(() => {
+    void refreshWallet();
+  }, [refreshWallet]);
 
   const handleQuickSelect = (val: number | 'custom') => {
     setSelectedQuickAmount(val);
@@ -58,7 +85,8 @@ export function WalletScreen({ navigation }: Props) {
     }
   };
 
-  const handleAddMoneyPress = () => {
+  const handleAddMoneyPress = async () => {
+    if (isToppingUp) return;
     const parsed = Number(customAmount.replace(/[^\d.]/g, ''));
     if (!Number.isFinite(parsed) || parsed < 50 || parsed > 10000) {
       setShowTopUpPanel(true);
@@ -68,11 +96,52 @@ export function WalletScreen({ navigation }: Props) {
     setAmountError(null);
     if (!backendConfig.isConfigured) {
       setNotice(
-        `Top-up of ₹${parsed.toFixed(0)} requires Stage 6 payment gateway configuration. Balance remains ₹${walletBalanceInr.toFixed(2)}.`
+        `Top-up of ₹${parsed.toFixed(0)} requires backend configuration. Balance remains ₹${walletBalanceInr.toFixed(2)}.`
       );
       return;
     }
-    setNotice(null);
+    setIsToppingUp(true);
+    const chosenMethod = activeMethodPool.find(
+      (m) => m.id === effectiveSelectedMethodId
+    );
+    try {
+      const res = await topUpWallet({
+        amountInr: parsed,
+        paymentMethodId: chosenMethod?.id,
+        paymentMethod: chosenMethod?.label ?? 'UPI',
+      });
+      if (!res.ok) {
+        setNotice(res.error ?? 'Could not complete wallet top-up.');
+        return;
+      }
+      setShowTopUpPanel(false);
+      setNotice(
+        `₹${parsed.toLocaleString('en-IN')} added via ${chosenMethod?.label ?? 'UPI'}. New balance: ₹${(res.balanceInr ?? walletBalanceInr).toFixed(2)}.`
+      );
+    } finally {
+      setIsToppingUp(false);
+    }
+  };
+
+  const handleSavePaymentMethod = async () => {
+    const clean = newMethodLabel.trim();
+    if (clean.length < 3) {
+      return;
+    }
+    const res = await addWalletPaymentMethod({
+      methodType: newMethodType,
+      label: clean,
+      subtitle: newMethodType === 'upi' ? 'Verified UPI ID' : 'Saved Card',
+      isDefault: false,
+    });
+    if (res.ok && res.method) {
+      setSelectedMethodId(res.method.id);
+      setNewMethodLabel('');
+      setAddMethodOpen(false);
+      setNotice(`${res.method.label} added to your payment methods.`);
+    } else if (res.error) {
+      setNotice(res.error);
+    }
   };
 
   return (
@@ -109,18 +178,21 @@ export function WalletScreen({ navigation }: Props) {
 
           <View style={styles.cardActionsRow}>
             <Pressable
-              onPress={handleAddMoneyPress}
+              onPress={() => void handleAddMoneyPress()}
+              disabled={isToppingUp}
               accessibilityRole="button"
               style={({ pressed }) => [styles.addMoneyBtn, pressed && styles.pressed]}
             >
               <FigmaIcon name="wallet-plus" width={12} height={12} />
-              <Text style={styles.addMoneyText}>Add Money</Text>
+              <Text style={styles.addMoneyText}>
+                {isToppingUp ? 'Adding...' : 'Add Money'}
+              </Text>
             </Pressable>
 
             <Pressable
               onPress={() =>
                 setNotice(
-                  'QR wallet top-up scanner activates once Stage 6 payment SDK is configured.'
+                  'Select a quick amount pill or tap Add Money to credit your Ultra Rapido wallet.'
                 )
               }
               accessibilityLabel="Scan QR code"
@@ -183,7 +255,11 @@ export function WalletScreen({ navigation }: Props) {
               error={amountError}
               placeholder="Enter ₹50 – ₹10,000"
             />
-            <PrimaryButton label="Proceed to Add Money" onPress={handleAddMoneyPress} />
+            <PrimaryButton
+              label={isToppingUp ? 'Adding Money...' : 'Proceed to Add Money'}
+              loading={isToppingUp}
+              onPress={() => void handleAddMoneyPress()}
+            />
           </View>
         ) : null}
 
@@ -199,9 +275,7 @@ export function WalletScreen({ navigation }: Props) {
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionHeading}>Payment Methods</Text>
             <Pressable
-              onPress={() =>
-                setNotice('Adding saved cards/UPI syncs with Stage 6 payment setup.')
-              }
+              onPress={() => setAddMethodOpen(true)}
               hitSlop={8}
             >
               <Ionicons name="add" size={20} color="#755B00" />
@@ -209,8 +283,8 @@ export function WalletScreen({ navigation }: Props) {
           </View>
 
           <View style={styles.methodsStack}>
-            {savedMethods.map((method) => {
-              const selected = selectedMethodId === method.id;
+            {activeMethodPool.map((method) => {
+              const selected = effectiveSelectedMethodId === method.id;
               return (
                 <Pressable
                   key={method.id}
@@ -283,6 +357,48 @@ export function WalletScreen({ navigation }: Props) {
           </View>
         </View>
       </View>
+
+      <BottomSheetModal
+        visible={addMethodOpen}
+        onClose={() => setAddMethodOpen(false)}
+        title="Add Payment Method"
+      >
+        <View style={{ gap: 12 }}>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {(['upi', 'card'] as const).map((kind) => (
+              <Pressable
+                key={kind}
+                onPress={() => setNewMethodType(kind)}
+                style={[
+                  styles.quickPill,
+                  newMethodType === kind && styles.quickPillActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.quickPillText,
+                    newMethodType === kind && styles.quickPillTextActive,
+                  ]}
+                >
+                  {kind === 'upi' ? 'UPI ID' : 'Card'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <TextField
+            label={newMethodType === 'upi' ? 'UPI Handle' : 'Card Label'}
+            placeholder={
+              newMethodType === 'upi' ? 'name@okaxis' : 'HDFC Visa •••• 4242'
+            }
+            value={newMethodLabel}
+            onChangeText={setNewMethodLabel}
+          />
+          <PrimaryButton
+            label="Save Method"
+            onPress={() => void handleSavePaymentMethod()}
+          />
+        </View>
+      </BottomSheetModal>
     </ScreenContainer>
   );
 }

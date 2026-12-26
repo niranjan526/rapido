@@ -9,7 +9,7 @@ import {
   ScreenContainer,
 } from '@/components';
 import { COLORS, FONT_FAMILIES } from '@/constants/theme';
-import { backendConfig } from '@/services/backendContract';
+import { useAppState } from '@/hooks/AppStateContext';
 import type { RootStackParamList } from '@/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'EmergencyAlert'>;
@@ -18,8 +18,11 @@ type Props = NativeStackScreenProps<RootStackParamList, 'EmergencyAlert'>;
  * Emergency Help screen matching Figma Prototype node `1738:2446`.
  */
 export function EmergencyAlertScreen({ navigation }: Props) {
+  const { triggerEmergencySos, trips } = useAppState();
   const [confirmSosVisible, setConfirmSosVisible] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const activeTrip =
+    trips.find((t) => t.status === 'upcoming' || t.status === 'pending') ?? trips[0];
 
   return (
     <ScreenContainer scrollable backgroundColor="#FCF9F8" edges={['top', 'bottom']}>
@@ -95,20 +98,30 @@ export function EmergencyAlertScreen({ navigation }: Props) {
         title="Confirm Emergency Help">
         <View style={styles.modalBody}>
           <Text style={styles.modalText}>
-            Confirming opens your device dialer for 112 emergency services or logs the alert check. No silent SMS or automated dispatch is sent without Stage 6 backend integration.
+            Confirming records an urgent SOS alert with our safety team, notifies your trusted contacts, and opens your 112 emergency dialer.
           </Text>
           <PrimaryButton
             label="Open 112 Dialer"
             variant="danger"
             onPress={() => {
               setConfirmSosVisible(false);
-              if (backendConfig.isConfigured) {
-                setStatusNotice('Live SOS telemetry dispatch recorded.');
-              } else {
-                setStatusNotice(
-                  'Opening device dialer for 112. Live GPS dispatch requires Stage 6 backend services.'
-                );
-              }
+              void triggerEmergencySos({
+                rideId: activeTrip?.id?.startsWith('RID-')
+                  ? activeTrip.id
+                  : undefined,
+                locationLabel:
+                  activeTrip?.pickupAddress || 'Live Trip Location',
+              }).then((res) => {
+                if (res.ok) {
+                  setStatusNotice(
+                    `Live SOS alert recorded. Safety team and ${res.notifiedCount} trusted contact(s) notified.`
+                  );
+                } else {
+                  setStatusNotice(
+                    'Opening device dialer for 112 emergency services.'
+                  );
+                }
+              });
               void Linking.openURL('tel:112').catch(() => {});
             }}
           />

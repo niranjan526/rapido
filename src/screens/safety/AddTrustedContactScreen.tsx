@@ -2,7 +2,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { FigmaIcon, ScreenContainer } from '@/components';
+import { FigmaIcon, ScreenContainer, showMobileAlert } from '@/components';
 import { COLORS, FONT_FAMILIES } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
 import type { RootStackParamList } from '@/types';
@@ -27,7 +27,10 @@ export function AddTrustedContactScreen({ navigation }: Props) {
     phone?: string | null;
   }>({});
 
-  const handleAdd = () => {
+  const [saving, setSaving] = useState(false);
+
+  const handleAdd = async () => {
+    if (saving) return;
     const formattedPhone =
       phone.trim().startsWith('+') ? phone.trim() : `+91 ${phone.trim()}`;
     const nameError = validateFullName(name);
@@ -38,12 +41,21 @@ export function AddTrustedContactScreen({ navigation }: Props) {
       return;
     }
 
-    addTrustedContact({
-      name: name.trim(),
-      phone: formattedPhone,
-      relationship: relationship ?? 'Family',
-    });
-    navigation.goBack();
+    setSaving(true);
+    try {
+      const res = await addTrustedContact({
+        name: name.trim(),
+        phone: formattedPhone,
+        relationship: relationship ?? 'Family',
+      });
+      if (!res.ok && res.error) {
+        showMobileAlert('Could Not Add Contact', res.error);
+        return;
+      }
+      navigation.goBack();
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -170,10 +182,13 @@ export function AddTrustedContactScreen({ navigation }: Props) {
           </Text>
         </View>
         <Pressable
-          onPress={handleAdd}
+          onPress={() => void handleAdd()}
+          disabled={saving}
           accessibilityRole="button"
           style={({ pressed }) => [styles.submitBtn, pressed && styles.pressed]}>
-          <Text style={styles.submitBtnText}>ADD CONTACT</Text>
+          <Text style={styles.submitBtnText}>
+            {saving ? 'SAVING...' : 'ADD CONTACT'}
+          </Text>
         </Pressable>
       </View>
     </ScreenContainer>
