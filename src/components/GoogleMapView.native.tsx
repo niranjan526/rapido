@@ -9,7 +9,11 @@ import {
 } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 
-import { hasGoogleMapsApiKey } from '@/config/api';
+import {
+  GOOGLE_MAPS_API_KEY,
+  hasGoogleMapsApiKey,
+  hasMapplsApiKey,
+} from '@/config/api';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { SHADOWS } from '@/styles/shadows';
 import type { GoogleMapViewProps } from './GoogleMapView.types';
@@ -78,19 +82,22 @@ export function GoogleMapView({
         <View style={styles.errorIconCircle}>
           <Ionicons name="map-outline" size={24} color={COLORS.brandGoldText} />
         </View>
-        <Text style={styles.errorTitle}>Google Maps Unavailable</Text>
+        <Text style={styles.errorTitle}>Maps Unavailable</Text>
         <Text style={styles.errorMessage}>
-          Set EXPO_PUBLIC_GOOGLE_MAPS_API_KEY in .env to enable Google Maps, search autocomplete, geocoding, and route directions.
+          Set EXPO_PUBLIC_MAPPLS_API_KEY or EXPO_PUBLIC_GOOGLE_MAPS_API_KEY in .env to enable maps, search autocomplete, geocoding, and route directions.
         </Text>
       </View>
     );
   }
 
+  const useGoogleNativeProvider =
+    Boolean(GOOGLE_MAPS_API_KEY) || !hasMapplsApiKey();
+
   return (
     <View style={[styles.container, style]}>
       <MapView
         ref={mapRef}
-        provider={PROVIDER_GOOGLE}
+        provider={useGoogleNativeProvider ? PROVIDER_GOOGLE : undefined}
         style={StyleSheet.absoluteFill}
         initialRegion={{
           latitude: center.latitude,

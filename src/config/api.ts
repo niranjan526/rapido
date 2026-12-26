@@ -101,6 +101,17 @@ export const ALLOW_DEV_OAUTH_FALLBACK =
     isLocalTarget);
 
 /**
+ * Mappls World Platform publishable key (`mpk_...`) injected via Expo public env vars.
+ */
+export const MAPPLS_API_KEY = (
+  process.env.EXPO_PUBLIC_MAPPLS_API_KEY || ''
+).trim();
+
+export function hasMapplsApiKey(): boolean {
+  return Boolean(MAPPLS_API_KEY);
+}
+
+/**
  * Google Maps Platform browser/SDK key injected via Expo public env vars.
  * Never hardcode an API key in source; keep server-only secrets outside EXPO_PUBLIC_.
  */
@@ -108,6 +119,9 @@ export const GOOGLE_MAPS_API_KEY = (
   process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || ''
 ).trim();
 
+/**
+ * Returns true when either Mappls (preferred when configured) or Google Maps is configured.
+ */
 export function hasGoogleMapsApiKey(): boolean {
-  return Boolean(GOOGLE_MAPS_API_KEY);
+  return Boolean(MAPPLS_API_KEY || GOOGLE_MAPS_API_KEY);
 }

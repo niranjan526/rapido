@@ -1,14 +1,29 @@
 import * as Location from 'expo-location';
 import { Platform } from 'react-native';
 
-import { GOOGLE_MAPS_API_KEY, hasGoogleMapsApiKey } from '@/config/api';
+import {
+  GOOGLE_MAPS_API_KEY,
+  hasGoogleMapsApiKey,
+  hasMapplsApiKey,
+  MAPPLS_API_KEY,
+} from '@/config/api';
 import type { LocationSelectionType, SelectedLocationData } from '@/types';
+
+const MAPPLS_API_BASE = 'https://api.mappls.world/v1';
+const MAPPLS_GL_CSS_URLS = [
+  'https://cdn.jsdelivr.net/npm/@mapplsworld/maps-gl@1.8.0/dist/mappls-maps-gl.css',
+  'https://unpkg.com/@mapplsworld/maps-gl@1.8.0/dist/mappls-maps-gl.css',
+];
+const MAPPLS_GL_SCRIPT_URLS = [
+  'https://cdn.jsdelivr.net/npm/@mapplsworld/maps-gl@1.8.0/dist/mappls-maps-gl.umd.js',
+  'https://unpkg.com/@mapplsworld/maps-gl@1.8.0/dist/mappls-maps-gl.umd.js',
+];
 
 export class GoogleMapsConfigError extends Error {
   constructor(message?: string) {
     super(
       message ??
-        'Google Maps API key is not configured. Set EXPO_PUBLIC_GOOGLE_MAPS_API_KEY in .env to enable interactive maps, place search, geocoding, and route directions.'
+        'Maps API key is not configured. Set EXPO_PUBLIC_MAPPLS_API_KEY (or EXPO_PUBLIC_GOOGLE_MAPS_API_KEY) in .env to enable interactive maps, place search, geocoding, and route directions.'
     );
     this.name = 'GoogleMapsConfigError';
   }
@@ -103,19 +118,254 @@ interface GoogleMapsGlobal {
   };
 }
 
+export interface MapplsGlGlobal {
+  MapplsMap: new (
+    container: string | HTMLElement,
+    options: Record<string, unknown>
+  ) => {
+    ready: () => Promise<void>;
+    destroy: () => void;
+    resize: () => void;
+    easeTo: (o: Record<string, unknown>) => void;
+    jumpTo: (o: Record<string, unknown>) => void;
+    fitBounds: (
+      target: { lat: number; lng: number }[] | [number, number, number, number],
+      o?: Record<string, unknown>
+    ) => void;
+    zoomIn: () => void;
+    zoomOut: () => void;
+    getCamera: () => { center: { lat: number; lng: number }; zoom: number };
+    addMarker: (o: Record<string, unknown>) => unknown;
+    moveMarker: (id: string, location: { lat: number; lng: number }) => void;
+    removeMarker: (id: string) => unknown;
+    drawLine: (
+      id: string,
+      path: string | { lat: number; lng: number }[],
+      o?: Record<string, unknown>
+    ) => void;
+    removeShape: (id: string) => void;
+    on: (type: string, handler: (event?: any) => void) => () => void;
+  };
+}
+
+interface MapplsAddressPayload {
+  line?: string;
+  locality?: string;
+  city?: string;
+  district?: string;
+  state?: string;
+  pincode?: string;
+  context?: string;
+  where?: string;
+  formatted?: string;
+}
+
+interface MapplsPlacePayload {
+  id?: string;
+  pin?: string;
+  kind?: string;
+  name?: string;
+  location?: { lat?: number; lng?: number };
+  address?: MapplsAddressPayload;
+}
+
 let googleScriptPromise: Promise<GoogleMapsGlobal> | null = null;
 let googleAuthFailed = false;
+let mapplsScriptPromise: Promise<MapplsGlGlobal> | null = null;
+const mapplsPlaceCache = new Map<string, MapplsPlacePayload>();
 
-function getWindowWithGoogle(): (Window & { google?: GoogleMapsGlobal; gm_authFailure?: () => void }) | null {
+function getWindowWithGoogle():
+  | (Window & {
+      google?: GoogleMapsGlobal;
+      gm_authFailure?: () => void;
+      mapplsworld?: MapplsGlGlobal;
+    })
+  | null {
   if (typeof window === 'undefined') return null;
-  return window as Window & { google?: GoogleMapsGlobal; gm_authFailure?: () => void };
+  return window as Window & {
+    google?: GoogleMapsGlobal;
+    gm_authFailure?: () => void;
+    mapplsworld?: MapplsGlGlobal;
+  };
 }
 
 function assertApiKeyConfigured(): string {
   if (!hasGoogleMapsApiKey()) {
     throw new GoogleMapsConfigError();
   }
-  return GOOGLE_MAPS_API_KEY;
+  return MAPPLS_API_KEY || GOOGLE_MAPS_API_KEY;
+}
+
+function assertMapplsKeyConfigured(): string {
+  if (!hasMapplsApiKey()) {
+    throw new GoogleMapsConfigError(
+      'Mappls API key is not configured. Set EXPO_PUBLIC_MAPPLS_API_KEY in .env.'
+    );
+  }
+  return MAPPLS_API_KEY;
+}
+
+async function mapplsFetchJson<T>(pathAndQuery: string, init?: RequestInit): Promise<T> {
+  const apiKey = assertMapplsKeyConfigured();
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-Mappls-Key': apiKey,
+  };
+  if (init?.body) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const response = await fetch(`${MAPPLS_API_BASE}${pathAndQuery}`, {
+    ...init,
+    headers: {
+      ...headers,
+      ...((init?.headers as Record<string, string> | undefined) ?? {}),
+    },
+  });
+  const payload = (await response.json().catch(() => ({}))) as {
+    error?: { message?: string; code?: string };
+    message?: string;
+  };
+  if (!response.ok) {
+    const detail =
+      payload?.error?.message ||
+      payload?.message ||
+      `Mappls API request failed (${response.status}).`;
+    throw new Error(detail);
+  }
+  return payload as T;
+}
+
+function formatMapplsPlace(place: MapplsPlacePayload, fallbackTitle?: string) {
+  const addr = place.address ?? {};
+  const rawName = (place.name || '').trim();
+  const line = (addr.line || '').trim();
+  const locality = (addr.locality || '').trim();
+  const formatted = (
+    addr.formatted ||
+    [line, locality, addr.city, addr.state, addr.pincode].filter(Boolean).join(', ')
+  ).trim();
+  const where = (addr.where || addr.context || formatted).trim();
+
+  const looksLikeHouseOnly =
+    place.kind === 'address' && /^[0-9A-Za-z/-]{1,14}$/.test(rawName);
+  const locationName = looksLikeHouseOnly
+    ? [rawName && line ? `${rawName}, ${line}` : line, locality?.split(',')[0]?.trim()]
+        .filter(Boolean)
+        .join(', ') || rawName
+    : rawName || line || locality || addr.city || fallbackTitle || 'Selected Location';
+
+  const secondaryText =
+    formatted && formatted.toLowerCase() !== locationName.toLowerCase()
+      ? formatted
+      : where;
+
+  const fullAddress =
+    formatted && !formatted.toLowerCase().includes(locationName.toLowerCase()) && rawName && !looksLikeHouseOnly
+      ? `${locationName}, ${formatted}`
+      : formatted || locationName;
+
+  return {
+    primaryText: locationName,
+    secondaryText,
+    description: secondaryText && !fullAddress ? `${locationName}, ${secondaryText}` : fullAddress,
+    formatted: fullAddress,
+    locationName,
+  };
+}
+
+function loadStylesheetOnce(urls: string[], datasetKey: string): void {
+  if (typeof document === 'undefined') return;
+  if (document.querySelector(`link[data-ultra-rapido-css="${datasetKey}"]`)) return;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = urls[0];
+  link.dataset.ultraRapidoCss = datasetKey;
+  let fallbackIdx = 0;
+  link.onerror = () => {
+    fallbackIdx += 1;
+    if (fallbackIdx < urls.length) {
+      link.href = urls[fallbackIdx];
+    }
+  };
+  document.head.appendChild(link);
+}
+
+function loadScriptWithFallback(urls: string[], datasetKey: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      `script[data-ultra-rapido-sdk="${datasetKey}"]`
+    );
+    if (existing) {
+      if (existing.dataset.loaded === 'true') {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve());
+      existing.addEventListener('error', () =>
+        reject(new Error('Unable to load Mappls web SDK script.'))
+      );
+      return;
+    }
+
+    let idx = 0;
+    const script = document.createElement('script');
+    script.async = true;
+    script.defer = true;
+    script.dataset.ultraRapidoSdk = datasetKey;
+
+    const tryLoad = () => {
+      script.src = urls[idx];
+    };
+    script.onload = () => {
+      script.dataset.loaded = 'true';
+      resolve();
+    };
+    script.onerror = () => {
+      idx += 1;
+      if (idx < urls.length) {
+        tryLoad();
+        return;
+      }
+      reject(
+        new Error('Unable to load Mappls web map SDK. Check your internet connection.')
+      );
+    };
+
+    tryLoad();
+    document.head.appendChild(script);
+  });
+}
+
+export async function ensureMapplsGlLoaded(): Promise<MapplsGlGlobal> {
+  if (Platform.OS !== 'web') {
+    throw new Error('Mappls Web GL SDK loader is only available on web.');
+  }
+  assertMapplsKeyConfigured();
+  const win = getWindowWithGoogle();
+  if (!win || typeof document === 'undefined') {
+    throw new Error('Browser DOM is unavailable for Mappls Maps.');
+  }
+  if (win.mapplsworld?.MapplsMap) {
+    return win.mapplsworld;
+  }
+  if (mapplsScriptPromise) {
+    return mapplsScriptPromise;
+  }
+
+  loadStylesheetOnce(MAPPLS_GL_CSS_URLS, 'mappls-maps-gl');
+  mapplsScriptPromise = loadScriptWithFallback(MAPPLS_GL_SCRIPT_URLS, 'mappls-maps-gl')
+    .then(() => {
+      if (win.mapplsworld?.MapplsMap) {
+        return win.mapplsworld;
+      }
+      throw new Error('Mappls Maps SDK loaded without MapplsMap constructor.');
+    })
+    .catch((err) => {
+      mapplsScriptPromise = null;
+      throw err;
+    });
+
+  return mapplsScriptPromise;
 }
 
 export async function ensureGoogleMapsJsLoaded(): Promise<GoogleMapsGlobal> {
@@ -236,7 +486,8 @@ function deriveLocationNameFromComponents(
   return formattedAddress.split(',')[0]?.trim() || 'Selected Location';
 }
 
-function decodeEncodedPolyline(encoded: string): LatLngPoint[] {
+function decodeEncodedPolyline(encoded: string, precision = 5): LatLngPoint[] {
+  const factor = Math.pow(10, precision);
   const points: LatLngPoint[] = [];
   let index = 0;
   let lat = 0;
@@ -264,7 +515,7 @@ function decodeEncodedPolyline(encoded: string): LatLngPoint[] {
     const dLng = result & 1 ? ~(result >> 1) : result >> 1;
     lng += dLng;
 
-    points.push({ latitude: lat / 1e5, longitude: lng / 1e5 });
+    points.push({ latitude: lat / factor, longitude: lng / factor });
   }
   return points;
 }
@@ -290,6 +541,31 @@ export async function searchPlacesAutocomplete(
 ): Promise<PlaceSuggestion[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
+
+  if (hasMapplsApiKey()) {
+    const params = new URLSearchParams({ q: trimmed, limit: '8' });
+    if (locationBias) {
+      params.set('near', `${locationBias.latitude},${locationBias.longitude}`);
+    }
+    const data = await mapplsFetchJson<{
+      items?: { type?: string; place?: MapplsPlacePayload }[];
+    }>(`/search/autosuggest?${params.toString()}`);
+
+    const suggestions: PlaceSuggestion[] = [];
+    for (const item of data.items ?? []) {
+      const place = item.place;
+      if (!place?.id) continue;
+      mapplsPlaceCache.set(place.id, place);
+      const labels = formatMapplsPlace(place, trimmed);
+      suggestions.push({
+        placeId: place.id,
+        primaryText: labels.primaryText,
+        secondaryText: labels.secondaryText,
+        description: labels.description,
+      });
+    }
+    return suggestions;
+  }
 
   const key = assertApiKeyConfigured();
 
@@ -386,6 +662,34 @@ export async function getPlaceDetails(
   placeId: string,
   locationType: LocationSelectionType
 ): Promise<SelectedLocationData> {
+  if (hasMapplsApiKey()) {
+    const cached = mapplsPlaceCache.get(placeId);
+    let place = cached;
+    if (typeof place?.location?.lat !== 'number' || typeof place?.location?.lng !== 'number') {
+      const data = await mapplsFetchJson<MapplsPlacePayload>(
+        `/places/${encodeURIComponent(placeId)}`
+      );
+      place = data;
+      if (place?.id) {
+        mapplsPlaceCache.set(place.id, place);
+      }
+    }
+    const lat = place?.location?.lat;
+    const lng = place?.location?.lng;
+    if (typeof lat !== 'number' || typeof lng !== 'number') {
+      throw new Error('Selected Mappls place does not have valid coordinates.');
+    }
+    const labels = formatMapplsPlace(place);
+    return {
+      placeId: place.id || placeId,
+      locationName: labels.locationName,
+      address: labels.formatted,
+      latitude: lat,
+      longitude: lng,
+      locationType,
+    };
+  }
+
   const key = assertApiKeyConfigured();
 
   if (Platform.OS === 'web') {
@@ -477,6 +781,31 @@ export async function geocodeAddress(
   const trimmed = addressQuery.trim();
   if (!trimmed) return null;
 
+  if (hasMapplsApiKey()) {
+    const params = new URLSearchParams({ q: trimmed, limit: '1' });
+    const data = await mapplsFetchJson<{ items?: MapplsPlacePayload[] }>(
+      `/geocode?${params.toString()}`
+    );
+    const top = data.items?.[0];
+    const lat = top?.location?.lat;
+    const lng = top?.location?.lng;
+    if (!top || typeof lat !== 'number' || typeof lng !== 'number') {
+      return null;
+    }
+    if (top.id) {
+      mapplsPlaceCache.set(top.id, top);
+    }
+    const labels = formatMapplsPlace(top, trimmed);
+    return {
+      placeId: top.id,
+      locationName: labels.locationName,
+      address: labels.formatted,
+      latitude: lat,
+      longitude: lng,
+      locationType,
+    };
+  }
+
   const key = assertApiKeyConfigured();
 
   if (Platform.OS === 'web') {
@@ -567,6 +896,31 @@ export async function reverseGeocodeCoordinates(
   longitude: number,
   locationType: LocationSelectionType
 ): Promise<SelectedLocationData> {
+  if (hasMapplsApiKey()) {
+    const params = new URLSearchParams({
+      lat: String(latitude),
+      lng: String(longitude),
+    });
+    const data = await mapplsFetchJson<{ place?: MapplsPlacePayload }>(
+      `/reverse?${params.toString()}`
+    );
+    if (!data.place) {
+      throw new Error('No address found for the selected map coordinates.');
+    }
+    const labels = formatMapplsPlace(
+      data.place,
+      `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
+    );
+    return {
+      placeId: data.place.id,
+      locationName: labels.locationName,
+      address: labels.formatted,
+      latitude,
+      longitude,
+      locationType,
+    };
+  }
+
   const key = assertApiKeyConfigured();
 
   if (Platform.OS === 'web') {
@@ -648,6 +1002,42 @@ export async function fetchRouteDirections(
   origin: LatLngPoint,
   destination: LatLngPoint
 ): Promise<RouteDirectionsResult> {
+  if (hasMapplsApiKey()) {
+    const data = await mapplsFetchJson<{
+      routes?: {
+        distanceM?: number;
+        durationS?: number;
+        geometry?: string;
+      }[];
+    }>('/routes', {
+      method: 'POST',
+      body: JSON.stringify({
+        origin: { lat: origin.latitude, lng: origin.longitude },
+        destination: { lat: destination.latitude, lng: destination.longitude },
+        profile: 'car',
+      }),
+    });
+
+    const route = data.routes?.[0];
+    if (!route || typeof route.distanceM !== 'number' || typeof route.durationS !== 'number') {
+      throw new Error('Mappls Routes did not return a valid route between those locations.');
+    }
+
+    const distanceKm = Math.max(0.1, Number((route.distanceM / 1000).toFixed(1)));
+    const durationMinutes = Math.max(1, Math.round(route.durationS / 60));
+    const polyline = route.geometry
+      ? decodeEncodedPolyline(route.geometry, 6)
+      : [origin, destination];
+
+    return {
+      distanceKm,
+      distanceText: `${distanceKm} km`,
+      durationMinutes,
+      durationText: `${durationMinutes} mins`,
+      polyline: polyline.length > 1 ? polyline : [origin, destination],
+    };
+  }
+
   const key = assertApiKeyConfigured();
 
   if (Platform.OS === 'web') {
