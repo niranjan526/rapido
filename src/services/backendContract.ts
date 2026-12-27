@@ -1858,6 +1858,20 @@ export interface RiderWalletTxDto {
   amountInr: number;
   type: 'credit' | 'debit';
   status: 'Completed' | 'Pending' | 'Failed';
+  referenceId?: string;
+}
+
+export interface PayoutAccountDto {
+  id: string;
+  accountType: 'bank' | 'upi';
+  accountLabel: string;
+  holderName: string;
+  accountNumber?: string | null;
+  ifscCode?: string | null;
+  upiId?: string | null;
+  gatewayFundAccountId?: string | null;
+  isPrimary: boolean;
+  isVerified: boolean;
 }
 
 export interface RiderEarningsBreakdownDto {
@@ -1896,7 +1910,27 @@ export interface RiderProfileBackendContract {
   requestWithdrawal(payload: {
     amountInr: number;
     destinationLabel: string;
-  }): Promise<{ transaction: RiderWalletTxDto; walletBalanceInr: number }>;
+    payoutAccountId?: string;
+  }): Promise<{
+    transaction: RiderWalletTxDto;
+    walletBalanceInr: number;
+    gatewayMode?: 'razorpayx' | 'manual_pending';
+    gatewayUtr?: string | null;
+  }>;
+  listPayoutAccounts(): Promise<PayoutAccountDto[]>;
+  addPayoutAccount(payload: {
+    accountType: 'bank' | 'upi';
+    holderName?: string;
+    accountNumber?: string;
+    ifscCode?: string;
+    upiId?: string;
+    isPrimary?: boolean;
+  }): Promise<PayoutAccountDto>;
+  syncPayoutStatus(payoutId: string): Promise<{
+    synced: boolean;
+    status: string;
+    gatewayUtr?: string | null;
+  }>;
   submitSupportTicket(payload: {
     issueType: string;
     txnId: string;
@@ -1986,6 +2020,7 @@ function mapWalletTxToDto(raw: Record<string, any>): RiderWalletTxDto {
     amountInr: Number(raw.amountInr ?? 0),
     type: raw.txType === 'debit' ? 'debit' : 'credit',
     status,
+    ...(raw.referenceId ? { referenceId: String(raw.referenceId) } : {}),
   };
 }
 
@@ -2155,27 +2190,64 @@ export const riderProfileService: RiderProfileBackendContract = {
       method: 'POST',
       body: JSON.stringify({
         amountInr: payload.amountInr,
-        destinationLabel: payload.destinationLabel,
+        destination: payload.destinationLabel,
+        ...(payload.payoutAccountId ? { payoutAccountId: payload.payoutAccountId } : {}),
         idempotencyKey,
       }),
     });
-    const payoutReq = (res.payoutRequest ?? res) as Record<string, any>;
+    const payoutReq = (res.payoutRequest ?? res.payout ?? res) as Record<string, any>;
+    const rawStatus = String(payoutReq.status ?? 'pending').toLowerCase();
+    const mappedStatus: RiderWalletTxDto['status'] =
+      rawStatus === 'completed' || rawStatus === 'settled'
+        ? 'Completed'
+        : rawStatus === 'failed' || rawStatus === 'rejected'
+          ? 'Failed'
+          : 'Pending';
     const wallet = await requestJson<Record<string, any>>('/wallet', {
       method: 'GET',
     }).catch(() => ({}));
+    const utrSuffix = payoutReq.gatewayUtr ? ` • UTR ${String(payoutReq.gatewayUtr)}` : '';
     return {
       transaction: {
         id: String(payoutReq.id ?? idempotencyKey),
         title: 'Wallet Withdrawal',
-        subtitle: payload.destinationLabel,
+        subtitle: `${payload.destinationLabel}${utrSuffix}`,
         dateGroup: 'TODAY',
         amountInr: Number(payoutReq.amountInr ?? payload.amountInr),
         type: 'debit',
-        status: payoutReq.status === 'settled' ? 'Completed' : 'Pending',
+        status: mappedStatus,
+        ...(payoutReq.id ? { referenceId: String(payoutReq.id) } : {}),
       },
       walletBalanceInr: Number(
         (wallet as Record<string, any>).balanceInr ?? 0
       ),
+      gatewayMode: res.gatewayMode === 'razorpayx' ? 'razorpayx' : 'manual_pending',
+      gatewayUtr: payoutReq.gatewayUtr ? String(payoutReq.gatewayUtr) : null,
+    };
+  },
+  async listPayoutAccounts() {
+    const res = await requestJson<{ payoutAccounts?: PayoutAccountDto[] }>('/payout-accounts', {
+      method: 'GET',
+    });
+    return Array.isArray(res.payoutAccounts) ? res.payoutAccounts : [];
+  },
+  async addPayoutAccount(payload) {
+    return requestJson<PayoutAccountDto>('/payout-accounts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async syncPayoutStatus(payoutId) {
+    const res = await requestJson<{
+      synced?: boolean;
+      payout?: { status?: string; gatewayUtr?: string | null };
+    }>(`/payouts/${encodeURIComponent(payoutId)}/sync`, {
+      method: 'POST',
+    });
+    return {
+      synced: Boolean(res.synced),
+      status: String(res.payout?.status ?? 'pending'),
+      gatewayUtr: res.payout?.gatewayUtr ?? null,
     };
   },
   async submitSupportTicket(payload) {
@@ -2470,5 +2542,120 @@ export const riderSignupOtpService: RiderSignupOtpBackendContract = {
         message: 'Network error while verifying OTP with the server.',
       };
     }
+  },
+};
+
+export interface PaymentGatewayConfig {
+  provider: 'razorpay';
+  enabled: boolean;
+  keyId: string | null;
+  payoutsEnabled: boolean;
+  currency: 'INR';
+  mode: 'test' | 'live';
+}
+
+export interface CreateRazorpayOrderPayload {
+  purpose: 'wallet_topup' | 'distance_pass' | 'route_pass' | 'ride_payment';
+  amountInr?: number;
+  planId?: string;
+  rideId?: string;
+  paymentMethod?: string;
+  createPaymentLink?: boolean;
+  callbackUrl?: string;
+  tier?: string;
+  vehicleId?: VehicleId;
+  vehicleCategory?: VehicleId;
+  kmLimit?: number;
+  pickupStop?: string;
+  dropStop?: string;
+  pickupAddress?: string;
+  dropAddress?: string;
+  morningTime?: string;
+  eveningTime?: string;
+}
+
+export interface RazorpayOrderResult {
+  gatewayPaymentId: string;
+  provider: 'razorpay';
+  keyId: string;
+  orderId: string;
+  amountPaise: number;
+  amountInr: number;
+  currency: string;
+  receipt: string;
+  purpose: string;
+  description: string;
+  paymentLinkId: string | null;
+  paymentLinkUrl: string | null;
+  prefill?: {
+    name?: string;
+    email?: string;
+    contact?: string;
+  };
+}
+
+export interface RazorpayVerifyResult {
+  verified: boolean;
+  idempotent?: boolean;
+  status: string;
+  gatewayPaymentId: string;
+  purpose: string;
+  orderId: string;
+  paymentId: string | null;
+  referenceId: string | null;
+  amountInr: number;
+  balanceInr?: number;
+  transaction?: Record<string, any>;
+  pass?: Record<string, any>;
+  verifiedAtIso: string | null;
+}
+
+export const razorpayPaymentService = {
+  async fetchPaymentConfig(): Promise<PaymentGatewayConfig> {
+    if (!customerBackendConfig.isConfigured) {
+      return {
+        provider: 'razorpay',
+        enabled: false,
+        keyId: null,
+        payoutsEnabled: false,
+        currency: 'INR',
+        mode: 'test',
+      };
+    }
+    return requestCustomerJson<PaymentGatewayConfig>('/payments/config', {
+      method: 'GET',
+    });
+  },
+
+  async createOrder(payload: CreateRazorpayOrderPayload): Promise<RazorpayOrderResult> {
+    return requestCustomerJson<RazorpayOrderResult>('/payments/razorpay/order', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async verifyPayment(payload: {
+    orderId: string;
+    paymentId: string;
+    signature: string;
+  }): Promise<RazorpayVerifyResult> {
+    return requestCustomerJson<RazorpayVerifyResult>('/payments/razorpay/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async verifyPaymentLink(paymentLinkId: string): Promise<RazorpayVerifyResult> {
+    return requestCustomerJson<RazorpayVerifyResult>('/payments/razorpay/verify-link', {
+      method: 'POST',
+      body: JSON.stringify({ paymentLinkId }),
+    });
+  },
+
+  async getOrderStatus(orderId: string): Promise<RazorpayVerifyResult> {
+    return requestCustomerJson<RazorpayVerifyResult>(
+      `/payments/status/${encodeURIComponent(orderId)}`,
+      { method: 'GET' }
+    );
   },
 };

@@ -90,6 +90,13 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional().default(''),
   SMTP_PASSWORD: z.string().optional().default(''),
   EMAIL_FROM: z.string().optional().default(''),
+
+  RAZORPAY_KEY_ID: z.string().optional().default(''),
+  RAZORPAY_KEY_SECRET: z.string().optional().default(''),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(''),
+  RAZORPAYX_KEY_ID: z.string().optional().default(''),
+  RAZORPAYX_KEY_SECRET: z.string().optional().default(''),
+  RAZORPAYX_ACCOUNT_NUMBER: z.string().optional().default(''),
 });
 
 const parsed = envSchema.parse(process.env);
@@ -127,5 +134,15 @@ export const env = {
       parsed.TWILIO_FROM_NUMBER
   ),
   HAS_SMTP: Boolean(parsed.SMTP_HOST && parsed.SMTP_USER && parsed.SMTP_PASSWORD),
+  HAS_RAZORPAY: Boolean(parsed.RAZORPAY_KEY_ID && parsed.RAZORPAY_KEY_SECRET),
+  RAZORPAYX_EFFECTIVE_KEY_ID:
+    parsed.RAZORPAYX_KEY_ID || parsed.RAZORPAY_KEY_ID,
+  RAZORPAYX_EFFECTIVE_KEY_SECRET:
+    parsed.RAZORPAYX_KEY_SECRET || parsed.RAZORPAY_KEY_SECRET,
+  HAS_RAZORPAYX: Boolean(
+    (parsed.RAZORPAYX_KEY_ID || parsed.RAZORPAY_KEY_ID) &&
+      (parsed.RAZORPAYX_KEY_SECRET || parsed.RAZORPAY_KEY_SECRET) &&
+      parsed.RAZORPAYX_ACCOUNT_NUMBER
+  ),
   IS_DEV_OR_TEST: isDevOrTest,
 };

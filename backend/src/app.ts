@@ -17,6 +17,7 @@ import { financeRouter } from './modules/finance/finance.routes.js';
 import { driverNotificationsRouter } from './modules/notifications/driverNotifications.routes.js';
 import { driverPassesRouter } from './modules/passes/driverPasses.routes.js';
 import { passesRouter } from './modules/passes/passes.routes.js';
+import { paymentsRouter } from './modules/payments/payments.routes.js';
 import { placesRouter } from './modules/places/places.routes.js';
 import { profileRouter } from './modules/profile/profile.routes.js';
 import { driverRidesRouter } from './modules/rides/driverRides.routes.js';
@@ -40,7 +41,14 @@ export function createApp() {
       credentials: true,
     })
   );
-  app.use(express.json({ limit: '5mb' }));
+  app.use(
+    express.json({
+      limit: '5mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request).rawBody = buf;
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
   app.use('/uploads', express.static(env.UPLOAD_ABSOLUTE_DIR));
@@ -87,6 +95,7 @@ export function createApp() {
   customerRouter.use('/places', placesRouter);
   customerRouter.use('/rides', ridesRouter);
   customerRouter.use('/passes', passesRouter);
+  customerRouter.use('/payments', paymentsRouter);
   customerRouter.use('/wallet', walletRouter);
   customerRouter.use('/safety', safetyRouter);
   customerRouter.use('/support', supportRouter);

@@ -12,6 +12,7 @@ import {
   BackendNotConfiguredError,
   backendConfig,
   riderProfileService,
+  type PayoutAccountDto,
   type RiderDocumentDto,
   type RiderEarningsBreakdownDto,
   type RiderOrderEarningDto,
@@ -116,6 +117,7 @@ interface RiderProfileContextValue {
   walletBalanceInr: number | null;
   transfersRemaining: number | null;
   payoutAccountLabel: string;
+  payoutAccounts: PayoutAccountDto[];
   appLanguage: string;
   notificationLanguage: string;
 
@@ -131,8 +133,20 @@ interface RiderProfileContextValue {
   ) => Promise<RiderProfileActionResult<RiderDocumentRecord>>;
   withdrawFromWallet: (
     amountInr: number,
-    destination: string
+    destination: string,
+    payoutAccountId?: string
   ) => Promise<RiderProfileActionResult<RiderWalletTx>>;
+  addPayoutAccount: (payload: {
+    accountType: 'bank' | 'upi';
+    holderName?: string;
+    accountNumber?: string;
+    ifscCode?: string;
+    upiId?: string;
+    isPrimary?: boolean;
+  }) => Promise<RiderProfileActionResult<PayoutAccountDto>>;
+  syncPayoutStatus: (
+    payoutId: string
+  ) => Promise<RiderProfileActionResult<{ synced: boolean; status: string; gatewayUtr?: string | null }>>;
   setAppLanguage: (lang: string) => void;
   setNotificationLanguage: (lang: string) => void;
   submitSupportTicket: (
@@ -186,6 +200,7 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
   const [documents, setDocuments] = useState<RiderDocumentRecord[]>([]);
   const [orders, setOrders] = useState<RiderOrderEarning[]>([]);
   const [walletTransactions, setWalletTransactions] = useState<RiderWalletTx[]>([]);
+  const [payoutAccounts, setPayoutAccounts] = useState<PayoutAccountDto[]>([]);
   const [earnings, setEarnings] = useState<RiderEarningsBreakdownDto | null>(null);
   const [tickets, setTickets] = useState<RiderSupportTicket[]>([]);
   const [appLanguage, setAppLanguage] = useState('English');
@@ -246,15 +261,17 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
     setIsLoading(true);
     setBackendError(null);
     try {
-      const snapshot = await riderProfileService.fetchProfileSnapshot(
-        user.id || undefined
-      );
+      const [snapshot, accounts] = await Promise.all([
+        riderProfileService.fetchProfileSnapshot(user.id || undefined),
+        riderProfileService.listPayoutAccounts().catch(() => []),
+      ]);
       setRemoteProfile(snapshot.profile);
       setVehicle(snapshot.vehicle);
       setDocuments(snapshot.documents);
       setOrders(snapshot.orders);
       setWalletTransactions(snapshot.walletTransactions);
       setEarnings(snapshot.earnings);
+      setPayoutAccounts(accounts);
     } catch (err) {
       setBackendError(
         extractError(err, 'Unable to load rider profile and earnings data.')
@@ -370,7 +387,8 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
   const withdrawFromWallet = useCallback(
     async (
       amountInr: number,
-      destination: string
+      destination: string,
+      payoutAccountId?: string
     ): Promise<RiderProfileActionResult<RiderWalletTx>> => {
       if (Number.isNaN(amountInr) || amountInr < 100) {
         return { ok: false, error: 'Minimum withdrawal amount is ₹100.' };
@@ -387,6 +405,7 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
         const res = await riderProfileService.requestWithdrawal({
           amountInr,
           destinationLabel: destination,
+          payoutAccountId,
         });
         setWalletTransactions((prev) => [res.transaction, ...prev]);
         setEarnings((prev) =>
@@ -406,6 +425,48 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
       }
     },
     [earnings]
+  );
+
+  const addPayoutAccount = useCallback<RiderProfileContextValue['addPayoutAccount']>(
+    async (payload) => {
+      setIsSyncing(true);
+      try {
+        const created = await riderProfileService.addPayoutAccount(payload);
+        const accounts = await riderProfileService.listPayoutAccounts().catch(() => [created]);
+        setPayoutAccounts(accounts);
+        setEarnings((prev) =>
+          prev ? { ...prev, payoutAccountLabel: created.accountLabel } : prev
+        );
+        return { ok: true, data: created };
+      } catch (err) {
+        return {
+          ok: false,
+          error: extractError(err, 'Unable to save bank / UPI payout account.'),
+        };
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    []
+  );
+
+  const syncPayoutStatus = useCallback<RiderProfileContextValue['syncPayoutStatus']>(
+    async (payoutId) => {
+      setIsSyncing(true);
+      try {
+        const res = await riderProfileService.syncPayoutStatus(payoutId);
+        await reloadProfile();
+        return { ok: true, data: res };
+      } catch (err) {
+        return {
+          ok: false,
+          error: extractError(err, 'Unable to sync payout status.'),
+        };
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [reloadProfile]
   );
 
   const submitSupportTicket = useCallback(
@@ -462,6 +523,7 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
       walletBalanceInr: earnings?.walletBalanceInr ?? null,
       transfersRemaining: earnings?.transfersRemaining ?? null,
       payoutAccountLabel: earnings?.payoutAccountLabel || '',
+      payoutAccounts,
       appLanguage,
       notificationLanguage,
       reloadProfile,
@@ -469,6 +531,8 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
       updateProfilePhoto,
       uploadDocumentUpdate,
       withdrawFromWallet,
+      addPayoutAccount,
+      syncPayoutStatus,
       setAppLanguage,
       setNotificationLanguage,
       submitSupportTicket,
@@ -483,9 +547,11 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
       isSyncing,
       notificationLanguage,
       orders,
+      payoutAccounts,
       profile,
       reloadProfile,
       submitSupportTicket,
+      syncPayoutStatus,
       tickets,
       updateProfile,
       updateProfilePhoto,
@@ -493,6 +559,7 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
       vehicle,
       walletTransactions,
       withdrawFromWallet,
+      addPayoutAccount,
     ]
   );
 

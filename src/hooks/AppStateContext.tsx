@@ -42,10 +42,12 @@ import {
   customerSupportService,
   customerWalletService,
   distancePassService,
+  razorpayPaymentService,
   rideOtpService,
   routePassService,
   setBackendAuthToken,
 } from '@/services/backendContract';
+import { startRazorpayCheckout } from '@/services/razorpayCheckout';
 import {
   joinRideRoom,
   leaveRideRoomTracking,
@@ -1142,11 +1144,53 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const purchaseRoutePass: AppStateValue['purchaseRoutePass'] = useCallback(
     async (payload) => {
       try {
-        const purchased = await routePassService.purchaseRoutePass(payload);
+        let purchased: ActivePass | undefined;
+        const payViaGateway =
+          customerBackendConfig.isConfigured &&
+          Boolean(accessToken) &&
+          payload.paymentMethodId !== 'wallet' &&
+          payload.paymentMethodId !== 'pm-wallet';
+
+        if (payViaGateway) {
+          const gwConfig = await razorpayPaymentService
+            .fetchPaymentConfig()
+            .catch(() => null);
+          if (gwConfig?.enabled) {
+            const outcome = await startRazorpayCheckout({
+              purpose: 'route_pass',
+              planId: payload.planId,
+              tier: payload.tier,
+              vehicleId: payload.vehicleId,
+              vehicleCategory: payload.vehicleId,
+              pickupAddress: payload.pickupAddress,
+              dropAddress: payload.dropAddress,
+              morningTime: payload.scheduledTimeLabel,
+              paymentMethod: payload.paymentMethodId,
+            });
+            if (!outcome.ok) {
+              return {
+                ok: false,
+                error:
+                  outcome.error ??
+                  'Route Pass payment was cancelled or failed.',
+              };
+            }
+            purchased = outcome.verification?.pass as ActivePass | undefined;
+            if (!purchased) {
+              const latest = await routePassService.fetchActiveRoutePasses();
+              purchased = latest[0];
+            }
+          }
+        }
+
+        if (!purchased) {
+          purchased = await routePassService.purchaseRoutePass(payload);
+        }
+
         setRoutePasses((prev) => {
           const next = [
-            purchased,
-            ...prev.filter((item) => item.id !== purchased.id),
+            purchased!,
+            ...prev.filter((item) => item.id !== purchased!.id),
           ];
           void persistRoutePasses(next);
           return next;
@@ -1162,7 +1206,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: message };
       }
     },
-    [persistRoutePasses]
+    [accessToken, persistRoutePasses]
   );
 
   const getEligibleDistancePassForVehicle = useCallback(
@@ -1174,7 +1218,49 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const purchaseDistancePass: AppStateValue['purchaseDistancePass'] = useCallback(
     async (payload) => {
       try {
-        const purchased = await distancePassService.purchaseDistancePass(payload);
+        let purchased: DistancePassRecord | undefined;
+        const payViaGateway =
+          customerBackendConfig.isConfigured &&
+          Boolean(accessToken) &&
+          payload.paymentMethodId !== 'wallet' &&
+          payload.paymentMethodId !== 'pm-wallet';
+
+        if (payViaGateway) {
+          const gwConfig = await razorpayPaymentService
+            .fetchPaymentConfig()
+            .catch(() => null);
+          if (gwConfig?.enabled) {
+            const outcome = await startRazorpayCheckout({
+              purpose: 'distance_pass',
+              planId: payload.planId,
+              tier: payload.tier,
+              vehicleId: payload.vehicleId,
+              vehicleCategory: payload.vehicleId,
+              kmLimit: payload.kmLimit,
+              paymentMethod: payload.paymentMethodId,
+            });
+            if (!outcome.ok) {
+              return {
+                ok: false,
+                error:
+                  outcome.error ??
+                  'Distance Pass payment was cancelled or failed.',
+              };
+            }
+            purchased = outcome.verification?.pass as
+              | DistancePassRecord
+              | undefined;
+            if (!purchased) {
+              const latest = await distancePassService.fetchDistancePasses();
+              purchased = latest[0];
+            }
+          }
+        }
+
+        if (!purchased) {
+          purchased = await distancePassService.purchaseDistancePass(payload);
+        }
+
         const normalized = normalizeDistancePass(purchased);
         setDistancePasses((prev) => {
           const next = [
@@ -1196,7 +1282,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: message };
       }
     },
-    [persistDistancePasses]
+    [accessToken, persistDistancePasses]
   );
 
   const registerBookedRide: AppStateValue['registerBookedRide'] = useCallback(
@@ -1899,6 +1985,32 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         };
       }
       try {
+        const gwConfig = await razorpayPaymentService
+          .fetchPaymentConfig()
+          .catch(() => null);
+
+        if (gwConfig?.enabled) {
+          const outcome = await startRazorpayCheckout({
+            purpose: 'wallet_topup',
+            amountInr,
+            paymentMethod: paymentMethod ?? 'UPI',
+          });
+          if (!outcome.ok) {
+            return {
+              ok: false,
+              error:
+                outcome.error ?? 'Razorpay wallet top-up was cancelled or failed.',
+            };
+          }
+          const nextBal =
+            typeof outcome.verification?.balanceInr === 'number'
+              ? outcome.verification.balanceInr
+              : walletBalanceInr + amountInr;
+          setWalletBalanceInr(nextBal);
+          void refreshWallet();
+          return { ok: true, balanceInr: nextBal };
+        }
+
         const res = await customerWalletService.topUpWallet({
           amountInr,
           paymentMethodId,
@@ -1922,7 +2034,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         };
       }
     },
-    [accessToken, refreshWallet]
+    [accessToken, refreshWallet, walletBalanceInr]
   );
 
   const addWalletPaymentMethod: AppStateValue['addWalletPaymentMethod'] =

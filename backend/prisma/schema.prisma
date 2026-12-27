@@ -54,6 +54,7 @@ model User {
   supportChatMessages   SupportChatMessage[]
   ratingsGiven          Rating[]              @relation("CustomerRatings")
   scheduleChanges       RideScheduleChange[]
+  gatewayPayments       GatewayPayment[]
 
   @@map("users")
 }
@@ -893,17 +894,19 @@ model Wallet {
 }
 
 model PayoutAccount {
-  id            String   @id
-  driverId      String   @map("driver_id")
-  accountType   String   @map("account_type") // 'bank' | 'upi'
-  accountLabel  String   @map("account_label")
-  holderName    String   @map("holder_name")
-  accountNumber String?  @map("account_number")
-  ifscCode      String?  @map("ifsc_code")
-  upiId         String?  @map("upi_id")
-  isPrimary     Boolean  @default(true) @map("is_primary")
-  isVerified    Boolean  @default(true) @map("is_verified")
-  createdAt     DateTime @default(now()) @map("created_at")
+  id                   String   @id
+  driverId             String   @map("driver_id")
+  accountType          String   @map("account_type") // 'bank' | 'upi'
+  accountLabel         String   @map("account_label")
+  holderName           String   @map("holder_name")
+  accountNumber        String?  @map("account_number")
+  ifscCode             String?  @map("ifsc_code")
+  upiId                String?  @map("upi_id")
+  gatewayContactId     String?  @map("gateway_contact_id")
+  gatewayFundAccountId String?  @map("gateway_fund_account_id")
+  isPrimary            Boolean  @default(true) @map("is_primary")
+  isVerified           Boolean  @default(true) @map("is_verified")
+  createdAt            DateTime @default(now()) @map("created_at")
 
   driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
 
@@ -911,23 +914,51 @@ model PayoutAccount {
 }
 
 model PayoutRequest {
-  id             String    @id
-  driverId       String    @map("driver_id")
-  walletId       String    @map("wallet_id")
-  amountInr      Decimal   @map("amount_inr") @db.Decimal(12, 2)
-  destination    String
-  status         String    @default("pending") // 'pending' | 'processing' | 'completed' | 'failed' | 'rejected'
-  idempotencyKey String    @unique @map("idempotency_key")
-  failureReason  String?   @map("failure_reason")
-  reviewedById   String?   @map("reviewed_by_id")
-  requestedAt    DateTime  @default(now()) @map("requested_at")
-  settledAt      DateTime? @map("settled_at")
+  id              String    @id
+  driverId        String    @map("driver_id")
+  walletId        String    @map("wallet_id")
+  amountInr       Decimal   @map("amount_inr") @db.Decimal(12, 2)
+  destination     String
+  status          String    @default("pending") // 'pending' | 'processing' | 'completed' | 'failed' | 'rejected'
+  idempotencyKey  String    @unique @map("idempotency_key")
+  gatewayPayoutId String?   @unique @map("gateway_payout_id")
+  gatewayStatus   String?   @map("gateway_status")
+  gatewayMode     String?   @map("gateway_mode")
+  gatewayUtr      String?   @map("gateway_utr")
+  failureReason   String?   @map("failure_reason")
+  reviewedById    String?   @map("reviewed_by_id")
+  requestedAt     DateTime  @default(now()) @map("requested_at")
+  settledAt       DateTime? @map("settled_at")
 
   driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
   wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
 
   @@index([driverId, status])
   @@map("payout_requests")
+}
+
+model GatewayPayment {
+  id                String    @id
+  userId            String    @map("user_id")
+  provider          String    @default("razorpay")
+  purpose           String    // 'wallet_topup' | 'distance_pass' | 'route_pass' | 'ride_payment'
+  amountInr         Decimal   @map("amount_inr") @db.Decimal(12, 2)
+  currency          String    @default("INR")
+  razorpayOrderId   String    @unique @map("razorpay_order_id")
+  razorpayPaymentId String?   @unique @map("razorpay_payment_id")
+  razorpaySignature String?   @map("razorpay_signature")
+  paymentLinkId     String?   @map("payment_link_id")
+  status            String    @default("created") // 'created' | 'authorized' | 'captured' | 'failed'
+  referenceId       String?   @map("reference_id")
+  metadata          Json?
+  verifiedAt        DateTime? @map("verified_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("gateway_payments")
 }
 
 model WalletTransaction {

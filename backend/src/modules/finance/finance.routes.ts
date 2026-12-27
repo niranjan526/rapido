@@ -8,6 +8,7 @@ import * as financeService from './finance.service.js';
 const payoutRequestSchema = z.object({
   amountInr: z.number().positive(),
   destination: z.string().trim().min(2).optional(),
+  destinationLabel: z.string().trim().min(2).optional(),
   payoutAccountId: z.string().optional(),
   idempotencyKey: z.string().min(3),
 });
@@ -152,6 +153,17 @@ financeRouter.get(
     const data = await financeService.listPayouts(
       req.user!.userId,
       req.query as Record<string, string>
+    );
+    res.json(data);
+  })
+);
+
+financeRouter.post(
+  '/payouts/:payoutId/sync',
+  asyncHandler(async (req, res) => {
+    const data = await financeService.syncPayoutStatus(
+      req.user!.userId,
+      req.params.payoutId
     );
     res.json(data);
   })

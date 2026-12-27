@@ -13,6 +13,11 @@ import {
 import { RIDE_PAYMENT_METHODS, VEHICLE_CATALOG } from '@/constants/rideCatalog';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
+import {
+  customerBackendConfig,
+  razorpayPaymentService,
+} from '@/services/backendContract';
+import { startRazorpayCheckout } from '@/services/razorpayCheckout';
 import type { PaymentMethodType, RootStackParamList } from '@/types';
 import { evaluateRidePassCoverage } from '@/utils/distancePass';
 
@@ -38,11 +43,12 @@ export function RidePaymentSelectionScreen({ navigation, route }: Props) {
     routeDistanceKm,
     passCoverage: initialCoverage,
   } = route.params;
-  const { getEligibleDistancePassForVehicle } = useAppState();
+  const { accessToken, getEligibleDistancePassForVehicle } = useAppState();
   const [selectedMethodId, setSelectedMethodId] = useState(
     RIDE_PAYMENT_METHODS[0].id
   );
   const [notice, setNotice] = useState<string | null>(null);
+  const [isPaying, setIsPaying] = useState(false);
 
   const selectedMethod =
     RIDE_PAYMENT_METHODS.find((m) => m.id === selectedMethodId) ??
@@ -61,6 +67,64 @@ export function RidePaymentSelectionScreen({ navigation, route }: Props) {
     isPassCovered && typeof passCoverage?.uncoveredFareInr === 'number'
       ? passCoverage.uncoveredFareInr
       : fareInr;
+
+  const handleConfirmAndBook = async () => {
+    if (isPaying) return;
+    setNotice(null);
+
+    const requiresOnlineGateway =
+      effectiveFare > 0 &&
+      customerBackendConfig.isConfigured &&
+      Boolean(accessToken) &&
+      (selectedMethod.type === 'upi' || selectedMethod.type === 'card');
+
+    if (requiresOnlineGateway) {
+      setIsPaying(true);
+      try {
+        const gwConfig = await razorpayPaymentService
+          .fetchPaymentConfig()
+          .catch(() => null);
+        if (gwConfig?.enabled) {
+          const outcome = await startRazorpayCheckout({
+            purpose: 'ride_payment',
+            amountInr: effectiveFare,
+            paymentMethod: selectedMethod.label,
+          });
+          if (!outcome.ok) {
+            setNotice(
+              outcome.error ??
+                'Payment was cancelled. Complete Razorpay payment to book.'
+            );
+            return;
+          }
+          navigation.navigate('RideSearching', {
+            vehicleId,
+            fareInr: effectiveFare,
+            pickupAddress,
+            dropAddress,
+            paymentLabel: isPassCovered
+              ? 'Distance Pass'
+              : `${selectedMethod.label} (Paid)`,
+            routeDistanceKm,
+            passCoverage: passCoverage ?? undefined,
+          });
+          return;
+        }
+      } finally {
+        setIsPaying(false);
+      }
+    }
+
+    navigation.navigate('RideSearching', {
+      vehicleId,
+      fareInr: effectiveFare,
+      pickupAddress,
+      dropAddress,
+      paymentLabel: isPassCovered ? 'Distance Pass' : selectedMethod.label,
+      routeDistanceKm,
+      passCoverage: passCoverage ?? undefined,
+    });
+  };
 
   return (
     <ScreenContainer scrollable backgroundColor={COLORS.canvasLight}>
@@ -136,21 +200,14 @@ export function RidePaymentSelectionScreen({ navigation, route }: Props) {
       <View style={styles.footer}>
         <PrimaryButton
           label={
-            isPassCovered && effectiveFare === 0
-              ? 'Confirm & Book • Covered by Distance Pass'
-              : `Confirm & Book • ₹${effectiveFare}`
+            isPaying
+              ? 'Opening Razorpay...'
+              : isPassCovered && effectiveFare === 0
+                ? 'Confirm & Book • Covered by Distance Pass'
+                : `Confirm & Book • ₹${effectiveFare}`
           }
-          onPress={() =>
-            navigation.navigate('RideSearching', {
-              vehicleId,
-              fareInr: effectiveFare,
-              pickupAddress,
-              dropAddress,
-              paymentLabel: isPassCovered ? 'Distance Pass' : selectedMethod.label,
-              routeDistanceKm,
-              passCoverage: passCoverage ?? undefined,
-            })
-          }
+          loading={isPaying}
+          onPress={() => void handleConfirmAndBook()}
         />
       </View>
     </ScreenContainer>
