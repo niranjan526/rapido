@@ -62,10 +62,13 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
     walletBalanceInr,
     transfersRemaining,
     payoutAccountLabel,
+    payoutAccounts,
     orders,
     earningsHistory,
     walletTransactions,
     withdrawFromWallet,
+    addPayoutAccount,
+    syncPayoutStatus,
   } = useRiderProfile();
 
   const [hubTab, setHubTab] = useState<HubTab>(
@@ -77,7 +80,18 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('500');
   const [withdrawDest, setWithdrawDest] = useState(payoutAccountLabel);
+  const [selectedPayoutAccId, setSelectedPayoutAccId] = useState<string | undefined>(
+    undefined
+  );
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
+
+  const [linkAccountOpen, setLinkAccountOpen] = useState(false);
+  const [linkType, setLinkType] = useState<'upi' | 'bank'>('upi');
+  const [linkUpiId, setLinkUpiId] = useState('');
+  const [linkHolderName, setLinkHolderName] = useState('');
+  const [linkAccNumber, setLinkAccNumber] = useState('');
+  const [linkIfsc, setLinkIfsc] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   const periodAmount = useMemo(() => {
     switch (period) {
@@ -113,7 +127,7 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
       setWithdrawError('Destination bank / UPI account is required.');
       return;
     }
-    const res = await withdrawFromWallet(amt, withdrawDest.trim());
+    const res = await withdrawFromWallet(amt, withdrawDest.trim(), selectedPayoutAccId);
     if (!res.ok) {
       setWithdrawError(res.error ?? 'Unable to withdraw.');
       return;
@@ -123,6 +137,56 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
     showMobileToast({
       title: 'Withdrawal Submitted',
       message: `₹${amt.toLocaleString('en-IN')} transfer initiated.`,
+      tone: 'success',
+    });
+  };
+
+  const handleSavePayoutAccount = async () => {
+    setLinkError(null);
+    if (linkType === 'upi') {
+      const cleanUpi = linkUpiId.trim();
+      if (!cleanUpi.includes('@') || cleanUpi.length < 5) {
+        setLinkError('Enter a valid UPI ID (e.g. captain@okicici).');
+        return;
+      }
+      const res = await addPayoutAccount({
+        accountType: 'upi',
+        upiId: cleanUpi,
+        holderName: linkHolderName.trim() || undefined,
+        isPrimary: true,
+      });
+      if (!res.ok) {
+        setLinkError(res.error ?? 'Unable to link UPI account.');
+        return;
+      }
+      setWithdrawDest(res.data?.accountLabel ?? cleanUpi);
+      setSelectedPayoutAccId(res.data?.id);
+    } else {
+      const cleanAcc = linkAccNumber.replace(/\s+/g, '');
+      const cleanIfsc = linkIfsc.trim().toUpperCase();
+      if (cleanAcc.length < 6 || cleanIfsc.length < 6) {
+        setLinkError('Enter valid bank account number and 11-char IFSC code.');
+        return;
+      }
+      const res = await addPayoutAccount({
+        accountType: 'bank',
+        accountNumber: cleanAcc,
+        ifscCode: cleanIfsc,
+        holderName: linkHolderName.trim() || undefined,
+        isPrimary: true,
+      });
+      if (!res.ok) {
+        setLinkError(res.error ?? 'Unable to link bank account.');
+        return;
+      }
+      setWithdrawDest(res.data?.accountLabel ?? `Bank •••• ${cleanAcc.slice(-4)}`);
+      setSelectedPayoutAccId(res.data?.id);
+    }
+
+    setLinkAccountOpen(false);
+    showMobileToast({
+      title: 'Payout Account Linked',
+      message: 'Your bank / UPI payout destination is ready.',
       tone: 'success',
     });
   };
@@ -329,6 +393,14 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
               <View style={styles.walletActionGrid}>
                 <Pressable
                   onPress={() => {
+                    const primary =
+                      payoutAccounts.find((a) => a.isPrimary) ?? payoutAccounts[0];
+                    if (primary) {
+                      setSelectedPayoutAccId(primary.id);
+                      setWithdrawDest(primary.accountLabel);
+                    } else if (!withdrawDest && payoutAccountLabel) {
+                      setWithdrawDest(payoutAccountLabel);
+                    }
                     setWithdrawError(null);
                     setWithdrawOpen(true);
                   }}
@@ -349,8 +421,22 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
               <Text style={styles.walletMeta}>
                 {payoutAccountLabel
                   ? `Linked Payout Account: ${payoutAccountLabel} • Min withdrawal ₹100`
-                  : 'Linked payout account awaiting KYC / backend verification'}
+                  : 'Link a UPI ID or Bank Account for RazorpayX withdrawals'}
               </Text>
+              <Pressable
+                onPress={() => {
+                  setLinkError(null);
+                  setLinkAccountOpen(true);
+                }}
+                style={styles.linkAccBtn}
+              >
+                <Ionicons name="add-circle-outline" size={15} color={COLORS.textPrimary} />
+                <Text style={styles.linkAccBtnText}>
+                  {payoutAccounts.length > 0
+                    ? 'Manage / Link Bank or UPI'
+                    : 'Link Bank Account or UPI ID'}
+                </Text>
+              </Pressable>
             </View>
 
             {/* Transaction History Header & Video 2 Sub-tabs */}
@@ -414,7 +500,7 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
                     <Text style={styles.txTitle}>{tx.title}</Text>
                     <Text style={styles.txSub}>{`${tx.dateGroup} • ${tx.subtitle}`}</Text>
                   </View>
-                  <View style={{ alignItems: 'flex-end' }}>
+                  <View style={{ alignItems: 'flex-end', gap: 4 }}>
                     <Text
                       style={[
                         styles.txAmt,
@@ -424,6 +510,14 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
                       {`${tx.type === 'credit' ? '+' : '-'} ₹${tx.amountInr.toLocaleString('en-IN')}`}
                     </Text>
                     <Text style={styles.txStatus}>{tx.status}</Text>
+                    {tx.status === 'Pending' && tx.type === 'debit' && tx.referenceId ? (
+                      <Pressable
+                        onPress={() => void syncPayoutStatus(tx.referenceId!)}
+                        style={styles.syncStatusPill}
+                      >
+                        <Text style={styles.syncStatusPillText}>Check Status</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                 </View>
               ))
@@ -447,6 +541,32 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
         title="Money Transfer / Withdrawal"
       >
         <View style={styles.modalBody}>
+          {payoutAccounts.length > 0 ? (
+            <View style={styles.filterChipRow}>
+              {payoutAccounts.slice(0, 3).map((acc) => {
+                const selected = selectedPayoutAccId === acc.id;
+                return (
+                  <Pressable
+                    key={acc.id}
+                    onPress={() => {
+                      setSelectedPayoutAccId(acc.id);
+                      setWithdrawDest(acc.accountLabel);
+                    }}
+                    style={[styles.filterChip, selected && styles.filterChipActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        selected && styles.filterChipTextActive,
+                      ]}
+                    >
+                      {acc.accountLabel}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
           <Text style={styles.modalLabel}>Amount (₹)</Text>
           <TextInput
             value={withdrawAmount}
@@ -458,8 +578,11 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
           <Text style={styles.modalLabel}>Bank Account or UPI ID</Text>
           <TextInput
             value={withdrawDest}
-            onChangeText={setWithdrawDest}
-            placeholder="Enter verified UPI ID or bank reference"
+            onChangeText={(val) => {
+              setWithdrawDest(val);
+              setSelectedPayoutAccId(undefined);
+            }}
+            placeholder="Enter verified UPI ID (e.g. name@okicici)"
             style={styles.modalInput}
           />
           {withdrawError ? <Text style={styles.modalErr}>{withdrawError}</Text> : null}
@@ -467,6 +590,82 @@ export function RiderEarningsScreen({ navigation, route }: Props) {
             label="Confirm Withdrawal"
             loading={isSyncing}
             onPress={() => void handleConfirmWithdraw()}
+          />
+        </View>
+      </BottomSheetModal>
+
+      {/* Link Bank / UPI Payout Account Modal */}
+      <BottomSheetModal
+        visible={linkAccountOpen}
+        onClose={() => setLinkAccountOpen(false)}
+        title="Link Bank or UPI Payout Account"
+      >
+        <View style={styles.modalBody}>
+          <View style={styles.filterChipRow}>
+            {(['upi', 'bank'] as const).map((kind) => {
+              const active = linkType === kind;
+              return (
+                <Pressable
+                  key={kind}
+                  onPress={() => {
+                    setLinkType(kind);
+                    setLinkError(null);
+                  }}
+                  style={[styles.filterChip, active && styles.filterChipActive]}
+                >
+                  <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                    {kind === 'upi' ? 'UPI ID (Instant)' : 'Bank Account (IMPS)'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <Text style={styles.modalLabel}>Account Holder Name (Optional)</Text>
+          <TextInput
+            value={linkHolderName}
+            onChangeText={setLinkHolderName}
+            placeholder="Full legal name"
+            style={styles.modalInput}
+          />
+
+          {linkType === 'upi' ? (
+            <>
+              <Text style={styles.modalLabel}>UPI VPA ID</Text>
+              <TextInput
+                value={linkUpiId}
+                onChangeText={setLinkUpiId}
+                autoCapitalize="none"
+                placeholder="captain@okicici"
+                style={styles.modalInput}
+              />
+            </>
+          ) : (
+            <>
+              <Text style={styles.modalLabel}>Bank Account Number</Text>
+              <TextInput
+                value={linkAccNumber}
+                onChangeText={setLinkAccNumber}
+                keyboardType="numeric"
+                placeholder="123456789012"
+                style={styles.modalInput}
+              />
+              <Text style={styles.modalLabel}>IFSC Code</Text>
+              <TextInput
+                value={linkIfsc}
+                onChangeText={setLinkIfsc}
+                autoCapitalize="characters"
+                placeholder="HDFC0001234"
+                style={styles.modalInput}
+              />
+            </>
+          )}
+
+          {linkError ? <Text style={styles.modalErr}>{linkError}</Text> : null}
+          <PrimaryButton
+            label="Save Payout Account"
+            loading={isSyncing}
+            onPress={() => void handleSavePayoutAccount()}
           />
         </View>
       </BottomSheetModal>
@@ -731,5 +930,30 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
   },
   modalErr: { fontFamily: FONT_FAMILIES.poppinsMedium, fontSize: 12, color: COLORS.dangerRed },
+  linkAccBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.creamTag,
+  },
+  linkAccBtnText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 11.5,
+    color: COLORS.textPrimary,
+  },
+  syncStatusPill: {
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.creamTag,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  syncStatusPillText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 10,
+    color: COLORS.brandGoldText,
+  },
   pressed: { opacity: 0.88 },
 });

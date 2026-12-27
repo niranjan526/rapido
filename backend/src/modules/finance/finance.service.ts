@@ -1,10 +1,18 @@
 import { VEHICLE_PRICING_CATALOG } from '../../config/catalog.js';
 import { getPrisma } from '../../db/prisma.js';
-import { emitToDriver } from '../../realtime/socket.js';
+import { emitToDriver, emitToUser } from '../../realtime/socket.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
 import { d, moneyNumber } from '../../utils/decimal.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../../utils/pagination.js';
+import {
+  createRazorpayXContact,
+  createRazorpayXFundAccount,
+  createRazorpayXPayout,
+  fetchRazorpayXPayout,
+  isRazorpayXConfigured,
+  type RazorpayXPayoutResponse,
+} from '../payments/razorpay.client.js';
 
 function getPeriodRange(period: 'lifetime' | 'daily' | 'weekly' | 'monthly'): Date | null {
   const now = new Date();
@@ -197,7 +205,10 @@ export async function addPayoutAccount(
   const prisma = getPrisma();
   const driver = await prisma.driver.findUnique({
     where: { userId },
-    include: { user: { select: { fullName: true } } },
+    include: {
+      user: { select: { fullName: true, email: true, phone: true } },
+      payoutAccounts: { orderBy: { createdAt: 'desc' }, take: 5 },
+    },
   });
   if (!driver) {
     throw new NotFoundError('Driver profile not found.');
@@ -239,6 +250,41 @@ export async function addPayoutAccount(
     });
   });
 
+  if (isRazorpayXConfigured()) {
+    try {
+      const contactId =
+        driver.payoutAccounts?.find((a) => a.gatewayContactId)?.gatewayContactId ??
+        (
+          await createRazorpayXContact({
+            name: created.holderName,
+            email: driver.user.email,
+            contact: driver.user.phone,
+            referenceId: driver.id,
+          })
+        ).id;
+
+      const fundAcc = await createRazorpayXFundAccount({
+        contactId,
+        accountType: input.accountType,
+        holderName: created.holderName,
+        upiId: created.upiId,
+        accountNumber: created.accountNumber,
+        ifscCode: created.ifscCode,
+      });
+
+      const updated = await prisma.payoutAccount.update({
+        where: { id: created.id },
+        data: {
+          gatewayContactId: contactId,
+          gatewayFundAccountId: fundAcc.id,
+        },
+      });
+      return updated;
+    } catch {
+      // Fall back cleanly if RazorpayX validation is deferred until payout initiation
+    }
+  }
+
   return created;
 }
 
@@ -263,17 +309,322 @@ export async function deletePayoutAccount(userId: string, accountId: string) {
   return { deleted: true };
 }
 
+async function ensureRazorpayXFundAccountForPayout(
+  driver: {
+    id: string;
+    user: { fullName: string; email: string | null; phone: string | null };
+  },
+  account: {
+    id: string;
+    accountType: string;
+    holderName: string;
+    upiId: string | null;
+    accountNumber: string | null;
+    ifscCode: string | null;
+    gatewayContactId: string | null;
+    gatewayFundAccountId: string | null;
+  }
+): Promise<{ contactId: string; fundAccountId: string }> {
+  if (account.gatewayContactId && account.gatewayFundAccountId) {
+    return {
+      contactId: account.gatewayContactId,
+      fundAccountId: account.gatewayFundAccountId,
+    };
+  }
+
+  const prisma = getPrisma();
+  let contactId = account.gatewayContactId;
+  if (!contactId) {
+    const existingWithContact = await prisma.payoutAccount.findFirst({
+      where: { driverId: driver.id, gatewayContactId: { not: null } },
+      select: { gatewayContactId: true },
+    });
+    if (existingWithContact?.gatewayContactId) {
+      contactId = existingWithContact.gatewayContactId;
+    } else {
+      const contact = await createRazorpayXContact({
+        name: account.holderName || driver.user.fullName,
+        email: driver.user.email,
+        contact: driver.user.phone,
+        referenceId: driver.id,
+      });
+      contactId = contact.id;
+    }
+  }
+
+  let fundAccountId = account.gatewayFundAccountId;
+  if (!fundAccountId) {
+    const fundAcc = await createRazorpayXFundAccount({
+      contactId,
+      accountType: account.accountType === 'bank' ? 'bank' : 'upi',
+      holderName: account.holderName || driver.user.fullName,
+      upiId: account.upiId,
+      accountNumber: account.accountNumber,
+      ifscCode: account.ifscCode,
+    });
+    fundAccountId = fundAcc.id;
+  }
+
+  await prisma.payoutAccount.update({
+    where: { id: account.id },
+    data: {
+      gatewayContactId: contactId,
+      gatewayFundAccountId: fundAccountId,
+    },
+  });
+
+  return { contactId, fundAccountId };
+}
+
+function mapRazorpayXPayoutStatus(
+  rzpStatus: string
+): 'processing' | 'completed' | 'failed' {
+  if (rzpStatus === 'processed') return 'completed';
+  if (rzpStatus === 'reversed' || rzpStatus === 'cancelled' || rzpStatus === 'rejected') {
+    return 'failed';
+  }
+  return 'processing';
+}
+
+async function refundFailedPayoutTransaction(payoutId: string, failureReason: string) {
+  const prisma = getPrisma();
+  const payout = await prisma.payoutRequest.findUnique({ where: { id: payoutId } });
+  if (!payout || payout.status === 'failed' || payout.status === 'completed') {
+    return payout;
+  }
+
+  const now = new Date();
+  const amountDec = d(payout.amountInr);
+  const updatedPayout = await prisma.$transaction(async (tx) => {
+    const wallet = await tx.wallet.findUnique({ where: { id: payout.walletId } });
+    if (wallet) {
+      const before = d(wallet.balanceInr);
+      const after = before.plus(amountDec);
+      const rawPending = d(wallet.pendingInr).minus(amountDec);
+      const nextPending = rawPending.lt(0) ? d(0) : rawPending;
+
+      await tx.wallet.update({
+        where: { id: wallet.id },
+        data: {
+          balanceInr: after.toFixed(2),
+          pendingInr: nextPending.toFixed(2),
+          transfersUsedToday: Math.max(0, wallet.transfersUsedToday - 1),
+        },
+      });
+
+      const refundKey = `payout_refund:${payout.id}`;
+      const existingRefund = await tx.walletTransaction.findUnique({
+        where: { idempotencyKey: refundKey },
+      });
+      if (!existingRefund) {
+        await tx.walletTransaction.create({
+          data: {
+            id: generatePrefixedId('WTX'),
+            walletId: wallet.id,
+            userId: wallet.userId,
+            roleScope: 'captain',
+            txType: 'credit',
+            category: 'refund',
+            title: 'Payout Reversed / Refunded',
+            subtitle: failureReason,
+            amountInr: amountDec.toFixed(2),
+            balanceBeforeInr: before.toFixed(2),
+            balanceAfterInr: after.toFixed(2),
+            status: 'completed',
+            referenceId: payout.id,
+            idempotencyKey: refundKey,
+          },
+        });
+      }
+
+      await tx.walletTransaction.updateMany({
+        where: { referenceId: payout.id, category: 'payout' },
+        data: { status: 'failed' },
+      });
+
+      await tx.financialLedger.create({
+        data: {
+          id: generatePrefixedId('LED'),
+          driverId: payout.driverId,
+          entryType: 'payout_failed_refund',
+          accountBucket: 'payout_clearing',
+          direction: 'CREDIT',
+          amountInr: amountDec.toFixed(2),
+          referenceId: payout.id,
+          idempotencyKey: `led:payout_refund:${payout.id}`,
+          notes: failureReason,
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          id: generatePrefixedId('NTF'),
+          userId: wallet.userId,
+          roleScope: 'captain',
+          kind: 'payment',
+          title: 'Payout Failed — Amount Refunded',
+          body: `₹${amountDec.toFixed(2)} payout failed (${failureReason}) and was refunded to your Captain Wallet.`,
+        },
+      });
+    }
+
+    return tx.payoutRequest.update({
+      where: { id: payout.id },
+      data: {
+        status: 'failed',
+        failureReason,
+        settledAt: now,
+      },
+    });
+  });
+
+  emitToDriver(payout.driverId, 'wallet:payout_failed', {
+    payoutId: payout.id,
+    status: 'failed',
+    reason: failureReason,
+  });
+
+  return updatedPayout;
+}
+
+export async function reconcilePayoutWithGateway(
+  payoutId: string,
+  rzpPayout: RazorpayXPayoutResponse
+) {
+  const prisma = getPrisma();
+  const payout = await prisma.payoutRequest.findUnique({ where: { id: payoutId } });
+  if (!payout) {
+    throw new NotFoundError('Payout request not found.');
+  }
+
+  const nextStatus = mapRazorpayXPayoutStatus(rzpPayout.status);
+  if (payout.status === 'completed' || payout.status === 'failed') {
+    return prisma.payoutRequest.update({
+      where: { id: payout.id },
+      data: {
+        gatewayPayoutId: rzpPayout.id,
+        gatewayStatus: rzpPayout.status,
+        gatewayMode: rzpPayout.mode,
+        ...(rzpPayout.utr ? { gatewayUtr: rzpPayout.utr } : {}),
+      },
+    });
+  }
+
+  if (nextStatus === 'failed') {
+    const updatedBase = await prisma.payoutRequest.update({
+      where: { id: payout.id },
+      data: {
+        gatewayPayoutId: rzpPayout.id,
+        gatewayStatus: rzpPayout.status,
+        gatewayMode: rzpPayout.mode,
+        ...(rzpPayout.utr ? { gatewayUtr: rzpPayout.utr } : {}),
+      },
+    });
+    const refunded = await refundFailedPayoutTransaction(
+      updatedBase.id,
+      rzpPayout.failure_reason || `RazorpayX payout ${rzpPayout.status}`
+    );
+    return refunded ?? updatedBase;
+  }
+
+  if (nextStatus === 'completed') {
+    const now = new Date();
+    const amountDec = d(payout.amountInr);
+    const updated = await prisma.$transaction(async (tx) => {
+      const wallet = await tx.wallet.findUnique({ where: { id: payout.walletId } });
+      if (wallet) {
+        const rawPending = d(wallet.pendingInr).minus(amountDec);
+        const nextPending = rawPending.lt(0) ? d(0) : rawPending;
+        await tx.wallet.update({
+          where: { id: wallet.id },
+          data: {
+            pendingInr: nextPending.toFixed(2),
+            lifetimeWithdrawnInr: d(wallet.lifetimeWithdrawnInr).plus(amountDec).toFixed(2),
+          },
+        });
+        await tx.walletTransaction.updateMany({
+          where: { referenceId: payout.id, category: 'payout' },
+          data: { status: 'completed' },
+        });
+        await tx.financialLedger.create({
+          data: {
+            id: generatePrefixedId('LED'),
+            driverId: payout.driverId,
+            entryType: 'payout_settled',
+            accountBucket: 'payout_clearing',
+            direction: 'CREDIT',
+            amountInr: amountDec.toFixed(2),
+            referenceId: rzpPayout.id,
+            idempotencyKey: `led:payout_settled:${payout.id}`,
+            notes: `RazorpayX ${rzpPayout.mode} settled${rzpPayout.utr ? ` (UTR ${rzpPayout.utr})` : ''}`,
+          },
+        });
+        await tx.notification.create({
+          data: {
+            id: generatePrefixedId('NTF'),
+            userId: wallet.userId,
+            roleScope: 'captain',
+            kind: 'payment',
+            title: 'Bank / UPI Payout Settled',
+            body: `₹${amountDec.toFixed(2)} transferred via ${rzpPayout.mode}${rzpPayout.utr ? ` • UTR ${rzpPayout.utr}` : ''}.`,
+          },
+        });
+      }
+
+      return tx.payoutRequest.update({
+        where: { id: payout.id },
+        data: {
+          status: 'completed',
+          gatewayPayoutId: rzpPayout.id,
+          gatewayStatus: rzpPayout.status,
+          gatewayMode: rzpPayout.mode,
+          gatewayUtr: rzpPayout.utr ?? null,
+          settledAt: now,
+        },
+      });
+    });
+
+    emitToDriver(payout.driverId, 'wallet:payout_processed', {
+      payoutId: updated.id,
+      status: 'completed',
+      utr: updated.gatewayUtr,
+    });
+    return updated;
+  }
+
+  // processing / queued
+  return prisma.payoutRequest.update({
+    where: { id: payout.id },
+    data: {
+      status: 'processing',
+      gatewayPayoutId: rzpPayout.id,
+      gatewayStatus: rzpPayout.status,
+      gatewayMode: rzpPayout.mode,
+      gatewayUtr: rzpPayout.utr ?? null,
+    },
+  });
+}
+
 export async function requestPayout(
   userId: string,
   input: {
     amountInr: number;
     destination?: string;
+    destinationLabel?: string;
     payoutAccountId?: string;
     idempotencyKey: string;
   }
 ) {
   const prisma = getPrisma();
-  const driver = await getDriverOrThrow(userId);
+  const driver = await prisma.driver.findUnique({
+    where: { userId },
+    include: {
+      user: { select: { fullName: true, email: true, phone: true } },
+    },
+  });
+  if (!driver) {
+    throw new NotFoundError('Driver profile not found.');
+  }
 
   const existingIdemp = await prisma.payoutRequest.findUnique({
     where: { idempotencyKey: input.idempotencyKey },
@@ -300,19 +651,46 @@ export async function requestPayout(
     );
   }
 
-  let resolvedDestination = input.destination?.trim() || '';
-  if (!resolvedDestination) {
-    const acc = input.payoutAccountId
-      ? await prisma.payoutAccount.findFirst({
-          where: { id: input.payoutAccountId, driverId: driver.id },
-        })
-      : await prisma.payoutAccount.findFirst({
-          where: { driverId: driver.id, isPrimary: true },
-        });
-    if (!acc) {
+  let resolvedDestination =
+    input.destination?.trim() || input.destinationLabel?.trim() || '';
+  let resolvedAccount = input.payoutAccountId
+    ? await prisma.payoutAccount.findFirst({
+        where: { id: input.payoutAccountId, driverId: driver.id },
+      })
+    : null;
+
+  if (!resolvedAccount && !resolvedDestination) {
+    resolvedAccount = await prisma.payoutAccount.findFirst({
+      where: { driverId: driver.id, isPrimary: true },
+    });
+    if (!resolvedAccount) {
       throw new BadRequestError('Link a bank account or UPI ID before requesting payout.');
     }
-    resolvedDestination = acc.accountLabel;
+    resolvedDestination = resolvedAccount.accountLabel;
+  } else if (!resolvedAccount && resolvedDestination) {
+    const normalizedDest = resolvedDestination.replace(/^UPI\s*•\s*/i, '').trim();
+    resolvedAccount = await prisma.payoutAccount.findFirst({
+      where: {
+        driverId: driver.id,
+        OR: [{ upiId: normalizedDest }, { accountLabel: resolvedDestination }],
+      },
+    });
+    if (!resolvedAccount && isRazorpayXConfigured() && normalizedDest.includes('@')) {
+      resolvedAccount = await prisma.payoutAccount.create({
+        data: {
+          id: generatePrefixedId('PA'),
+          driverId: driver.id,
+          accountType: 'upi',
+          accountLabel: `UPI • ${normalizedDest}`,
+          holderName: driver.user.fullName,
+          upiId: normalizedDest,
+          isPrimary: false,
+          isVerified: true,
+        },
+      });
+    }
+  } else if (resolvedAccount && !resolvedDestination) {
+    resolvedDestination = resolvedAccount.accountLabel;
   }
 
   const created = await prisma.$transaction(async (tx) => {
@@ -406,24 +784,132 @@ export async function requestPayout(
     return payout;
   });
 
+  let finalPayout = created;
+  let gatewayModeUsed: 'razorpayx' | 'manual_pending' = 'manual_pending';
+
+  if (isRazorpayXConfigured() && resolvedAccount) {
+    try {
+      const { fundAccountId } = await ensureRazorpayXFundAccountForPayout(
+        driver,
+        resolvedAccount
+      );
+      const rzpPayout = await createRazorpayXPayout({
+        fundAccountId,
+        amountPaise: Math.round(reqAmount.mul(100).toNumber()),
+        mode: resolvedAccount.accountType === 'upi' ? 'UPI' : 'IMPS',
+        referenceId: created.id,
+        narration: `Ultra Rapido ${driver.captainCode || created.id}`,
+        idempotencyKey: input.idempotencyKey,
+      });
+      finalPayout = await reconcilePayoutWithGateway(created.id, rzpPayout);
+      gatewayModeUsed = 'razorpayx';
+    } catch (err) {
+      const reason =
+        err instanceof Error ? err.message : 'RazorpayX payout request failed.';
+      await refundFailedPayoutTransaction(created.id, reason);
+      throw err;
+    }
+  }
+
   emitToDriver(driver.id, 'wallet:payout_requested', {
-    payoutId: created.id,
-    amountInr: moneyNumber(created.amountInr),
-    status: created.status,
+    payoutId: finalPayout.id,
+    amountInr: moneyNumber(finalPayout.amountInr),
+    status: finalPayout.status,
+    gatewayStatus: finalPayout.gatewayStatus ?? null,
+    gatewayUtr: finalPayout.gatewayUtr ?? null,
+  });
+  emitToUser(userId, 'wallet:updated', {
+    roleScope: 'captain',
+    payoutId: finalPayout.id,
   });
 
   const serializedPayout = {
-    ...created,
-    amountInr: moneyNumber(created.amountInr),
-    requestedAtIso: created.requestedAt.toISOString(),
+    ...finalPayout,
+    amountInr: moneyNumber(finalPayout.amountInr),
+    requestedAtIso: finalPayout.requestedAt.toISOString(),
+    settledAtIso: finalPayout.settledAt?.toISOString() ?? null,
   };
 
   return {
     idempotent: false,
     duplicatePrevented: false,
+    gatewayMode: gatewayModeUsed,
     payout: serializedPayout,
     payoutRequest: serializedPayout,
   };
+}
+
+export async function syncPayoutStatus(userId: string, payoutId: string) {
+  const prisma = getPrisma();
+  const driver = await getDriverOrThrow(userId);
+  const payout = await prisma.payoutRequest.findFirst({
+    where: { id: payoutId, driverId: driver.id },
+  });
+  if (!payout) {
+    throw new NotFoundError('Payout request not found.');
+  }
+
+  if (!payout.gatewayPayoutId || !isRazorpayXConfigured()) {
+    return {
+      synced: false,
+      payout: {
+        ...payout,
+        amountInr: moneyNumber(payout.amountInr),
+        requestedAtIso: payout.requestedAt.toISOString(),
+        settledAtIso: payout.settledAt?.toISOString() ?? null,
+      },
+    };
+  }
+
+  const rzpPayout = await fetchRazorpayXPayout(payout.gatewayPayoutId);
+  const updated = await reconcilePayoutWithGateway(payout.id, rzpPayout);
+  return {
+    synced: true,
+    payout: {
+      ...updated,
+      amountInr: moneyNumber(updated.amountInr),
+      requestedAtIso: updated.requestedAt.toISOString(),
+      settledAtIso: updated.settledAt?.toISOString() ?? null,
+    },
+  };
+}
+
+export async function applyRazorpayXPayoutWebhook(
+  _event: string,
+  payoutEntity: {
+    id: string;
+    status: string;
+    utr?: string | null;
+    failure_reason?: string | null;
+    reference_id?: string | null;
+  }
+) {
+  const prisma = getPrisma();
+  const payout = await prisma.payoutRequest.findFirst({
+    where: {
+      OR: [
+        { gatewayPayoutId: payoutEntity.id },
+        ...(payoutEntity.reference_id ? [{ id: payoutEntity.reference_id }] : []),
+      ],
+    },
+  });
+  if (!payout) {
+    return null;
+  }
+
+  return reconcilePayoutWithGateway(payout.id, {
+    id: payoutEntity.id,
+    entity: 'payout',
+    fund_account_id: '',
+    amount: Math.round(moneyNumber(payout.amountInr) * 100),
+    currency: 'INR',
+    mode: payout.gatewayMode || 'IMPS',
+    purpose: 'payout',
+    status: payoutEntity.status as RazorpayXPayoutResponse['status'],
+    utr: payoutEntity.utr ?? null,
+    failure_reason: payoutEntity.failure_reason ?? null,
+    reference_id: payoutEntity.reference_id ?? payout.id,
+  });
 }
 
 export async function listPayouts(
