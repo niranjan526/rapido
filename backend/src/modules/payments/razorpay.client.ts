@@ -30,6 +30,15 @@ export interface RazorpayPaymentResponse {
   vpa?: string;
 }
 
+export interface RazorpayRefundResponse {
+  id: string;
+  entity: string;
+  amount: number;
+  currency: string;
+  payment_id: string;
+  status: string;
+}
+
 export interface RazorpayPaymentLinkResponse {
   id: string;
   short_url: string;
@@ -197,6 +206,25 @@ export async function fetchRazorpayPayment(
   return razorpayFetch<RazorpayPaymentResponse>(
     `/payments/${encodeURIComponent(paymentId)}`,
     { method: 'GET' }
+  );
+}
+
+export async function createRazorpayRefund(params: {
+  paymentId: string;
+  amountPaise?: number;
+  notes?: Record<string, string>;
+}): Promise<RazorpayRefundResponse> {
+  return razorpayFetch<RazorpayRefundResponse>(
+    `/payments/${encodeURIComponent(params.paymentId)}/refund`,
+    {
+      method: 'POST',
+      body: {
+        ...(typeof params.amountPaise === 'number' && params.amountPaise > 0
+          ? { amount: params.amountPaise }
+          : {}),
+        ...(params.notes ? { notes: params.notes } : {}),
+      },
+    }
   );
 }
 

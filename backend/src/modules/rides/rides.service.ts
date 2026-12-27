@@ -21,6 +21,7 @@ import {
   calculateFareFromConfig,
 } from '../finance/fareEngine.service.js';
 import * as distancePassService from '../passes/distancePass.service.js';
+import * as paymentsService from '../payments/payments.service.js';
 import * as rideOtpService from '../rideOtp/rideOtp.service.js';
 
 async function getPricingConfigForCategory(category: string) {
@@ -212,6 +213,7 @@ export async function bookRide(
     stops?: string[];
     vehicleId: VehicleCategory;
     paymentMethodId: string;
+    gatewayPaymentId?: string;
     quotedFareInr: number;
     routeDistanceKm?: number;
     passId?: string;
@@ -248,13 +250,18 @@ export async function bookRide(
   const paymentMethod = await prisma.paymentMethod.findUnique({
     where: { id: input.paymentMethodId },
   });
+  const lowerPayId = input.paymentMethodId.toLowerCase();
   const resolvedPayType =
     paymentMethod?.methodType ??
-    (input.paymentMethodId.includes('wallet')
+    (lowerPayId.includes('wallet')
       ? 'wallet'
-      : input.paymentMethodId.includes('upi')
+      : lowerPayId.includes('upi')
         ? 'upi'
-        : 'cash');
+        : lowerPayId.includes('card')
+          ? 'card'
+          : lowerPayId.includes('pass')
+            ? 'pass'
+            : 'cash');
 
   let bookingType: 'standard' | 'route_pass' | 'distance_pass' = 'standard';
   let passCoverage = {
@@ -305,6 +312,29 @@ export async function bookRide(
   const orderCode = `UR-${Date.now().toString(36).toUpperCase().slice(-6)}`;
   const meta = VEHICLE_PRICING_CATALOG[input.vehicleId] ?? VEHICLE_PRICING_CATALOG.bike;
   const serverEstimatedFare = d(fareCalc.grossFareInr);
+  const payableAfterPass = d(passCoverage.uncoveredFareInr);
+
+  if (customerId && resolvedPayType === 'wallet' && payableAfterPass.gt(0)) {
+    const custWallet = await prisma.wallet.findUnique({
+      where: {
+        userId_accountScope: {
+          userId: customerId,
+          accountScope: 'customer',
+        },
+      },
+    });
+    const availInr = moneyNumber(custWallet?.balanceInr ?? 0);
+    if (!custWallet || d(custWallet.balanceInr).lt(payableAfterPass)) {
+      throw new BadRequestError(
+        `Insufficient Ultra Wallet balance (₹${availInr.toFixed(2)}). Top up at least ₹${payableAfterPass.toFixed(2)} or choose UPI, Card, or Cash.`,
+        {
+          availableBalanceInr: availInr,
+          requiredAmountInr: moneyNumber(payableAfterPass),
+        },
+        'INSUFFICIENT_WALLET_BALANCE'
+      );
+    }
+  }
 
   const ride = await prisma.$transaction(async (tx) => {
     const createdRide = await tx.ride.create({
@@ -365,6 +395,20 @@ export async function bookRide(
         reason: 'Customer booked ride',
       },
     });
+
+    if (input.gatewayPaymentId) {
+      await tx.gatewayPayment.updateMany({
+        where: {
+          id: input.gatewayPaymentId,
+          userId: customerId,
+          purpose: 'ride_payment',
+          status: 'captured',
+        },
+        data: {
+          referenceId: createdRide.id,
+        },
+      });
+    }
 
     return createdRide;
   });
@@ -568,6 +612,7 @@ export async function completeRide(
     let uncoveredFare = d(fareCalc.grossFareInr);
     let distanceDeductionRecord = null;
     let passCoveredAmount = d(0);
+    let customerWalletBalanceAfter: number | null = null;
 
     if (existing.passId && existing.bookingType === 'distance_pass') {
       const ded = await distancePassService.deductDistanceOnCompletionTx(tx, {
@@ -677,6 +722,7 @@ export async function completeRide(
             idempotencyKey: `cust:${input.idempotencyKey}`,
           },
         });
+        customerWalletBalanceAfter = moneyNumber(after);
       }
     }
 
@@ -875,6 +921,7 @@ export async function completeRide(
       passCoverageStatus,
       deductedDistanceKm: Number(deductedDistanceKm),
       uncoveredFareInr: moneyNumber(uncoveredFare),
+      customerWalletBalanceAfter,
       updatedPass: updatedPassRow?.distanceDetails
         ? {
             id: updatedPassRow.id,
@@ -886,6 +933,14 @@ export async function completeRide(
         : null,
     };
   });
+
+  if (existing.customerId && result.customerWalletBalanceAfter !== null) {
+    emitToUser(existing.customerId, 'wallet:updated', {
+      roleScope: 'customer',
+      balanceInr: result.customerWalletBalanceAfter,
+      rideId: existing.id,
+    });
+  }
 
   emitToRide(existing.id, 'ride:status', {
     rideId: existing.id,
@@ -953,6 +1008,10 @@ export async function cancelRideWithoutDeduction(rideId: string, reason: string)
   });
 
   await rideOtpService.invalidateRideOtpsForRide(ride.id);
+  const gatewayRefund =
+    ride.status !== 'cancelled'
+      ? await paymentsService.refundCapturedRidePayment(ride.id, reason)
+      : { refunded: false };
   const cancelPayload = {
     rideId: ride.id,
     status: 'cancelled',
@@ -972,6 +1031,7 @@ export async function cancelRideWithoutDeduction(rideId: string, reason: string)
     cancelled: true,
     ride: updated,
     deductedDistanceKm: 0,
+    gatewayRefund,
   };
 }
 

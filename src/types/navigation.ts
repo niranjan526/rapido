@@ -107,6 +107,8 @@ export type RootStackParamList = {
     pickupAddress: string;
     dropAddress: string;
     paymentLabel: string;
+    paymentMethodId?: string;
+    gatewayPaymentId?: string;
     routeDistanceKm?: number;
     routeDurationMinutes?: number;
     passCoverage?: RidePassCoverage;

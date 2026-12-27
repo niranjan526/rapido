@@ -15,6 +15,7 @@ import * as routePassService from '../passes/routePass.service.js';
 import {
   createRazorpayOrder,
   createRazorpayPaymentLink,
+  createRazorpayRefund,
   fetchRazorpayPayment,
   fetchRazorpayPaymentLink,
   isRazorpayConfigured,
@@ -803,4 +804,80 @@ export async function handleRazorpayWebhook(rawBody: Buffer, signature: string) 
   }
 
   return { received: true, event };
+}
+
+export async function refundCapturedRidePayment(
+  rideId: string,
+  reason: string
+): Promise<{ refunded: boolean; refundId?: string; amountInr?: number }> {
+  const prisma = getPrisma();
+  const captured = await prisma.gatewayPayment.findFirst({
+    where: {
+      referenceId: rideId,
+      purpose: 'ride_payment',
+      status: 'captured',
+    },
+  });
+  if (!captured?.razorpayPaymentId || !isRazorpayConfigured()) {
+    return { refunded: false };
+  }
+
+  const amountDec = d(captured.amountInr);
+  const amountPaise = Math.round(amountDec.mul(100).toNumber());
+
+  try {
+    const refund = await createRazorpayRefund({
+      paymentId: captured.razorpayPaymentId,
+      amountPaise,
+      notes: { rideId, reason },
+    });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.gatewayPayment.update({
+        where: { id: captured.id },
+        data: { status: 'refunded' },
+      });
+
+      const ledKey = `led:rzp_refund:${captured.id}`;
+      const existingLed = await tx.financialLedger.findFirst({
+        where: { idempotencyKey: ledKey },
+      });
+      if (!existingLed) {
+        await tx.financialLedger.create({
+          data: {
+            id: generatePrefixedId('LED'),
+            rideId,
+            entryType: 'ride_gateway_refund',
+            accountBucket: 'customer_payment',
+            direction: 'DEBIT',
+            amountInr: amountDec.toFixed(2),
+            referenceId: refund.id,
+            idempotencyKey: ledKey,
+            notes: `Razorpay refund (${refund.id}) for cancelled ride: ${reason}`,
+          },
+        });
+      }
+
+      await tx.notification.create({
+        data: {
+          id: generatePrefixedId('NTF'),
+          userId: captured.userId,
+          roleScope: 'customer',
+          kind: 'payment',
+          rideId,
+          title: 'Ride Payment Refunded',
+          body: `₹${amountDec.toFixed(2)} refund initiated via Razorpay (${refund.id}) for your cancelled ride.`,
+        },
+      });
+    });
+
+    return {
+      refunded: true,
+      refundId: refund.id,
+      amountInr: moneyNumber(amountDec),
+    };
+  } catch (err) {
+    console.warn('[payments] Failed to refund Razorpay ride payment cleanly:', err);
+    return { refunded: false };
+  }
 }

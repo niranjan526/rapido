@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -18,7 +18,11 @@ import {
   razorpayPaymentService,
 } from '@/services/backendContract';
 import { startRazorpayCheckout } from '@/services/razorpayCheckout';
-import type { PaymentMethodType, RootStackParamList } from '@/types';
+import type {
+  PaymentMethodItem,
+  PaymentMethodType,
+  RootStackParamList,
+} from '@/types';
 import { evaluateRidePassCoverage } from '@/utils/distancePass';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RidePaymentSelection'>;
@@ -43,16 +47,67 @@ export function RidePaymentSelectionScreen({ navigation, route }: Props) {
     routeDistanceKm,
     passCoverage: initialCoverage,
   } = route.params;
-  const { accessToken, getEligibleDistancePassForVehicle } = useAppState();
+  const {
+    accessToken,
+    walletBalanceInr,
+    paymentMethods,
+    refreshWallet,
+    getEligibleDistancePassForVehicle,
+  } = useAppState();
   const [selectedMethodId, setSelectedMethodId] = useState(
     RIDE_PAYMENT_METHODS[0].id
   );
   const [notice, setNotice] = useState<string | null>(null);
   const [isPaying, setIsPaying] = useState(false);
 
+  useEffect(() => {
+    if (accessToken) {
+      void refreshWallet();
+    }
+  }, [accessToken, refreshWallet]);
+
+  const availableMethods = useMemo<PaymentMethodItem[]>(() => {
+    const cashOption: PaymentMethodItem =
+      RIDE_PAYMENT_METHODS.find((m) => m.type === 'cash') ?? {
+        id: 'pm-cash',
+        type: 'cash',
+        label: 'Cash',
+        subtitle: 'Pay directly to captain after ride',
+        isDefault: true,
+      };
+    const walletOption: PaymentMethodItem = {
+      id: 'pm-wallet',
+      type: 'wallet',
+      label: 'Ultra Wallet',
+      subtitle: `Balance: ₹${walletBalanceInr.toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`,
+      isDefault: false,
+    };
+
+    const extraDigital = paymentMethods.filter(
+      (m) => m.type === 'upi' || m.type === 'card'
+    );
+    const hasCard = extraDigital.some((m) => m.type === 'card');
+    const hasUpi = extraDigital.some((m) => m.type === 'upi');
+    const defaultCard = RIDE_PAYMENT_METHODS.find((m) => m.type === 'card');
+    const defaultUpi = RIDE_PAYMENT_METHODS.find((m) => m.type === 'upi');
+
+    const combined: PaymentMethodItem[] = [cashOption, walletOption, ...extraDigital];
+    if (!hasCard && defaultCard) combined.push(defaultCard);
+    if (!hasUpi && defaultUpi) combined.push(defaultUpi);
+
+    const seenIds = new Set<string>();
+    return combined.filter((item) => {
+      if (seenIds.has(item.id)) return false;
+      seenIds.add(item.id);
+      return true;
+    });
+  }, [paymentMethods, walletBalanceInr]);
+
   const selectedMethod =
-    RIDE_PAYMENT_METHODS.find((m) => m.id === selectedMethodId) ??
-    RIDE_PAYMENT_METHODS[0];
+    availableMethods.find((m) => m.id === selectedMethodId) ?? availableMethods[0];
   const vehicle = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
   const eligiblePass = getEligibleDistancePassForVehicle(vehicleId);
   const passCoverage =
@@ -67,10 +122,26 @@ export function RidePaymentSelectionScreen({ navigation, route }: Props) {
     isPassCovered && typeof passCoverage?.uncoveredFareInr === 'number'
       ? passCoverage.uncoveredFareInr
       : fareInr;
+  const isFullyCoveredPass = isPassCovered && effectiveFare <= 0;
+  const isInsufficientWallet =
+    selectedMethod.type === 'wallet' &&
+    effectiveFare > 0 &&
+    effectiveFare > walletBalanceInr;
 
   const handleConfirmAndBook = async () => {
     if (isPaying) return;
     setNotice(null);
+
+    if (isInsufficientWallet) {
+      setNotice(
+        `Ultra Wallet balance is ₹${walletBalanceInr.toFixed(2)}. Top up in Wallet or pick UPI, Card, or Cash.`
+      );
+      return;
+    }
+
+    const resolvedPaymentMethodId = isFullyCoveredPass
+      ? 'pass'
+      : selectedMethod.id;
 
     const requiresOnlineGateway =
       effectiveFare > 0 &&
@@ -102,9 +173,11 @@ export function RidePaymentSelectionScreen({ navigation, route }: Props) {
             fareInr: effectiveFare,
             pickupAddress,
             dropAddress,
-            paymentLabel: isPassCovered
+            paymentLabel: isFullyCoveredPass
               ? 'Distance Pass'
               : `${selectedMethod.label} (Paid)`,
+            paymentMethodId: resolvedPaymentMethodId,
+            gatewayPaymentId: outcome.verification?.gatewayPaymentId,
             routeDistanceKm,
             passCoverage: passCoverage ?? undefined,
           });
@@ -120,7 +193,8 @@ export function RidePaymentSelectionScreen({ navigation, route }: Props) {
       fareInr: effectiveFare,
       pickupAddress,
       dropAddress,
-      paymentLabel: isPassCovered ? 'Distance Pass' : selectedMethod.label,
+      paymentLabel: isFullyCoveredPass ? 'Distance Pass' : selectedMethod.label,
+      paymentMethodId: resolvedPaymentMethodId,
       routeDistanceKm,
       passCoverage: passCoverage ?? undefined,
     });
@@ -171,13 +245,13 @@ export function RidePaymentSelectionScreen({ navigation, route }: Props) {
         </Text>
 
         <View style={styles.optionsList}>
-          {RIDE_PAYMENT_METHODS.map((method) => (
+          {availableMethods.map((method) => (
             <RadioOptionRow
               key={method.id}
               title={method.label}
               subtitle={method.subtitle}
               iconName={ICON_BY_TYPE[method.type]}
-              selected={method.id === selectedMethodId}
+              selected={method.id === selectedMethod.id}
               onPress={() => {
                 setSelectedMethodId(method.id);
                 setNotice(null);
@@ -185,6 +259,25 @@ export function RidePaymentSelectionScreen({ navigation, route }: Props) {
             />
           ))}
         </View>
+
+        {isInsufficientWallet ? (
+          <View style={styles.walletWarnBanner}>
+            <Ionicons name="wallet-outline" size={18} color="#9A3412" />
+            <View style={styles.passAutoCopy}>
+              <Text style={styles.walletWarnText}>
+                {`Insufficient Ultra Wallet balance (₹${walletBalanceInr.toFixed(2)}). Need ₹${effectiveFare} for this ride.`}
+              </Text>
+              <Pressable
+                onPress={() =>
+                  navigation.navigate('MainTabs', { screen: 'WalletTab' })
+                }
+                hitSlop={6}
+              >
+                <Text style={styles.walletTopUpLink}>Top Up Wallet →</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
 
         <Pressable
           onPress={() => navigation.navigate('MainTabs', { screen: 'WalletTab' })}
@@ -298,5 +391,27 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
     borderTopWidth: 1,
     borderTopColor: COLORS.borderSubtle,
+  },
+  walletWarnBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.sm,
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    borderRadius: RADII.md,
+    padding: SPACING.md,
+  },
+  walletWarnText: {
+    fontFamily: FONT_FAMILIES.poppinsRegular,
+    fontSize: 12,
+    color: '#9A3412',
+    lineHeight: 17,
+  },
+  walletTopUpLink: {
+    marginTop: 4,
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 12,
+    color: COLORS.textPrimary,
   },
 });
