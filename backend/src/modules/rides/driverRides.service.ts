@@ -16,6 +16,7 @@ import {
 } from '../../utils/errors.js';
 import { haversineDistanceKm } from '../../utils/geo.js';
 import { buildPaginatedResponse, parsePagination } from '../../utils/pagination.js';
+import * as paymentsService from '../payments/payments.service.js';
 import * as rideOtpService from '../rideOtp/rideOtp.service.js';
 import * as ridesService from './rides.service.js';
 
@@ -840,6 +841,10 @@ export const driverRidesService = {
     });
 
     await rideOtpService.invalidateRideOtpsForRide(ride.id);
+    const gatewayRefund = await paymentsService.refundCapturedRidePayment(
+      ride.id,
+      input.reason
+    );
     const cancelPayload = {
       rideId: ride.id,
       status: 'cancelled',
@@ -855,6 +860,7 @@ export const driverRidesService = {
     return {
       cancelled: true,
       cancellationProtectionCreditedInr: eligibleForProtection ? moneyNumber(cancelFee) : 0,
+      gatewayRefund,
       ride: updated,
     };
   },

@@ -43,6 +43,7 @@ const bookRideSchema = z.object({
   stops: z.array(z.string().min(2)).max(2).optional(),
   vehicleId: vehicleEnum,
   paymentMethodId: z.string().min(1),
+  gatewayPaymentId: z.string().trim().min(1).optional(),
   quotedFareInr: z.number().nonnegative(),
   routeDistanceKm: z.number().positive().optional(),
   passId: z.string().optional(),

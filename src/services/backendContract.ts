@@ -214,6 +214,7 @@ export interface DistancePassBackendContract {
     dropLocation?: SelectedLocationData;
     vehicleId: VehicleId;
     paymentMethodId: string;
+    gatewayPaymentId?: string;
     quotedFareInr: number;
     routeDistanceKm?: number;
     passId?: string;

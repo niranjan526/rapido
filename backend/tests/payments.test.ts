@@ -84,6 +84,21 @@ beforeAll(async () => {
         );
       }
 
+      if (url.endsWith('/refund') && init?.method === 'POST') {
+        const paymentId = url.split('/payments/')[1].split('/')[0];
+        return new Response(
+          JSON.stringify({
+            id: `rfnd_test_${orderSeq++}`,
+            entity: 'refund',
+            amount: bodyObj.amount ?? 7200,
+            currency: 'INR',
+            payment_id: paymentId,
+            status: 'processed',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
       if (url.includes('/payments/pay_')) {
         const paymentId = url.split('/payments/')[1].split('?')[0];
         return new Response(
@@ -433,5 +448,93 @@ describe('Razorpay Payments & RazorpayX Payouts Integration', () => {
       .get('/api/driver/wallet')
       .set('Authorization', `Bearer ${driverToken}`);
     expect(Number(walletAfterRollback.body.balanceInr)).toBeCloseTo(startBal - 150, 2);
+  });
+
+  it('resolves card ride bookings accurately, enforces wallet balance guard, and refunds pre-paid Razorpay rides on cancel', async () => {
+    // Register a fresh customer with ₹0 wallet balance
+    const freshPhone = '9876500112';
+    const regRes = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Wallet Guard Rider',
+      phone: freshPhone,
+      password: 'password123',
+      role: 'customer',
+    });
+    expect(regRes.status).toBe(201);
+    const freshToken = regRes.body.accessToken as string;
+
+    // 1. Booking with pm-wallet on ₹0 balance must fail with 400 INSUFFICIENT_WALLET_BALANCE
+    const lowWalletRes = await request(app)
+      .post('/api/v1/rides/book')
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({
+        pickupAddress: 'Madhapur',
+        dropAddress: 'Hitech City',
+        pickupLat: 17.4486,
+        pickupLng: 78.3908,
+        dropLat: 17.439,
+        dropLng: 78.374,
+        vehicleId: 'bike',
+        paymentMethodId: 'pm-wallet',
+        quotedFareInr: 72,
+      });
+    expect(lowWalletRes.status).toBe(400);
+    expect(lowWalletRes.body.error.code).toBe('INSUFFICIENT_WALLET_BALANCE');
+
+    // 2. Booking with pm-card + verified pre-paid Razorpay ride payment resolves paymentMethodType === 'card'
+    const rideOrderRes = await request(app)
+      .post('/api/v1/payments/razorpay/order')
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({
+        purpose: 'ride_payment',
+        amountInr: 72,
+        paymentMethod: 'HDFC Bank Debit',
+      });
+    expect(rideOrderRes.status).toBe(201);
+
+    const cardPayId = 'pay_test_ride_card_01';
+    const verifyRidePay = await request(app)
+      .post('/api/v1/payments/razorpay/verify')
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({
+        orderId: rideOrderRes.body.orderId,
+        paymentId: cardPayId,
+        signature: signCheckout(rideOrderRes.body.orderId, cardPayId),
+      });
+    expect(verifyRidePay.status).toBe(200);
+    const gatewayPaymentId = verifyRidePay.body.gatewayPaymentId as string;
+
+    const cardBookRes = await request(app)
+      .post('/api/v1/rides/book')
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({
+        pickupAddress: 'Madhapur',
+        dropAddress: 'Hitech City',
+        pickupLat: 17.4486,
+        pickupLng: 78.3908,
+        dropLat: 17.439,
+        dropLng: 78.374,
+        vehicleId: 'bike',
+        paymentMethodId: 'pm-card',
+        gatewayPaymentId,
+        quotedFareInr: 72,
+      });
+    expect(cardBookRes.status, JSON.stringify(cardBookRes.body)).toBe(201);
+    expect(cardBookRes.body.ride.paymentMethodType).toBe('card');
+
+    // 3. Cancelling pre-paid ride triggers Razorpay refund and updates GatewayPayment status to 'refunded'
+    const cancelRes = await request(app)
+      .post(`/api/v1/rides/${cardBookRes.body.id}/cancel`)
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({ reason: 'Testing Razorpay refund on cancel' });
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.cancelled).toBe(true);
+    expect(cancelRes.body.gatewayRefund.refunded).toBe(true);
+    expect(cancelRes.body.gatewayRefund.refundId).toMatch(/^rfnd_test_/);
+
+    const refundedStatus = await request(app)
+      .get(`/api/v1/payments/status/${rideOrderRes.body.orderId}`)
+      .set('Authorization', `Bearer ${freshToken}`);
+    expect(refundedStatus.status).toBe(200);
+    expect(refundedStatus.body.status).toBe('refunded');
   });
 });

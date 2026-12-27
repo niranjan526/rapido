@@ -269,6 +269,8 @@ interface AppStateValue {
     assignedRiderId?: string;
     vehiclePlate?: string;
     paymentLabel?: string;
+    paymentMethodId?: string;
+    gatewayPaymentId?: string;
     bookingType?: BookingType;
     passId?: string;
     scheduledDateIso?: string;
@@ -1301,15 +1303,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (customerBackendConfig.isConfigured) {
         try {
           const payLower = (payload.paymentLabel ?? '').toLowerCase();
-          const paymentMethodId = effectiveCoverage
+          const inferredPayMethod = payLower.includes('wallet')
+            ? 'wallet'
+            : payLower.includes('upi')
+              ? 'upi'
+              : payLower.includes('card') ||
+                  payLower.includes('debit') ||
+                  payLower.includes('credit')
+                ? 'card'
+                : 'cash';
+          const isFullyCoveredPass =
+            effectiveCoverage?.coverageStatus === 'covered_by_pass' ||
+            (Boolean(effectiveCoverage?.coveredByDistancePass) &&
+              payload.fareInr <= 0);
+          const paymentMethodId = isFullyCoveredPass
             ? 'pass'
-            : payLower.includes('wallet')
-              ? 'wallet'
-              : payLower.includes('upi')
-                ? 'upi'
-                : payLower.includes('card')
-                  ? 'card'
-                  : 'cash';
+            : payload.paymentMethodId || inferredPayMethod;
 
           const response = await distancePassService.bookRideWithDistancePass({
             pickupAddress: payload.pickupAddress,
@@ -1322,6 +1331,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
             dropLocation: payload.dropLocation,
             vehicleId: payload.vehicleId,
             paymentMethodId,
+            ...(payload.gatewayPaymentId
+              ? { gatewayPaymentId: payload.gatewayPaymentId }
+              : {}),
             quotedFareInr: payload.fareInr,
             routeDistanceKm: payload.distanceKm,
             passId: effectiveCoverage?.passId,
@@ -1491,6 +1503,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           return next;
         });
 
+        if (accessToken) {
+          void customerWalletService
+            .fetchWalletSummary()
+            .then((summary) => {
+              setWalletBalanceInr(summary.balanceInr);
+              setWalletTransactions(summary.transactions);
+            })
+            .catch(() => {});
+        }
+
         return {
           deductedDistanceKm: result.deductedDistanceKm,
           syncedWithBackend: true,
@@ -1507,6 +1529,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [
+      accessToken,
       persistDistancePasses,
       persistProcessedDeductions,
       persistTrips,
@@ -1815,6 +1838,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       'trip:driver_location',
       applyDriverLocation
     );
+    const offWallet = subscribeSocketEvent<{
+      roleScope?: string;
+      balanceInr?: number;
+    }>('wallet:updated', (payload) => {
+      if (
+        (!payload?.roleScope || payload.roleScope === 'customer') &&
+        typeof payload?.balanceInr === 'number'
+      ) {
+        setWalletBalanceInr(payload.balanceInr);
+      }
+    });
 
     return () => {
       offStatus();
@@ -1823,6 +1857,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       offStarted();
       offLoc1();
       offLoc2();
+      offWallet();
     };
   }, [accessToken, appRole, isAuthenticated, persistTrips]);
 
