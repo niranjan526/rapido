@@ -431,10 +431,12 @@ export async function sendOtpChallenge(input: {
   let deliveryProvider = 'dev-local';
   let delivered = false;
   let codeLength = 4;
+  let previewUrl: string | undefined;
   if (input.channel === 'email') {
-    const sentViaSmtp = await sendEmailOtp(normalizedTarget, code);
-    deliveryProvider = sentViaSmtp ? 'smtp' : 'dev-local';
-    delivered = sentViaSmtp;
+    const emailRes = await sendEmailOtp(normalizedTarget, code);
+    deliveryProvider = emailRes.provider;
+    delivered = emailRes.sent;
+    previewUrl = emailRes.previewUrl;
   } else if (isTwilioVerifyConfigured()) {
     const tw = await startTwilioVerifySms(input.target);
     deliveryProvider = tw.provider;
@@ -476,6 +478,7 @@ export async function sendOtpChallenge(input: {
     delivered,
     codeLength,
     expiresInSeconds: env.OTP_EXPIRY_MINUTES * 60,
+    ...(previewUrl ? { previewUrl } : {}),
     ...(exposeDevCode ? { devOtpCode: code } : {}),
   };
 }

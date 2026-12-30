@@ -37,6 +37,7 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
     scope = 'customer',
     purpose = 'signup',
     devOtpHint: initialHint,
+    previewUrl: initialPreviewUrl,
     otpLength: initialOtpLength,
     notice: initialNotice,
     resendCooldownSeconds = 30,
@@ -48,6 +49,9 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
     useAppState();
   const [devOtpHint, setDevOtpHint] = useState<string | undefined>(
     initialHint ?? (isEmailOtp ? undefined : pendingCustomerSignUp?.devSmsOtp)
+  );
+  const [previewUrl, setPreviewUrl] = useState<string | undefined>(
+    initialPreviewUrl
   );
   const [otpLength, setOtpLength] = useState<number>(
     initialOtpLength ?? (!isEmailOtp ? pendingCustomerSignUp?.smsOtpLength : undefined) ?? 4
@@ -67,6 +71,7 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
       otpLength={otpLength}
       initialCooldownSeconds={resendCooldownSeconds}
       devOtpHint={devOtpHint}
+      previewUrl={previewUrl}
       notice={notice}
       onBackPress={() => navigation.goBack()}
       onResend={async () => {
@@ -87,6 +92,9 @@ export function MobileVerificationScreen({ navigation, route }: Props) {
           setDevOtpHint(res.devOtpCode);
         } else if (nextLen === 6) {
           setDevOtpHint(undefined);
+        }
+        if (res.previewUrl !== undefined) {
+          setPreviewUrl(res.previewUrl);
         }
         return {
           otpLength: nextLen,

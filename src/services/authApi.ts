@@ -32,6 +32,7 @@ export interface OtpChallengeDto {
   codeLength?: number;
   resendCooldownSeconds?: number;
   devOtpCode?: string;
+  previewUrl?: string;
 }
 
 export interface OtpStatusDto {
@@ -499,6 +500,7 @@ export const authApi = {
     codeLength?: number;
     resendCooldownSeconds?: number;
     devOtpCode?: string;
+    previewUrl?: string;
   }> {
     if (payload.scope === 'captain') assertDriverApiConfigured();
     const endpoint =

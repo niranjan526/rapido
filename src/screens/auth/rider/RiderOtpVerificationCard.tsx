@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   StyleSheet,
   Text,
@@ -56,6 +57,7 @@ export function RiderOtpVerificationCard({
   const [feedback, setFeedback] = useState<{
     tone: 'success' | 'error';
     text: string;
+    previewUrl?: string;
   } | null>(null);
   const [otpInputError, setOtpInputError] = useState<string | null>(null);
 
@@ -127,6 +129,7 @@ export function RiderOtpVerificationCard({
             __DEV__ && result.devOtpCode
               ? `${result.message} (Dev OTP: ${result.devOtpCode})`
               : result.message,
+          ...(result.previewUrl ? { previewUrl: result.previewUrl } : {}),
         });
         return;
       }
@@ -338,6 +341,14 @@ export function RiderOtpVerificationCard({
               >
                 {visibleFeedback.text}
               </Text>
+              {visibleFeedback.previewUrl ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(visibleFeedback.previewUrl!)}
+                  hitSlop={6}
+                >
+                  <Text style={styles.previewLinkText}>Open Email →</Text>
+                </Pressable>
+              ) : null}
             </View>
           ) : null}
 
@@ -539,5 +550,10 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.82,
+  },
+  previewLinkText: {
+    fontFamily: FONT_FAMILIES.poppinsBold,
+    fontSize: 11.5,
+    color: '#92400E',
   },
 });

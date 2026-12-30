@@ -1,6 +1,10 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import path from 'node:path';
 import { z } from 'zod';
+
+if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
+  dotenv.config();
+}
 
 const DEFAULT_FIREBASE_PROJECT_ID = 'super-rapido-auth';
 const DEFAULT_GOOGLE_CLIENT_IDS =
@@ -80,6 +84,12 @@ const envSchema = z.object({
     .transform((v) => v.toLowerCase() === 'true'),
   STRICT_PHONE_DELIVERY: optionalBool,
 
+  EMAIL_PROVIDER: z
+    .enum(['auto', 'brevo', 'resend', 'webhook', 'smtp', 'ethereal'])
+    .default('auto'),
+  BREVO_API_KEY: z.string().optional().default(''),
+  RESEND_API_KEY: z.string().optional().default(''),
+  EMAIL_WEBHOOK_URL: z.string().optional().default(''),
   SMTP_HOST: z.string().optional().default(''),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_SECURE: z
@@ -98,6 +108,33 @@ const envSchema = z.object({
   RAZORPAYX_KEY_SECRET: z.string().optional().default(''),
   RAZORPAYX_ACCOUNT_NUMBER: z.string().optional().default(''),
 });
+
+const isVitestRuntime = process.env.VITEST === 'true';
+if (isVitestRuntime) {
+  process.env.NODE_ENV = 'test';
+  delete process.env.TWILIO_ACCOUNT_SID;
+  delete process.env.TWILIO_AUTH_TOKEN;
+  delete process.env.TWILIO_VERIFY_SERVICE_SID;
+  delete process.env.TWILIO_FROM_NUMBER;
+  delete process.env.TWILIO_LOOKUP_ENABLED;
+  delete process.env.STRICT_PHONE_DELIVERY;
+  delete process.env.EMAIL_PROVIDER;
+  delete process.env.BREVO_API_KEY;
+  delete process.env.RESEND_API_KEY;
+  delete process.env.EMAIL_WEBHOOK_URL;
+  delete process.env.SMTP_HOST;
+  delete process.env.SMTP_PORT;
+  delete process.env.SMTP_SECURE;
+  delete process.env.SMTP_USER;
+  delete process.env.SMTP_PASSWORD;
+  delete process.env.EMAIL_FROM;
+  delete process.env.RAZORPAY_KEY_ID;
+  delete process.env.RAZORPAY_KEY_SECRET;
+  delete process.env.RAZORPAY_WEBHOOK_SECRET;
+  delete process.env.RAZORPAYX_KEY_ID;
+  delete process.env.RAZORPAYX_KEY_SECRET;
+  delete process.env.RAZORPAYX_ACCOUNT_NUMBER;
+}
 
 const parsed = envSchema.parse(process.env);
 const isDevOrTest = parsed.NODE_ENV !== 'production';
@@ -133,7 +170,13 @@ export const env = {
       parsed.TWILIO_AUTH_TOKEN &&
       parsed.TWILIO_FROM_NUMBER
   ),
-  HAS_SMTP: Boolean(parsed.SMTP_HOST && parsed.SMTP_USER && parsed.SMTP_PASSWORD),
+  HAS_SMTP: Boolean(
+    parsed.EMAIL_PROVIDER === 'ethereal' ||
+      parsed.BREVO_API_KEY ||
+      parsed.RESEND_API_KEY ||
+      parsed.EMAIL_WEBHOOK_URL ||
+      (parsed.SMTP_HOST && parsed.EMAIL_FROM)
+  ),
   HAS_RAZORPAY: Boolean(parsed.RAZORPAY_KEY_ID && parsed.RAZORPAY_KEY_SECRET),
   RAZORPAYX_EFFECTIVE_KEY_ID:
     parsed.RAZORPAYX_KEY_ID || parsed.RAZORPAY_KEY_ID,

@@ -51,6 +51,7 @@ export function ResetPasswordScreen({ navigation, route }: Props) {
         target: cleanTarget,
         scope,
         devOtpHint: res.devOtpCode,
+        previewUrl: res.previewUrl,
         otpLength: res.codeLength,
         resendCooldownSeconds: res.resendCooldownSeconds,
       });

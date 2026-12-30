@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   AppHeader,
@@ -17,6 +17,7 @@ interface VerificationCodeViewProps {
   otpLength?: number;
   initialCooldownSeconds?: number;
   devOtpHint?: string;
+  previewUrl?: string;
   notice?: string;
   onBackPress: () => void;
   onVerified: (code: string) => void | Promise<void>;
@@ -35,6 +36,7 @@ export function VerificationCodeView({
   otpLength = 4,
   initialCooldownSeconds = 30,
   devOtpHint,
+  previewUrl,
   notice,
   onBackPress,
   onVerified,
@@ -131,6 +133,14 @@ export function VerificationCodeView({
           </Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
           {notice ? <Text style={styles.resentInfo}>{notice}</Text> : null}
+          {previewUrl ? (
+            <Pressable
+              onPress={() => void Linking.openURL(previewUrl)}
+              style={styles.previewLinkBox}
+            >
+              <Text style={styles.previewLinkText}>Open Ethereal Test Email →</Text>
+            </Pressable>
+          ) : null}
           {__DEV__ && devOtpHint ? (
             <Text style={styles.resentInfo}>{`Dev OTP Code: ${devOtpHint}`}</Text>
           ) : null}
@@ -246,6 +256,21 @@ const styles = StyleSheet.create({
     color: COLORS.successGreen,
     textAlign: 'center',
     marginTop: 4,
+  },
+  previewLinkBox: {
+    alignSelf: 'center',
+    marginTop: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  previewLinkText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12,
+    color: '#92400E',
   },
   verifyButton: {
     minHeight: 54,

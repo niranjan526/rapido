@@ -24,6 +24,7 @@ export type AuthStackParamList = {
     scope?: 'customer' | 'captain';
     purpose?: 'signup' | 'login' | 'reset';
     devOtpHint?: string;
+    previewUrl?: string;
     otpLength?: number;
     notice?: string;
     resendCooldownSeconds?: number;
@@ -36,6 +37,7 @@ export type AuthStackParamList = {
     target: string;
     scope?: 'customer' | 'captain';
     devOtpHint?: string;
+    previewUrl?: string;
     otpLength?: number;
     resendCooldownSeconds?: number;
   };
