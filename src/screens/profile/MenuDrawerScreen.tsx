@@ -30,7 +30,11 @@ export function MenuDrawerScreen({ navigation }: Props) {
         <SectionCard variant="cream" style={styles.userCard}>
           <View style={styles.avatarCircle}>
             <Image
-              source={require('../../../assets/images/user-photo.png')}
+              source={
+                user.avatarUri
+                  ? { uri: user.avatarUri }
+                  : require('../../../assets/images/user-photo.png')
+              }
               style={styles.avatarImage}
               resizeMode="cover"
             />

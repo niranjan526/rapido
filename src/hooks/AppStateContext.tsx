@@ -230,6 +230,12 @@ interface AppStateValue {
       emergencyContactPhone?: string;
     }
   ) => Promise<{ ok: boolean; error?: string }>;
+  updateCustomerProfilePhoto: (payload: {
+    uri: string;
+    name: string;
+    mimeType?: string | null;
+    webFile?: Blob | null;
+  }) => Promise<{ ok: boolean; error?: string; avatarUri?: string }>;
 
   trips: TripRecord[];
   activePasses: ActivePass[];
@@ -2242,6 +2248,45 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
+  const updateCustomerProfilePhoto: AppStateValue['updateCustomerProfilePhoto'] = async (
+    payload
+  ) => {
+    const optimisticUser: CustomerUser = { ...user, avatarUri: payload.uri };
+    setUser(optimisticUser);
+    if (isAuthenticated) {
+      void persistSession(optimisticUser);
+    }
+
+    if (customerBackendConfig.isConfigured && accessToken) {
+      try {
+        const uploaded = await customerProfileService.uploadProfilePhoto({
+          fileUri: payload.uri,
+          fileName: payload.name,
+          mimeType: payload.mimeType,
+          webFile: payload.webFile,
+        });
+        const resolvedUri = uploaded.avatarUri || payload.uri;
+        setUser((prev) => {
+          const next: CustomerUser = { ...prev, avatarUri: resolvedUri };
+          if (isAuthenticated) {
+            void persistSession(next);
+          }
+          return next;
+        });
+        return { ok: true, avatarUri: resolvedUri };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Unable to upload profile photo right now.',
+        };
+      }
+    }
+    return { ok: true, avatarUri: payload.uri };
+  };
+
   const markNotificationRead = (id: string) => {
     setNotifications((prev) =>
       prev.map((item) => (item.id === id ? { ...item, read: true } : item))
@@ -2469,6 +2514,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         signOutCustomer,
         user,
         updateUserProfile,
+        updateCustomerProfilePhoto,
         trips,
         routePassDailyRides,
         activePasses,

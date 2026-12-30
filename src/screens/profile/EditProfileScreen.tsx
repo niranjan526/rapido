@@ -1,6 +1,8 @@
+import * as ImagePicker from 'expo-image-picker';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Pressable,
   StyleSheet,
@@ -9,7 +11,12 @@ import {
   View,
 } from 'react-native';
 
-import { FigmaIcon, ScreenContainer, showMobileAlert } from '@/components';
+import {
+  FigmaIcon,
+  ScreenContainer,
+  showMobileAlert,
+  showMobileToast,
+} from '@/components';
 import { SUPPORTED_LANGUAGES } from '@/constants/appCatalog';
 import { COLORS, FONT_FAMILIES } from '@/constants/theme';
 import { useAppState } from '@/hooks/AppStateContext';
@@ -20,12 +27,18 @@ type Props = NativeStackScreenProps<RootStackParamList, 'EditProfile'>;
 
 const PROFILE_PHOTO = require('../../../assets/images/edit-profile-avatar.png');
 const GENDERS = ['Male', 'Female', 'Other'] as const;
+const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
 
 /**
  * Edit Profile screen matching Figma Prototype node `1475:448`.
  */
 export function EditProfileScreen({ navigation }: Props) {
-  const { user, updateUserProfile, selectedLanguageCode } = useAppState();
+  const {
+    user,
+    updateUserProfile,
+    updateCustomerProfilePhoto,
+    selectedLanguageCode,
+  } = useAppState();
 
   const [fullName, setFullName] = useState(user.fullName);
   const [email, setEmail] = useState(user.email);
@@ -35,6 +48,7 @@ export function EditProfileScreen({ navigation }: Props) {
     user.emergencyContactPhone || '+91 91234 56789'
   );
   const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [errors, setErrors] = useState<{
     fullName?: string | null;
     email?: string | null;
@@ -43,6 +57,44 @@ export function EditProfileScreen({ navigation }: Props) {
   const languageLabel =
     SUPPORTED_LANGUAGES.find((lang) => lang.code === selectedLanguageCode)
       ?.nativeName ?? 'English';
+
+  const handlePickPhoto = async () => {
+    if (uploadingPhoto) return;
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      if (result.canceled || !result.assets[0]?.uri) {
+        return;
+      }
+      const asset = result.assets[0];
+      if (asset.fileSize && asset.fileSize > MAX_AVATAR_BYTES) {
+        showMobileAlert('Profile Photo', 'Profile photo must be 10 MB or smaller.');
+        return;
+      }
+      setUploadingPhoto(true);
+      const res = await updateCustomerProfilePhoto({
+        uri: asset.uri,
+        name: asset.fileName || 'customer-avatar.jpg',
+        mimeType: asset.mimeType,
+        webFile: (asset as { file?: Blob }).file ?? null,
+      });
+      showMobileToast({
+        title: res.ok ? 'Profile Photo Updated' : 'Photo Upload Failed',
+        message: res.ok
+          ? 'Your new profile photo has been saved.'
+          : res.error ?? 'Unable to upload profile photo right now.',
+        tone: res.ok ? 'success' : 'warning',
+      });
+    } catch {
+      showMobileAlert('Profile Photo', 'Unable to open photo library on this device.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const handleSave = async () => {
     if (saving) return;
@@ -94,33 +146,31 @@ export function EditProfileScreen({ navigation }: Props) {
       <View style={styles.main}>
         <View style={styles.photoSection}>
           <Pressable
-            onPress={() =>
-              showMobileAlert(
-                'Profile Photo',
-                'Custom avatar image upload requires cloud storage configuration (S3/R2).'
-              )
-            }
+            onPress={() => void handlePickPhoto()}
+            disabled={uploadingPhoto}
             accessibilityRole="button"
             style={styles.avatarContainer}>
             <View style={styles.avatarRing}>
               <Image
-                source={PROFILE_PHOTO}
+                source={user.avatarUri ? { uri: user.avatarUri } : PROFILE_PHOTO}
                 style={styles.avatarImg}
                 resizeMode="cover"
               />
             </View>
             <View style={styles.cameraBadge}>
-              <FigmaIcon name="edit-camera" width={28} height={27} />
+              {uploadingPhoto ? (
+                <ActivityIndicator size="small" color="#0F172A" />
+              ) : (
+                <FigmaIcon name="edit-camera" width={28} height={27} />
+              )}
             </View>
           </Pressable>
           <Pressable
-            onPress={() =>
-              showMobileAlert(
-                'Change Profile Photo',
-                'Photo upload connects when cloud media storage is configured.'
-              )
-            }>
-            <Text style={styles.changePhotoText}>Change Profile Photo</Text>
+            onPress={() => void handlePickPhoto()}
+            disabled={uploadingPhoto}>
+            <Text style={styles.changePhotoText}>
+              {uploadingPhoto ? 'Uploading Photo...' : 'Change Profile Photo'}
+            </Text>
           </Pressable>
         </View>
 

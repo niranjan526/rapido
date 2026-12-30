@@ -136,7 +136,11 @@ export function ProfileScreen({ navigation }: Props) {
         <View style={styles.userCard}>
           <View style={styles.avatarRing}>
             <Image
-              source={require('../../../assets/images/user-photo.png')}
+              source={
+                user.avatarUri
+                  ? { uri: user.avatarUri }
+                  : require('../../../assets/images/user-photo.png')
+              }
               style={styles.avatarRingImg}
               resizeMode="cover"
             />

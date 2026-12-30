@@ -238,6 +238,61 @@ describe('Cloud Storage Providers (Supabase, Cloudinary, S3/R2 & Health)', () =>
         expect(aliasRes.body.documentType).toBe(expectedType);
         expect(aliasRes.body.frontFileUrl).toContain('supabase.co/storage/v1/object/public/');
       }
+
+      // Customer avatar photo upload (/api/v1/users/me/photo) rejects PDF and persists Supabase URL
+      const custUser = await prisma.user.create({
+        data: {
+          id: 'USR_CUST_PHOTO_1',
+          fullName: 'Photo Customer',
+          phone: '9876540099',
+          email: 'photocust@example.com',
+          role: 'customer',
+          isPhoneVerified: true,
+          isEmailVerified: true,
+        },
+      });
+      await prisma.userSession.create({
+        data: {
+          id: 'SES_CUST_PHOTO_1',
+          userId: custUser.id,
+          sessionRole: 'customer',
+          refreshTokenHash: 'cust-photo-refresh-hash',
+          expiresAt: new Date(Date.now() + 86400 * 1000),
+        },
+      });
+      const custToken = signAccessToken({
+        userId: custUser.id,
+        sessionId: 'SES_CUST_PHOTO_1',
+        role: 'customer',
+      });
+
+      const pdfReject = await request(app)
+        .post('/api/v1/users/me/photo')
+        .set('Authorization', `Bearer ${custToken}`)
+        .attach('photo', Buffer.from('%PDF-1.4 bad'), {
+          filename: 'doc.pdf',
+          contentType: 'application/pdf',
+        });
+      expect(pdfReject.status).toBe(400);
+
+      const photoRes = await request(app)
+        .post('/api/v1/users/me/photo')
+        .set('Authorization', `Bearer ${custToken}`)
+        .attach('photo', Buffer.from('fake-png-bytes'), {
+          filename: 'avatar.png',
+          contentType: 'image/png',
+        });
+      expect(photoRes.status, JSON.stringify(photoRes.body)).toBe(201);
+      expect(photoRes.body.provider).toBe('supabase');
+      expect(photoRes.body.avatarUrl).toMatch(
+        new RegExp(`^https://demo-project\\.supabase\\.co/storage/v1/object/public/ultra-rapido-uploads/avatars/${custUser.id}/.+\\.png$`)
+      );
+
+      const meRes = await request(app)
+        .get('/api/v1/users/me')
+        .set('Authorization', `Bearer ${custToken}`);
+      expect(meRes.status).toBe(200);
+      expect(meRes.body.avatarUrl).toBe(photoRes.body.avatarUrl);
     } finally {
       fetchSpy.mockRestore();
     }
