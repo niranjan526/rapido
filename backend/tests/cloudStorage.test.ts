@@ -214,6 +214,30 @@ describe('Cloud Storage Providers (Supabase, Cloudinary, S3/R2 & Health)', () =>
             i?.method === 'DELETE'
         )
       ).toBe(true);
+
+      // Ensure all frontend KYC document type aliases are accepted cleanly
+      const frontendAliases: Array<[string, string]> = [
+        ['drivingLicence', 'driving_license'],
+        ['aadhaarCard', 'identity_aadhaar_pan'],
+        ['panCard', 'identity_aadhaar_pan'],
+        ['vehicleRc', 'vehicle_rc'],
+        ['insurance', 'vehicle_insurance'],
+        ['profilePhoto', 'profile_photo'],
+        ['selfieId', 'profile_photo'],
+      ];
+      for (const [sentType, expectedType] of frontendAliases) {
+        const aliasRes = await request(app)
+          .post('/api/driver/documents')
+          .set('Authorization', `Bearer ${captainToken}`)
+          .field('docType', sentType)
+          .attach('file', Buffer.from('fake-jpeg'), {
+            filename: `${sentType}.jpg`,
+            contentType: 'image/jpeg',
+          });
+        expect(aliasRes.status, `${sentType}: ${JSON.stringify(aliasRes.body)}`).toBe(201);
+        expect(aliasRes.body.documentType).toBe(expectedType);
+        expect(aliasRes.body.frontFileUrl).toContain('supabase.co/storage/v1/object/public/');
+      }
     } finally {
       fetchSpy.mockRestore();
     }

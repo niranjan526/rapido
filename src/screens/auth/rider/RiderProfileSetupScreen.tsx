@@ -80,6 +80,7 @@ export function RiderProfileSetupScreen({ navigation }: Props) {
             name: asset.fileName || 'rider-profile.jpg',
             sizeBytes: asset.fileSize,
             mimeType: asset.mimeType,
+            webFile: (asset as { file?: Blob }).file ?? null,
             uploadedAt: new Date().toLocaleTimeString(),
           },
         });

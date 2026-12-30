@@ -47,7 +47,20 @@ export function RiderEditProfileScreen({ navigation }: Props) {
         quality: 0.8,
       });
       if (!result.canceled && result.assets[0]?.uri) {
-        updateProfilePhoto(result.assets[0].uri);
+        const asset = result.assets[0];
+        const uploadRes = await updateProfilePhoto(
+          asset.uri,
+          asset.fileName || 'rider-profile.jpg',
+          asset.mimeType ?? undefined,
+          (asset as { file?: Blob }).file ?? undefined
+        );
+        showMobileToast({
+          title: uploadRes.ok ? 'Profile Photo Updated' : 'Photo Upload Failed',
+          message: uploadRes.ok
+            ? 'Your profile photo was uploaded to cloud storage.'
+            : uploadRes.error ?? 'Unable to upload profile photo.',
+          tone: uploadRes.ok ? 'success' : 'warning',
+        });
       }
     } catch {
       setError('Unable to open image library on this device.');

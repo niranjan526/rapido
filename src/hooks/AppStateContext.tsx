@@ -226,7 +226,7 @@ interface AppStateValue {
 
   user: CustomerUser;
   updateUserProfile: (
-    updates: Pick<CustomerUser, 'fullName' | 'email' | 'phone'> & {
+    updates: Partial<Pick<CustomerUser, 'fullName' | 'email' | 'phone' | 'avatarUri'>> & {
       emergencyContactPhone?: string;
     }
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -2205,7 +2205,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       void persistSession(optimisticUser);
     }
 
-    if (customerBackendConfig.isConfigured && accessToken) {
+    const hasBackendProfilePatch =
+      updates.fullName !== undefined ||
+      updates.email !== undefined ||
+      updates.emergencyContactPhone !== undefined;
+
+    if (customerBackendConfig.isConfigured && accessToken && hasBackendProfilePatch) {
       try {
         const updated = await customerProfileService.updateProfile({
           fullName: updates.fullName,
@@ -2216,7 +2221,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           const next = {
             ...prev,
             ...updated,
-            avatarUri: prev.avatarUri,
+            avatarUri: updates.avatarUri ?? prev.avatarUri,
           };
           if (isAuthenticated) {
             void persistSession(next);

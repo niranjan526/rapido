@@ -1908,7 +1908,15 @@ export interface RiderProfileBackendContract {
     key: RiderDocumentDto['key'];
     fileName: string;
     fileUri?: string;
+    mimeType?: string;
+    webFile?: Blob | null;
   }): Promise<RiderDocumentDto>;
+  uploadProfilePhoto(payload: {
+    fileName: string;
+    fileUri: string;
+    mimeType?: string;
+    webFile?: Blob | null;
+  }): Promise<{ avatarUri: string }>;
   requestWithdrawal(payload: {
     amountInr: number;
     destinationLabel: string;
@@ -1965,18 +1973,49 @@ function mapProfileResponseToDto(
   };
 }
 
+function extractUploadedFileName(raw: Record<string, any>): string {
+  if (typeof raw.fileName === 'string' && raw.fileName.trim()) {
+    return raw.fileName.trim();
+  }
+  const sourceUrl = String(raw.frontFileUrl ?? raw.frontFileKey ?? '').trim();
+  if (!sourceUrl) return 'Uploaded document';
+  const clean = sourceUrl.split('?')[0];
+  const last = clean.split('/').pop();
+  return last || 'Uploaded document';
+}
+
+function maskDocNumber(raw: Record<string, any>): string {
+  if (typeof raw.documentNumberMasked === 'string' && raw.documentNumberMasked.trim()) {
+    return raw.documentNumberMasked.trim();
+  }
+  const num = String(raw.documentNumber ?? '').trim();
+  if (!num) return 'Submitted';
+  if (num.length <= 4) return num;
+  return `${'•'.repeat(Math.max(4, num.length - 4))}${num.slice(-4)}`;
+}
+
 function mapDriverDocumentToDto(
   raw: Record<string, any>
 ): RiderDocumentDto {
-  const docType = String(raw.docType ?? '');
+  const docType = String(raw.documentType ?? raw.docType ?? '');
   const key: RiderDocumentDto['key'] =
-    docType === 'profilePhoto' || docType === 'selfieId'
+    docType === 'profile_photo' ||
+    docType === 'profilePhoto' ||
+    docType === 'selfie_id' ||
+    docType === 'selfieId'
       ? 'selfieId'
-      : docType === 'vehicleRc'
+      : docType === 'vehicle_rc' || docType === 'vehicleRc' || docType === 'rc'
         ? 'vehicleRc'
-        : docType === 'insurance'
+        : docType === 'vehicle_insurance' ||
+            docType === 'vehicleInsurance' ||
+            docType === 'insurance'
           ? 'insurance'
-          : docType === 'aadhaarCard'
+          : docType === 'identity_aadhaar_pan' ||
+              docType === 'identityAadhaarPan' ||
+              docType === 'aadhaarCard' ||
+              docType === 'panCard' ||
+              docType === 'aadhaar' ||
+              docType === 'pan'
             ? 'aadhaarCard'
             : 'drivingLicence';
   const titleMap: Record<RiderDocumentDto['key'], string> = {
@@ -1986,23 +2025,28 @@ function mapDriverDocumentToDto(
     aadhaarCard: 'Aadhaar Card',
     selfieId: 'Captain Selfie / Profile Photo',
   };
-  const statusRaw = String(raw.verificationStatus ?? 'not_submitted');
+  const statusRaw = String(raw.status ?? raw.verificationStatus ?? 'not_submitted').toLowerCase();
   const status: RiderDocumentDto['status'] =
-    statusRaw === 'verified' ||
-    statusRaw === 'pending_review' ||
-    statusRaw === 'action_required'
-      ? statusRaw
-      : 'not_submitted';
+    statusRaw === 'verified'
+      ? 'verified'
+      : statusRaw === 'pending_review'
+        ? 'pending_review'
+        : statusRaw === 'action_required' ||
+            statusRaw === 'rejected' ||
+            statusRaw === 'expired'
+          ? 'action_required'
+          : 'not_submitted';
+  const fileName = extractUploadedFileName(raw);
   return {
     key,
     title: titleMap[key],
-    maskedNumber: String(raw.documentNumberMasked ?? 'Submitted'),
-    subtitle: String(raw.fileName ?? 'Uploaded document'),
+    maskedNumber: maskDocNumber(raw),
+    subtitle: fileName,
     expiryLabel: raw.expiryDate
       ? new Date(String(raw.expiryDate)).toLocaleDateString('en-IN')
-      : 'No expiry',
+      : 'Submitted',
     status,
-    fileName: raw.fileName ?? undefined,
+    fileName,
   };
 }
 
@@ -2178,12 +2222,30 @@ export const riderProfileService: RiderProfileBackendContract = {
     await appendFormDataFile(form, 'file', {
       uri: payload.fileUri ?? '',
       name: payload.fileName,
+      mimeType: payload.mimeType,
+      webFile: payload.webFile,
     });
     const res = await requestJson<Record<string, any>>('/documents', {
       method: 'POST',
       body: form,
     });
     return mapDriverDocumentToDto(res);
+  },
+  async uploadProfilePhoto(payload) {
+    const form = new FormData();
+    await appendFormDataFile(form, 'photo', {
+      uri: payload.fileUri,
+      name: payload.fileName,
+      mimeType: payload.mimeType,
+      webFile: payload.webFile,
+    });
+    const res = await requestJson<Record<string, any>>('/profile/photo', {
+      method: 'POST',
+      body: form,
+    });
+    return {
+      avatarUri: String(res.avatarUrl ?? ''),
+    };
   },
   async requestWithdrawal(payload) {
     const idempotencyKey = `app-payout-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

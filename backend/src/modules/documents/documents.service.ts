@@ -13,6 +13,20 @@ function parseOptionalExpiryDate(raw?: string): Date | null {
   return dt;
 }
 
+async function syncProfileAvatarIfNeeded(
+  userId: string,
+  documentType: string,
+  frontFileUrl: string | null | undefined
+): Promise<void> {
+  if (documentType !== 'profile_photo' || !frontFileUrl) {
+    return;
+  }
+  await getPrisma().user.update({
+    where: { id: userId },
+    data: { avatarUrl: frontFileUrl },
+  });
+}
+
 export async function listDriverDocuments(userId: string) {
   const prisma = getPrisma();
   const driver = await prisma.driver.findUnique({ where: { userId } });
@@ -125,6 +139,7 @@ export async function uploadDriverDocument(
     },
   });
 
+  await syncProfileAvatarIfNeeded(userId, resolvedDocType, frontFileUrl);
   await recalculateProfileCompletion(driver.id);
   return { ...doc, verificationStatus: doc.status };
 }
@@ -206,7 +221,8 @@ export async function reuploadDriverDocument(
     },
   });
 
-  return updated;
+  await syncProfileAvatarIfNeeded(userId, existing.documentType, frontFileUrl);
+  return { ...updated, verificationStatus: updated.status };
 }
 
 export async function deleteDriverDocument(userId: string, documentId: string) {

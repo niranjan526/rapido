@@ -67,7 +67,13 @@ export function RiderDocumentsScreen({ navigation }: Props) {
       });
       if (!res.canceled && res.assets[0]) {
         const asset = res.assets[0];
-        const uploadRes = await uploadDocumentUpdate(doc.key, asset.name, asset.uri);
+        const uploadRes = await uploadDocumentUpdate(
+          doc.key,
+          asset.name,
+          asset.uri,
+          asset.mimeType ?? undefined,
+          (asset as { file?: Blob }).file ?? undefined
+        );
         showMobileToast({
           title: uploadRes.ok ? 'Document Uploaded' : 'Upload Sync Failed',
           message: uploadRes.ok
