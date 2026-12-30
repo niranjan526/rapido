@@ -125,11 +125,18 @@ interface RiderProfileContextValue {
   updateProfile: (
     patch: Partial<RiderProfileDetails>
   ) => Promise<RiderProfileActionResult<RiderProfileDetails>>;
-  updateProfilePhoto: (uri: string) => void;
+  updateProfilePhoto: (
+    uri: string,
+    fileName?: string,
+    mimeType?: string | null,
+    webFile?: Blob | null
+  ) => Promise<RiderProfileActionResult<{ avatarUri: string }>>;
   uploadDocumentUpdate: (
     key: RiderDocumentRecord['key'],
     fileName: string,
-    fileUri?: string
+    fileUri?: string,
+    mimeType?: string,
+    webFile?: Blob | null
   ) => Promise<RiderProfileActionResult<RiderDocumentRecord>>;
   withdrawFromWallet: (
     amountInr: number,
@@ -345,15 +352,57 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
     [updateUserProfile]
   );
 
-  const updateProfilePhoto = useCallback((uri: string) => {
-    setLocalAvatarUri(uri);
-  }, []);
+  const updateProfilePhoto = useCallback(
+    async (
+      uri: string,
+      fileName?: string,
+      mimeType?: string | null,
+      webFile?: Blob | null
+    ): Promise<RiderProfileActionResult<{ avatarUri: string }>> => {
+      setLocalAvatarUri(uri);
+      if (!backendConfig.isConfigured) {
+        return {
+          ok: false,
+          error: 'Profile photo upload requires a configured rider backend.',
+        };
+      }
+      setIsSyncing(true);
+      try {
+        const uploaded = await riderProfileService.uploadProfilePhoto({
+          fileUri: uri,
+          fileName: fileName || 'rider-profile.jpg',
+          mimeType: mimeType ?? undefined,
+          webFile: webFile ?? undefined,
+        });
+        const resolvedUrl = uploaded.avatarUri || uri;
+        setLocalAvatarUri(resolvedUrl);
+        setRemoteProfile((prev) =>
+          prev ? { ...prev, avatarUri: resolvedUrl } : prev
+        );
+        updateUserProfile({ avatarUri: resolvedUrl });
+        return { ok: true, data: { avatarUri: resolvedUrl } };
+      } catch (err) {
+        return {
+          ok: false,
+          error: extractError(
+            err,
+            'Unable to upload profile photo right now.'
+          ),
+        };
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [updateUserProfile]
+  );
 
   const uploadDocumentUpdate = useCallback(
     async (
       key: RiderDocumentRecord['key'],
       fileName: string,
-      fileUri?: string
+      fileUri?: string,
+      mimeType?: string,
+      webFile?: Blob | null
     ): Promise<RiderProfileActionResult<RiderDocumentRecord>> => {
       setIsSyncing(true);
       try {
@@ -361,6 +410,8 @@ export function RiderProfileProvider({ children }: { children: React.ReactNode }
           key,
           fileName,
           fileUri,
+          mimeType,
+          webFile,
         });
         setDocuments((prev) => {
           const exists = prev.some((d) => d.key === key);

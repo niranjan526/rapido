@@ -569,7 +569,7 @@ export const authApi = {
 
   async uploadDriverProfilePhoto(
     accessToken: string,
-    file: { uri: string; name: string; mimeType?: string }
+    file: { uri: string; name: string; mimeType?: string; webFile?: Blob | null }
   ): Promise<void> {
     assertDriverApiConfigured();
     const form = new FormData();
@@ -584,7 +584,7 @@ export const authApi = {
   async uploadDriverDocument(
     accessToken: string,
     docType: string,
-    file: { uri: string; name: string; mimeType?: string }
+    file: { uri: string; name: string; mimeType?: string; webFile?: Blob | null }
   ): Promise<void> {
     assertDriverApiConfigured();
     const form = new FormData();
@@ -606,7 +606,10 @@ export const authApi = {
       registrationNumber: string;
       vehicleColor: string;
       manufacturingYear: string;
-      vehicleImages: Record<'frontView' | 'sideView' | 'rearView', { uri: string; name: string; mimeType?: string } | null>;
+      vehicleImages: Record<
+        'frontView' | 'sideView' | 'rearView',
+        { uri: string; name: string; mimeType?: string; webFile?: Blob | null } | null
+      >;
     }
   ): Promise<{ applicationId?: string; status?: string }> {
     assertDriverApiConfigured();

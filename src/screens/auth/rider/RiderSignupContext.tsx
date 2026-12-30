@@ -16,6 +16,7 @@ export interface UploadedRiderAsset {
   name: string;
   sizeBytes?: number;
   mimeType?: string;
+  webFile?: Blob | null;
   uploadedAt: string;
 }
 

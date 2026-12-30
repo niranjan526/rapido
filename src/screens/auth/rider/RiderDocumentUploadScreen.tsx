@@ -113,6 +113,7 @@ export function RiderDocumentUploadScreen({ navigation }: Props) {
             name: a.fileName || 'profile-photo.jpg',
             sizeBytes: a.fileSize,
             mimeType: a.mimeType,
+            webFile: (a as { file?: Blob }).file ?? null,
             uploadedAt: new Date().toLocaleTimeString(),
           });
         }
@@ -136,6 +137,7 @@ export function RiderDocumentUploadScreen({ navigation }: Props) {
           name: asset.name || `${doc.key}.pdf`,
           sizeBytes: asset.size,
           mimeType: asset.mimeType,
+          webFile: (asset as { file?: Blob }).file ?? null,
           uploadedAt: new Date().toLocaleTimeString(),
         });
       }

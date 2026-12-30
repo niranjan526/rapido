@@ -126,6 +126,7 @@ export function RiderVehicleDetailsScreen({ navigation }: Props) {
           name: asset.fileName || `vehicle-${slot.key}.jpg`,
           sizeBytes: asset.fileSize,
           mimeType: asset.mimeType,
+          webFile: (asset as { file?: Blob }).file ?? null,
           uploadedAt: new Date().toLocaleTimeString(),
         });
         if (errors.vehicleImages) {
