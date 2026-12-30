@@ -514,40 +514,19 @@ export const rideOtpService: RideOtpBackendContract = {
   },
 };
 
-async function requestCustomerJson<T>(path: string, init?: RequestInit): Promise<T> {
-  if (!customerBackendConfig.isConfigured) {
-    throw new BackendNotConfiguredError('Customer Pass & Ride Ledger API');
-  }
-  const response = await fetch(buildCustomerApiUrl(path), {
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      ...(backendAuthToken ? { Authorization: `Bearer ${backendAuthToken}` } : {}),
-      ...(init?.headers ?? {}),
-    },
-  });
-  if (!response.ok) {
-    const errPayload = (await response.json().catch(() => ({}))) as {
-      message?: string;
-      error?: { message?: string };
-    };
-    throw new Error(
-      errPayload.error?.message ||
-        errPayload.message ||
-        `Customer API error (${response.status})`
-    );
-  }
-  return (await response.json()) as T;
-}
-
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  if (!backendConfig.isConfigured) {
-    throw new BackendNotConfiguredError('Rider Captain Backend API');
+async function performBackendJsonRequest<T>(
+  configured: boolean,
+  apiLabel: string,
+  url: string,
+  fallbackLabel: string,
+  init?: RequestInit
+): Promise<T> {
+  if (!configured) {
+    throw new BackendNotConfiguredError(apiLabel);
   }
   const isFormData =
     typeof FormData !== 'undefined' && init?.body instanceof FormData;
-  const response = await fetch(buildApiUrl(path), {
+  const response = await fetch(url, {
     ...init,
     headers: {
       Accept: 'application/json',
@@ -564,10 +543,30 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(
       errPayload.error?.message ||
         errPayload.message ||
-        `Driver API error (${response.status})`
+        `${fallbackLabel} (${response.status})`
     );
   }
   return (await response.json()) as T;
+}
+
+async function requestCustomerJson<T>(path: string, init?: RequestInit): Promise<T> {
+  return performBackendJsonRequest<T>(
+    customerBackendConfig.isConfigured,
+    'Customer Pass & Ride Ledger API',
+    buildCustomerApiUrl(path),
+    'Customer API error',
+    init
+  );
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  return performBackendJsonRequest<T>(
+    backendConfig.isConfigured,
+    'Rider Captain Backend API',
+    buildApiUrl(path),
+    'Driver API error',
+    init
+  );
 }
 
 export const routePassService: Pick<
@@ -977,9 +976,31 @@ export const customerProfileService = {
       fullName: String(res.fullName ?? ''),
       email: String(res.email ?? ''),
       phone: String(res.phone ?? ''),
+      avatarUri: res.avatarUrl ? String(res.avatarUrl) : undefined,
       emergencyContactPhone: res.emergencyContactPhone
         ? String(res.emergencyContactPhone)
         : undefined,
+    };
+  },
+  async uploadProfilePhoto(payload: {
+    fileUri: string;
+    fileName: string;
+    mimeType?: string | null;
+    webFile?: Blob | null;
+  }): Promise<{ avatarUri: string }> {
+    const form = new FormData();
+    await appendFormDataFile(form, 'photo', {
+      uri: payload.fileUri,
+      name: payload.fileName,
+      mimeType: payload.mimeType,
+      webFile: payload.webFile,
+    });
+    const res = await requestCustomerJson<Record<string, any>>('/users/me/photo', {
+      method: 'POST',
+      body: form,
+    });
+    return {
+      avatarUri: String(res.avatarUrl ?? ''),
     };
   },
   async updateSettings(payload: {

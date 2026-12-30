@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { SUPPORTED_LANGUAGES } from '../../config/catalog.js';
+import { storageService } from '../../config/storage.js';
 import { getPrisma } from '../../db/prisma.js';
 import { authenticate } from '../../middlewares/auth.js';
+import { upload } from '../../middlewares/upload.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
-import { NotFoundError } from '../../utils/errors.js';
+import { BadRequestError, NotFoundError } from '../../utils/errors.js';
 
 const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2).optional(),
@@ -121,9 +123,38 @@ usersRouter.patch(
       role: req.user!.role,
       isPhoneVerified: updated.isPhoneVerified,
       phoneVerificationRequired: phoneChanged,
+      avatarUrl: updated.avatarUrl,
       emergencyContactPhone: updated.emergencyContactPhone,
       rating: Number(updated.ratingAvg),
       totalRides: updated.totalRides,
+    });
+  })
+);
+
+usersRouter.post(
+  '/me/photo',
+  authenticate,
+  upload.single('photo'),
+  asyncHandler(async (req, res) => {
+    if (!req.file) {
+      throw new BadRequestError('Profile image file is required (field name: photo).');
+    }
+    if (!req.file.mimetype.startsWith('image/')) {
+      throw new BadRequestError('Profile photo must be a JPG, PNG, or WEBP image.');
+    }
+    const stored = await storageService.saveBuffer({
+      folder: `avatars/${req.user!.userId}`,
+      originalName: req.file.originalname,
+      mimeType: req.file.mimetype,
+      buffer: req.file.buffer,
+    });
+    await getPrisma().user.update({
+      where: { id: req.user!.userId },
+      data: { avatarUrl: stored.publicUrl },
+    });
+    res.status(201).json({
+      avatarUrl: stored.publicUrl,
+      provider: stored.provider,
     });
   })
 );
