@@ -60,10 +60,37 @@ const envSchema = z.object({
   RIDE_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(45),
   GPS_MIN_UPDATE_INTERVAL_MS: z.coerce.number().int().nonnegative().default(2000),
 
-  STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+  STORAGE_PROVIDER: z
+    .enum(['auto', 'local', 'supabase', 'cloudinary', 's3'])
+    .default('auto'),
   UPLOAD_DIR: z.string().default('./uploads'),
   STORAGE_PUBLIC_BASE_URL: z.string().default('http://localhost:4000/uploads'),
   MAX_UPLOAD_FILE_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
+
+  // Cloud Storage — Supabase Storage (free tier, no card, JPG/PNG/WEBP/PDF)
+  SUPABASE_URL: z.string().optional().default(''),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(''),
+  SUPABASE_STORAGE_BUCKET: z.string().optional().default('ultra-rapido-uploads'),
+  SUPABASE_STORAGE_PUBLIC: z
+    .string()
+    .optional()
+    .default('true')
+    .transform((v) => v.toLowerCase() !== 'false'),
+
+  // Cloud Storage — Cloudinary (free tier, no card)
+  CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),
+  CLOUDINARY_API_KEY: z.string().optional().default(''),
+  CLOUDINARY_API_SECRET: z.string().optional().default(''),
+  CLOUDINARY_FOLDER: z.string().optional().default('ultra-rapido'),
+
+  // Cloud Storage — S3-compatible (AWS S3, Cloudflare R2, Backblaze B2, MinIO)
+  S3_BUCKET: z.string().optional().default(''),
+  S3_REGION: z.string().optional().default('auto'),
+  S3_ENDPOINT: z.string().optional().default(''),
+  S3_ACCESS_KEY_ID: z.string().optional().default(''),
+  S3_SECRET_ACCESS_KEY: z.string().optional().default(''),
+  S3_FORCE_PATH_STYLE: optionalBool,
+  S3_PUBLIC_URL: z.string().optional().default(''),
 
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(300),
@@ -134,6 +161,22 @@ if (isVitestRuntime) {
   delete process.env.RAZORPAYX_KEY_ID;
   delete process.env.RAZORPAYX_KEY_SECRET;
   delete process.env.RAZORPAYX_ACCOUNT_NUMBER;
+  delete process.env.STORAGE_PROVIDER;
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.SUPABASE_STORAGE_BUCKET;
+  delete process.env.SUPABASE_STORAGE_PUBLIC;
+  delete process.env.CLOUDINARY_CLOUD_NAME;
+  delete process.env.CLOUDINARY_API_KEY;
+  delete process.env.CLOUDINARY_API_SECRET;
+  delete process.env.CLOUDINARY_FOLDER;
+  delete process.env.S3_BUCKET;
+  delete process.env.S3_REGION;
+  delete process.env.S3_ENDPOINT;
+  delete process.env.S3_ACCESS_KEY_ID;
+  delete process.env.S3_SECRET_ACCESS_KEY;
+  delete process.env.S3_FORCE_PATH_STYLE;
+  delete process.env.S3_PUBLIC_URL;
 }
 
 const parsed = envSchema.parse(process.env);
@@ -186,6 +229,17 @@ export const env = {
     (parsed.RAZORPAYX_KEY_ID || parsed.RAZORPAY_KEY_ID) &&
       (parsed.RAZORPAYX_KEY_SECRET || parsed.RAZORPAY_KEY_SECRET) &&
       parsed.RAZORPAYX_ACCOUNT_NUMBER
+  ),
+  HAS_SUPABASE_STORAGE: Boolean(
+    parsed.SUPABASE_URL && parsed.SUPABASE_SERVICE_ROLE_KEY
+  ),
+  HAS_CLOUDINARY: Boolean(
+    parsed.CLOUDINARY_CLOUD_NAME &&
+      parsed.CLOUDINARY_API_KEY &&
+      parsed.CLOUDINARY_API_SECRET
+  ),
+  HAS_S3_STORAGE: Boolean(
+    parsed.S3_BUCKET && parsed.S3_ACCESS_KEY_ID && parsed.S3_SECRET_ACCESS_KEY
   ),
   IS_DEV_OR_TEST: isDevOrTest,
 };
