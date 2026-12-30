@@ -189,6 +189,7 @@ interface AppStateValue {
     purpose?: 'signup' | 'login' | 'reset';
   }) => Promise<{
     devOtpCode?: string;
+    previewUrl?: string;
     otpLength?: number;
     codeLength?: number;
     resendCooldownSeconds?: number;
@@ -912,6 +913,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
     return {
       devOtpCode: res.devOtpCode,
+      previewUrl: res.previewUrl,
       otpLength: res.codeLength ?? 4,
       codeLength: res.codeLength,
       resendCooldownSeconds: res.resendCooldownSeconds,

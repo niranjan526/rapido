@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { PrimaryButton, ScreenContainer, TextField } from '@/components';
 import { COLORS, FONT_FAMILIES, RADII, SPACING } from '@/constants/theme';
@@ -22,11 +22,15 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
     target,
     scope = 'customer',
     devOtpHint: initialHint,
+    previewUrl: initialPreviewUrl,
     otpLength: initialOtpLength,
     resendCooldownSeconds = 30,
   } = route.params;
   const isPhoneTarget = !target.includes('@');
   const [devOtpHint, setDevOtpHint] = useState<string | undefined>(initialHint);
+  const [previewUrl, setPreviewUrl] = useState<string | undefined>(
+    initialPreviewUrl
+  );
   const [otpLength, setOtpLength] = useState<number>(initialOtpLength ?? (isPhoneTarget ? 6 : 4));
   const [otpCode, setOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -95,6 +99,7 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
     try {
       const res = await authApi.requestPasswordReset({ scope, target });
       if (res.devOtpCode) setDevOtpHint(res.devOtpCode);
+      if (res.previewUrl) setPreviewUrl(res.previewUrl);
       if (res.codeLength) setOtpLength(res.codeLength);
       setSecondsLeft(res.resendCooldownSeconds ?? 30);
       setFeedback({ tone: 'success', text: `Reset OTP re-sent to ${target}.` });
@@ -143,6 +148,14 @@ export function ResetLinkSentScreen({ navigation, route }: Props) {
           </Text>
           {__DEV__ && devOtpHint ? (
             <Text style={styles.resentText}>{`Dev Reset OTP: ${devOtpHint}`}</Text>
+          ) : null}
+          {previewUrl ? (
+            <Pressable
+              onPress={() => void Linking.openURL(previewUrl)}
+              style={styles.previewLinkBox}
+            >
+              <Text style={styles.previewLinkText}>Open Ethereal Test Email →</Text>
+            </Pressable>
           ) : null}
 
           <View style={{ width: '100%', gap: SPACING.sm, marginTop: SPACING.md }}>
@@ -286,5 +299,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.successGreen,
     textAlign: 'center',
+  },
+  previewLinkBox: {
+    alignSelf: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  previewLinkText: {
+    fontFamily: FONT_FAMILIES.poppinsSemiBold,
+    fontSize: 12,
+    color: '#92400E',
   },
 });

@@ -119,6 +119,7 @@ export function LoginScreen({ navigation, route }: Props) {
             purpose: 'signup',
           }).catch(() => ({
             devOtpCode: undefined,
+            previewUrl: undefined,
             codeLength: undefined,
             resendCooldownSeconds: undefined,
           }));
@@ -129,6 +130,7 @@ export function LoginScreen({ navigation, route }: Props) {
             scope: 'customer',
             purpose: 'signup',
             devOtpHint: otp.devOtpCode,
+            previewUrl: otp.previewUrl,
             otpLength: otp.codeLength,
             resendCooldownSeconds: otp.resendCooldownSeconds,
             rememberMe,
@@ -181,6 +183,7 @@ export function LoginScreen({ navigation, route }: Props) {
             purpose: 'signup',
           }).catch(() => ({
             devOtpCode: undefined,
+            previewUrl: undefined,
             codeLength: undefined,
             resendCooldownSeconds: undefined,
           }));
@@ -192,6 +195,7 @@ export function LoginScreen({ navigation, route }: Props) {
             scope: role,
             purpose: 'signup',
             devOtpHint: otp.devOtpCode,
+            previewUrl: otp.previewUrl,
             otpLength: otp.codeLength,
             resendCooldownSeconds: otp.resendCooldownSeconds,
             nextRoute: 'Login',

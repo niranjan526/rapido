@@ -118,6 +118,7 @@ export function SignUpScreen({ navigation }: Props) {
           scope: 'customer',
           purpose: 'signup',
           devOtpHint: emailChallenge.devOtpCode,
+          previewUrl: emailChallenge.previewUrl,
           otpLength: emailChallenge.codeLength,
           resendCooldownSeconds: emailChallenge.resendCooldownSeconds,
           fullName: trimmedName,

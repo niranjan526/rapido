@@ -2283,6 +2283,7 @@ export interface SendRiderSignupOtpResult {
   expiresInSeconds?: number;
   verificationToken?: string;
   devOtpCode?: string;
+  previewUrl?: string;
   otpLength?: 4 | 6;
 }
 
@@ -2356,10 +2357,16 @@ export const riderSignupOtpService: RiderSignupOtpBackendContract = {
       });
 
       const data = (await response.json().catch(() => ({}))) as Partial<
-        SendRiderSignupOtpResult & { retryAfterSeconds?: number; error?: { message?: string } }
+        SendRiderSignupOtpResult & {
+          codeLength?: number;
+          retryAfterSeconds?: number;
+          error?: { message?: string };
+        }
       > & { message?: string };
 
       if (response.ok && data.sent !== false) {
+        const resolvedLen: 4 | 6 =
+          data.codeLength === 6 || data.otpLength === 6 ? 6 : 4;
         return {
           sent: true,
           status: 'sent',
@@ -2374,7 +2381,8 @@ export const riderSignupOtpService: RiderSignupOtpBackendContract = {
           expiresInSeconds: data.expiresInSeconds,
           verificationToken: data.verificationToken,
           devOtpCode: data.devOtpCode,
-          otpLength: 4,
+          previewUrl: data.previewUrl,
+          otpLength: resolvedLen,
         };
       }
 
