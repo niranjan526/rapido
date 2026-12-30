@@ -3,6 +3,7 @@ import {
   DRIVER_API_BASE_URL,
   IS_DRIVER_API_CONFIGURED,
 } from '@/config/api';
+import { appendFormDataFile } from '@/services/multipartUpload';
 
 export type AuthScope = 'customer' | 'captain';
 
@@ -572,11 +573,7 @@ export const authApi = {
   ): Promise<void> {
     assertDriverApiConfigured();
     const form = new FormData();
-    form.append('photo', {
-      uri: file.uri,
-      name: file.name,
-      type: file.mimeType || 'image/jpeg',
-    } as unknown as Blob);
+    await appendFormDataFile(form, 'photo', file);
     await requestJson(`${DRIVER_API_BASE_URL}/profile/photo`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -592,11 +589,7 @@ export const authApi = {
     assertDriverApiConfigured();
     const form = new FormData();
     form.append('docType', docType);
-    form.append('file', {
-      uri: file.uri,
-      name: file.name,
-      type: file.mimeType || 'image/jpeg',
-    } as unknown as Blob);
+    await appendFormDataFile(form, 'file', file);
     await requestJson(`${DRIVER_API_BASE_URL}/documents`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -641,11 +634,7 @@ export const authApi = {
       const img = vehicle.vehicleImages[slot];
       if (!img) continue;
       hasVehicleImages = true;
-      imageForm.append(slot, {
-        uri: img.uri,
-        name: img.name,
-        type: img.mimeType || 'image/jpeg',
-      } as unknown as Blob);
+      await appendFormDataFile(imageForm, slot, img);
     }
     if (hasVehicleImages) {
       await requestJson(`${DRIVER_API_BASE_URL}/vehicles/${createdVehicle.id}/images`, {

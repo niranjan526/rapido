@@ -5,6 +5,7 @@ import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env.js';
+import { getStorageHealthLabel } from './config/storage.js';
 import { getPrisma } from './db/prisma.js';
 import { openApiSpec } from './docs/openapi.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
@@ -63,6 +64,7 @@ export function createApp() {
         db: 'connected',
         database: 'connected',
         databaseName: 'ultra_rapido',
+        storage: getStorageHealthLabel(),
         timestampIso: new Date().toISOString(),
       });
     } catch {

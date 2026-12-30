@@ -36,10 +36,38 @@ services:
       - key: APPLE_CLIENT_IDS
         value: com.ultrarapido.app,host.exp.Exponent
       - key: STORAGE_PROVIDER
-        value: local
+        value: auto
       - key: UPLOAD_DIR
         value: ./uploads
       - key: STORAGE_PUBLIC_BASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: ultra-rapido-uploads
+      - key: SUPABASE_STORAGE_PUBLIC
+        value: "true"
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: CLOUDINARY_FOLDER
+        value: ultra-rapido
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_PUBLIC_URL
         sync: false
       - key: RAZORPAY_KEY_ID
         sync: false

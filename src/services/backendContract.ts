@@ -5,6 +5,7 @@ import {
   IS_DRIVER_API_CONFIGURED,
 } from '@/config/api';
 import { authApi, normalizeDigitsPhone } from '@/services/authApi';
+import { appendFormDataFile } from '@/services/multipartUpload';
 import {
   confirmFirebasePhoneOtp,
   hasPendingFirebasePhoneConfirmation,
@@ -2174,11 +2175,10 @@ export const riderProfileService: RiderProfileBackendContract = {
     const docType = payload.key === 'selfieId' ? 'profilePhoto' : payload.key;
     const form = new FormData();
     form.append('docType', docType);
-    form.append('file', {
+    await appendFormDataFile(form, 'file', {
       uri: payload.fileUri ?? '',
       name: payload.fileName,
-      type: 'image/jpeg',
-    } as unknown as Blob);
+    });
     const res = await requestJson<Record<string, any>>('/documents', {
       method: 'POST',
       body: form,
