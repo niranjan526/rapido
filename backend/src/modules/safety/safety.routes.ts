@@ -7,6 +7,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { generateOpaqueToken, generatePrefixedId } from '../../utils/crypto.js';
 import { NotFoundError } from '../../utils/errors.js';
 import { notifyAllAdmins } from '../admin/adminShared.js';
+import * as pushNotificationsService from '../notifications/pushNotifications.service.js';
 
 const contactSchema = z.object({
   name: z.string().trim().min(2),
@@ -118,6 +119,22 @@ safetyRouter.post(
       socketEvent: 'admin:sos_alert',
       socketPayload: { alertId: alert.id, rideId: req.body.rideId ?? null },
     });
+
+    void pushNotificationsService
+      .sendPushToUser({
+        userId,
+        roleScope: 'customer',
+        kind: 'sos',
+        title: 'SOS Emergency Alert Triggered',
+        body: `Safety team and ${contacts.length} trusted contacts have been alerted.`,
+        data: {
+          screen: 'EmergencyAlert',
+          alertId: alert.id,
+          rideId: req.body.rideId ?? null,
+        },
+        bypassPrefs: true,
+      })
+      .catch(() => {});
 
     res.status(201).json({
       alert,

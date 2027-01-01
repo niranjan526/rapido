@@ -5,6 +5,7 @@ import { generatePrefixedId } from '../../utils/crypto.js';
 import { d, moneyNumber } from '../../utils/decimal.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../../utils/pagination.js';
+import * as pushNotificationsService from '../notifications/pushNotifications.service.js';
 import {
   createRazorpayXContact,
   createRazorpayXFundAccount,
@@ -484,6 +485,25 @@ async function refundFailedPayoutTransaction(payoutId: string, failureReason: st
     reason: failureReason,
   });
 
+  if (payout.walletId) {
+    const w = await prisma.wallet.findUnique({
+      where: { id: payout.walletId },
+      select: { userId: true },
+    });
+    if (w?.userId) {
+      void pushNotificationsService
+        .sendPushToUser({
+          userId: w.userId,
+          roleScope: 'captain',
+          kind: 'payment',
+          title: 'Payout Failed — Amount Refunded',
+          body: `₹${amountDec.toFixed(2)} payout failed (${failureReason}) and was refunded to your Captain Wallet.`,
+          data: { screen: 'RiderEarnings', payoutId: payout.id },
+        })
+        .catch(() => {});
+    }
+  }
+
   return updatedPayout;
 }
 
@@ -589,6 +609,22 @@ export async function reconcilePayoutWithGateway(
       status: 'completed',
       utr: updated.gatewayUtr,
     });
+    const drv = await prisma.driver.findUnique({
+      where: { id: payout.driverId },
+      select: { userId: true },
+    });
+    if (drv?.userId) {
+      void pushNotificationsService
+        .sendPushToUser({
+          userId: drv.userId,
+          roleScope: 'captain',
+          kind: 'payment',
+          title: 'Bank / UPI Payout Settled',
+          body: `₹${amountDec.toFixed(2)} transferred via ${rzpPayout.mode}${rzpPayout.utr ? ` • UTR ${rzpPayout.utr}` : ''}.`,
+          data: { screen: 'RiderEarnings', payoutId: updated.id },
+        })
+        .catch(() => {});
+    }
     return updated;
   }
 
@@ -822,6 +858,16 @@ export async function requestPayout(
     roleScope: 'captain',
     payoutId: finalPayout.id,
   });
+  void pushNotificationsService
+    .sendPushToUser({
+      userId,
+      roleScope: 'captain',
+      kind: 'payment',
+      title: 'Payout Request Submitted',
+      body: `Withdrawal of ₹${reqAmount.toFixed(2)} to ${resolvedDestination} is pending settlement.`,
+      data: { screen: 'RiderEarnings', payoutId: finalPayout.id },
+    })
+    .catch(() => {});
 
   const serializedPayout = {
     ...finalPayout,

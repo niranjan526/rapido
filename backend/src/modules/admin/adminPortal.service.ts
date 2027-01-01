@@ -4,6 +4,7 @@ import { emitToDriver } from '../../realtime/socket.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
 import { moneyNumber } from '../../utils/decimal.js';
 import { NotFoundError } from '../../utils/errors.js';
+import * as pushNotificationsService from '../notifications/pushNotifications.service.js';
 import { mapVehicleCategoryToPortal, type PortalVehicleType } from './adminShared.js';
 
 export type PortalKycStatus = 'Pending' | 'Approved' | 'Rejected' | 'Suspended';
@@ -290,6 +291,36 @@ export async function applyDriverVerificationDecision(input: {
     accountStatus: updated.accountStatus,
     rejectionReason: updated.rejectionReason,
   });
+
+  const kycTitle =
+    input.targetStatus === 'verified'
+      ? 'Account Approved'
+      : input.targetStatus === 'suspended'
+        ? 'Account Suspended'
+        : input.targetStatus === 'pending_verification'
+          ? 'Verification Under Review'
+          : `Account Status: ${input.targetStatus.toUpperCase()}`;
+  const kycBody =
+    input.targetStatus === 'verified'
+      ? 'Your KYC is approved! You can now go online and accept rides.'
+      : input.targetStatus === 'pending_verification'
+        ? 'Your Captain profile has been moved back to pending review.'
+        : nextReason ?? `Your account status changed to ${input.targetStatus}.`;
+
+  void pushNotificationsService
+    .sendPushToUser({
+      userId: driver.userId,
+      roleScope: 'captain',
+      kind: 'account_status',
+      title: kycTitle,
+      body: kycBody,
+      data: {
+        screen: 'RiderDocuments',
+        accountStatus: updated.accountStatus,
+      },
+      bypassPrefs: true,
+    })
+    .catch(() => {});
 
   const hydrated = await prisma.driver.findUniqueOrThrow({
     where: { id: driver.id },

@@ -5,6 +5,7 @@ import { emitToDriver, emitToRide, emitToUser } from '../../realtime/socket.js';
 import { decryptOtpCode, generateOpaqueToken, generatePrefixedId, sha256 } from '../../utils/crypto.js';
 import { d, moneyNumber } from '../../utils/decimal.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
+import * as pushNotificationsService from '../notifications/pushNotifications.service.js';
 import {
   mapPortalVehicleToDb,
   mapVehicleCategoryToPortal,
@@ -278,6 +279,17 @@ export async function creditCustomerWalletAdmin(input: {
     target: user.fullName,
   });
 
+  void pushNotificationsService
+    .sendPushToUser({
+      userId: user.id,
+      roleScope: 'customer',
+      kind: 'payment',
+      title: 'Wallet Credited',
+      body: `₹${credit.toFixed(2)} has been credited to your Ultra Rapido Wallet.`,
+      data: { screen: 'WalletTab' },
+    })
+    .catch(() => {});
+
   const hydrated = (await listPortalCustomers()).find((c) => c.id === user.id)!;
   return {
     customer: hydrated,
@@ -519,7 +531,30 @@ export async function assignCaptainToRideAdmin(input: {
       rideId: ride.id,
       captainName: driver.user.fullName,
     });
+    void pushNotificationsService
+      .dispatchUserNotification({
+        userId: ride.customerId,
+        roleScope: 'customer',
+        kind: 'ride_accepted',
+        rideId: ride.id,
+        title: `Captain ${driver.user.fullName} Assigned`,
+        body: `Your ride ${ride.orderCode} has been assigned to ${driver.user.fullName}.`,
+        screen: 'RideAccepted',
+      })
+      .catch(() => {});
   }
+  void pushNotificationsService
+    .dispatchUserNotification({
+      userId: driver.userId,
+      driverId: driver.id,
+      roleScope: 'captain',
+      kind: 'ride_request',
+      rideId: ride.id,
+      title: input.isReassignment ? 'Ride Reassigned to You' : 'New Ride Assigned',
+      body: `${ride.pickupAddress} → ${ride.dropAddress}`,
+      screen: 'RiderRideDetail',
+    })
+    .catch(() => {});
 
   const actor = await resolveAdminActor(input.adminUserId);
   await recordAdminAudit({
@@ -798,6 +833,27 @@ export async function updateSafetyTicketStatusAdmin(input: {
     target: input.id,
   });
 
+  if (input.id.startsWith('TCK') || !input.id.startsWith('SOS')) {
+    const tck = await prisma.supportTicket.findUnique({ where: { id: input.id } });
+    if (tck) {
+      void pushNotificationsService
+        .sendPushToUser({
+          userId: tck.userId,
+          roleScope: tck.roleScope === 'captain' ? 'captain' : 'customer',
+          kind: 'account_status',
+          title: `Ticket ${tck.ticketCode} ${input.status}`,
+          body:
+            input.resolutionNote?.trim() ||
+            `Your support ticket status is now ${input.status}.`,
+          data: {
+            screen: tck.roleScope === 'captain' ? 'RiderNotifications' : 'Notifications',
+            ticketId: tck.id,
+          },
+        })
+        .catch(() => {});
+    }
+  }
+
   return (await listPortalSafetyTickets()).find((t) => t.id === input.id)!;
 }
 
@@ -915,6 +971,19 @@ export async function processAdminPayoutDecision(input: {
     status: updated.status,
     amountInr: moneyNumber(updated.amountInr),
   });
+
+  void pushNotificationsService
+    .sendPushToUser({
+      userId: payout.driver.userId,
+      roleScope: 'captain',
+      kind: 'payment',
+      title: isComplete ? 'Payout Completed' : 'Payout Held / Returned to Wallet',
+      body: isComplete
+        ? `₹${amount.toFixed(2)} settled to ${payout.destination}.`
+        : `Payout ₹${amount.toFixed(2)} was returned to your wallet balance.`,
+      data: { screen: 'RiderEarnings', payoutId: updated.id },
+    })
+    .catch(() => {});
 
   const actor = await resolveAdminActor(input.adminUserId);
   await recordAdminAudit({
@@ -1107,6 +1176,17 @@ export async function recordDriverPenaltyAdmin(input: {
     amountInr: moneyNumber(amt),
     reason: input.reason.trim(),
   });
+
+  void pushNotificationsService
+    .sendPushToUser({
+      userId: driver.userId,
+      roleScope: 'captain',
+      kind: 'payment',
+      title: `Penalty Recorded: ₹${amt.toFixed(2)}`,
+      body: input.reason.trim(),
+      data: { screen: 'RiderEarnings', adjustmentId: adjustment.id },
+    })
+    .catch(() => {});
 
   const actor = await resolveAdminActor(input.adminUserId);
   await recordAdminAudit({

@@ -8,6 +8,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../utils/errors.js';
+import * as pushNotificationsService from '../notifications/pushNotifications.service.js';
 import * as rideOtpService from '../rideOtp/rideOtp.service.js';
 
 async function getDriverOrThrow(userId: string) {
@@ -439,6 +440,16 @@ export const driverPassesService = {
         rideId: ride.id,
         unavailableWindow: input.unavailableWindow,
       });
+      void pushNotificationsService
+        .sendPushToUser({
+          userId: targetDriver.userId,
+          roleScope: 'captain',
+          kind: 'ride_request',
+          title: 'Colleague Pass Ride Reassigned to You',
+          body: `${driver.captainCode} handed over pass ride ${ride.orderCode} (${input.unavailableWindow}).`,
+          data: { screen: 'RiderRideDetail', rideId: ride.id, passId: pass.id },
+        })
+        .catch(() => {});
     }
 
     return {

@@ -58,6 +58,7 @@ model User {
   ratingsGiven          Rating[]              @relation("CustomerRatings")
   scheduleChanges       RideScheduleChange[]
   gatewayPayments       GatewayPayment[]
+  pushDeviceTokens      PushDeviceToken[]
 
   @@map("users")
 }
@@ -1091,6 +1092,26 @@ model Notification {
 
   @@index([userId, roleScope, isRead, createdAt])
   @@map("notifications")
+}
+
+model PushDeviceToken {
+  id              String   @id
+  userId          String   @map("user_id")
+  roleScope       String   @default("customer") @map("role_scope") // 'customer' | 'captain' | 'admin'
+  expoPushToken   String   @unique @map("expo_push_token")
+  devicePushToken String?  @map("device_push_token")
+  platform        String   // 'android' | 'ios' | 'web'
+  deviceName      String?  @map("device_name")
+  appVersion      String?  @map("app_version")
+  isActive        Boolean  @default(true) @map("is_active")
+  lastSeenAt      DateTime @default(now()) @map("last_seen_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, roleScope, isActive])
+  @@map("push_device_tokens")
 }
 
 model SupportTicket {

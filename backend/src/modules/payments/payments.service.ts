@@ -11,6 +11,7 @@ import {
 } from '../../utils/errors.js';
 import * as financeService from '../finance/finance.service.js';
 import * as distancePassService from '../passes/distancePass.service.js';
+import * as pushNotificationsService from '../notifications/pushNotifications.service.js';
 import * as routePassService from '../passes/routePass.service.js';
 import {
   createRazorpayOrder,
@@ -421,6 +422,17 @@ async function fulfillGatewayPayment(
         transactionId: result.transaction.id,
       });
 
+      void pushNotificationsService
+        .sendPushToUser({
+          userId: current.userId,
+          roleScope: 'customer',
+          kind: 'payment',
+          title: 'Wallet Topped Up',
+          body: `₹${amountDec.toFixed(2)} added to your Ultra Wallet via Razorpay.`,
+          data: { screen: 'WalletTab' },
+        })
+        .catch(() => {});
+
       return {
         verified: true,
         idempotent: false,
@@ -593,6 +605,17 @@ async function fulfillGatewayPayment(
         },
       });
     });
+
+    void pushNotificationsService
+      .sendPushToUser({
+        userId: current.userId,
+        roleScope: 'customer',
+        kind: 'payment',
+        title: 'Ride Payment Confirmed',
+        body: `₹${amountDec.toFixed(2)} paid securely via Razorpay (${paymentDetails.paymentId}).`,
+        data: { screen: meta.rideId ? 'RideAccepted' : 'Notifications', rideId: meta.rideId ?? null },
+      })
+      .catch(() => {});
 
     return {
       verified: true,
@@ -870,6 +893,17 @@ export async function refundCapturedRidePayment(
         },
       });
     });
+
+    void pushNotificationsService
+      .sendPushToUser({
+        userId: captured.userId,
+        roleScope: 'customer',
+        kind: 'payment',
+        title: 'Ride Payment Refunded',
+        body: `₹${amountDec.toFixed(2)} refund initiated via Razorpay (${refund.id}) for your cancelled ride.`,
+        data: { screen: 'WalletTab', rideId },
+      })
+      .catch(() => {});
 
     return {
       refunded: true,
