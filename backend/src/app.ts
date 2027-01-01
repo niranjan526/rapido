@@ -12,6 +12,7 @@ import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { driverAuthRouter } from './modules/auth/driverAuth.routes.js';
+import { portalAdminAuthRouter } from './modules/auth/portalAdminAuth.routes.js';
 import { availabilityRouter } from './modules/availability/availability.routes.js';
 import { documentsRouter } from './modules/documents/documents.routes.js';
 import { financeRouter } from './modules/finance/finance.routes.js';
@@ -122,7 +123,8 @@ export function createApp() {
   driverRouter.use('/support', driverSupportRouter);
   app.use(env.DRIVER_API_PREFIX, apiLimiter, driverRouter);
 
-  // 3. Admin Operations APIs (/api/admin/*)
+  // 3. Admin Portal Auth (/api/auth/*) & Operations APIs (/api/admin/*)
+  app.use('/api/auth', apiLimiter, portalAdminAuthRouter);
   app.use(env.ADMIN_API_PREFIX, apiLimiter, adminRouter);
 
   app.use(notFoundHandler);

@@ -233,6 +233,22 @@ export async function uploadVehicleImages(
     uploadedUrls[slot] = saved.publicUrl;
   }
 
+  const photoUpdate: {
+    frontImageUrl?: string;
+    sideImageUrl?: string;
+    rearImageUrl?: string;
+  } = {};
+  if (uploadedUrls.frontView) photoUpdate.frontImageUrl = uploadedUrls.frontView;
+  if (uploadedUrls.sideView) photoUpdate.sideImageUrl = uploadedUrls.sideView;
+  if (uploadedUrls.rearView) photoUpdate.rearImageUrl = uploadedUrls.rearView;
+
+  if (Object.keys(photoUpdate).length > 0) {
+    await prisma.vehicle.update({
+      where: { id: vehicleId },
+      data: photoUpdate,
+    });
+  }
+
   return {
     vehicleId,
     uploaded: uploadedUrls,

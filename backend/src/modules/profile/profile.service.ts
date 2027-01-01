@@ -1,7 +1,11 @@
 import { SUPPORTED_LANGUAGES } from '../../config/catalog.js';
+import { env } from '../../config/env.js';
 import { storageService } from '../../config/storage.js';
 import { getPrisma } from '../../db/prisma.js';
-import { NotFoundError } from '../../utils/errors.js';
+import { emitToAdmins } from '../../realtime/socket.js';
+import { generatePrefixedId } from '../../utils/crypto.js';
+import { sendAdminNotificationEmail } from '../../utils/emailVerification.js';
+import { ForbiddenError, NotFoundError } from '../../utils/errors.js';
 
 export async function recalculateProfileCompletion(driverId: string): Promise<number> {
   const prisma = getPrisma();
@@ -263,5 +267,127 @@ export async function updateDriverSettings(
     autoAcceptRides: updated.autoAcceptRides,
     appLanguage: updated.appLanguage,
     notificationLanguage: updated.notificationLanguage,
+  };
+}
+
+export async function submitDriverOnboarding(userId: string) {
+  const prisma = getPrisma();
+  const driver = await prisma.driver.findUnique({
+    where: { userId },
+    include: {
+      user: true,
+      documents: true,
+      vehicles: { include: { vehicle: true }, orderBy: { assignedAt: 'desc' } },
+    },
+  });
+  if (!driver) {
+    throw new NotFoundError('Driver profile not found.');
+  }
+  if (driver.accountStatus === 'suspended') {
+    throw new ForbiddenError(
+      'Your Captain account is suspended. Contact support.',
+      'ACCOUNT_SUSPENDED'
+    );
+  }
+
+  const nextAccountStatus =
+    driver.accountStatus === 'verified' ? 'verified' : 'pending_verification';
+
+  const updatedDriver = await prisma.driver.update({
+    where: { id: driver.id },
+    data: {
+      accountStatus: nextAccountStatus,
+      ...(nextAccountStatus === 'pending_verification' ? { rejectionReason: null } : {}),
+    },
+  });
+
+  const profileCompletionPct = await recalculateProfileCompletion(driver.id);
+  const primaryVehicle =
+    driver.vehicles.find((dv) => dv.isPrimary)?.vehicle ??
+    driver.vehicles[0]?.vehicle ??
+    null;
+
+  const admins = await prisma.user.findMany({
+    where: { role: 'admin' },
+    select: { id: true },
+  });
+
+  const vehicleSummary = primaryVehicle
+    ? `${primaryVehicle.vehicleCategory} (${primaryVehicle.registrationNumber})`
+    : 'vehicle details pending';
+  const submittedAt = new Date().toISOString();
+
+  if (admins.length > 0) {
+    await Promise.all(
+      admins.map((admin) =>
+        prisma.notification.create({
+          data: {
+            id: generatePrefixedId('NTF'),
+            userId: admin.id,
+            roleScope: 'admin',
+            kind: 'rider_registration',
+            title: 'New Captain Registration',
+            body: `${driver.user.fullName} (${driver.captainCode}) submitted ${driver.documents.length} KYC documents and ${vehicleSummary} for approval.`,
+            metadata: {
+              driverId: driver.id,
+              captainCode: driver.captainCode,
+              category: 'rider_registration',
+              targetRoute: '/captains',
+              targetEntityId: driver.id,
+              severity: 'info',
+              fullName: driver.user.fullName,
+              phone: driver.user.phone,
+              email: driver.user.email,
+              vehicleCategory: primaryVehicle?.vehicleCategory ?? null,
+              vehicleNumber: primaryVehicle?.registrationNumber ?? null,
+            },
+          },
+        })
+      )
+    );
+  }
+
+  emitToAdmins('admin:driver_submitted', {
+    driverId: driver.id,
+    captainCode: driver.captainCode,
+    fullName: driver.user.fullName,
+    phone: driver.user.phone,
+    email: driver.user.email,
+    accountStatus: updatedDriver.accountStatus,
+    vehicleCategory: primaryVehicle?.vehicleCategory ?? null,
+    vehicleNumber: primaryVehicle?.registrationNumber ?? null,
+    submittedAt,
+  });
+
+  const notifyEmail = env.ADMIN_NOTIFY_EMAIL.trim();
+  if (notifyEmail) {
+    const subject = `New Captain KYC Submission: ${driver.user.fullName} (${driver.captainCode})`;
+    const text = `${driver.user.fullName} (${driver.captainCode}, ${driver.user.phone ?? driver.user.email ?? 'N/A'}) submitted ${driver.documents.length} documents and ${vehicleSummary} for admin approval.`;
+    const html = `
+      <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:20px;border:1px solid #e5e7eb;border-radius:12px;">
+        <h2 style="margin:0 0 12px;color:#111827;">New Captain Registration Pending Review</h2>
+        <p style="margin:0 0 12px;color:#374151;">A Captain has completed registration and is waiting for admin verification:</p>
+        <ul style="color:#374151;line-height:1.6;">
+          <li><strong>Name:</strong> ${driver.user.fullName}</li>
+          <li><strong>Captain ID:</strong> ${driver.captainCode}</li>
+          <li><strong>Phone:</strong> ${driver.user.phone ?? 'N/A'}</li>
+          <li><strong>Email:</strong> ${driver.user.email ?? 'N/A'}</li>
+          <li><strong>Vehicle:</strong> ${vehicleSummary}</li>
+          <li><strong>Documents uploaded:</strong> ${driver.documents.length}</li>
+        </ul>
+      </div>
+    `.trim();
+    sendAdminNotificationEmail({ to: notifyEmail, subject, text, html }).catch((err) => {
+      console.warn('[onboarding] Admin notification email failed:', err);
+    });
+  }
+
+  return {
+    applicationId: driver.id,
+    captainCode: driver.captainCode,
+    status: updatedDriver.accountStatus,
+    profileCompletionPct,
+    submittedAt,
+    message: 'Onboarding application submitted for admin verification.',
   };
 }

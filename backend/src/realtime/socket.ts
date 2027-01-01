@@ -199,3 +199,7 @@ export function broadcastToHub(zoneId: string, event: string, payload: unknown):
 export function broadcastToOnlineCaptains(event: string, payload: unknown): void {
   io?.to('captains:online').emit(event, payload);
 }
+
+export function emitToAdmins(event: string, payload: unknown): void {
+  io?.to('admin:ops').emit(event, payload);
+}
