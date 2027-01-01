@@ -13,11 +13,13 @@
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "com.ultrarapido.app",
+      "buildNumber": "1",
       "supportsTablet": true,
       "usesAppleSignIn": true
     },
     "android": {
       "package": "com.ultrarapido.customer",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#FDCB2D",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -31,8 +33,21 @@
     },
     "plugins": [
       "expo-font",
-      "expo-splash-screen",
-      "expo-image-picker",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FDCB2D",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Ultra Rapido to access your photos to upload your profile picture and KYC documents.",
+          "cameraPermission": "Allow Ultra Rapido to use your camera to capture your profile picture and KYC documents."
+        }
+      ],
       "expo-document-picker",
       "expo-web-browser",
       "expo-apple-authentication",
@@ -49,7 +64,14 @@
         {
           "locationWhenInUsePermission": "Allow Ultra Rapido to access your location to center pickup search on the map."
         }
-      ]
-    ]
+      ],
+      "expo-status-bar"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "921cefa1-f19c-488a-977e-2e8f6edfed86"
+      }
+    },
+    "owner": "prem004"
   }
 }
