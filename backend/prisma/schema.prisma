@@ -27,6 +27,9 @@ model User {
   appleId               String?   @unique @map("apple_id")
   firebaseUid           String?   @unique @map("firebase_uid")
   role                  String    @default("customer") // 'customer' | 'captain' | 'admin'
+  accountStatus         String    @default("active") @map("account_status") // 'active' | 'flagged' | 'suspended'
+  adminZone             String?   @map("admin_zone")
+  adminMeta             Json?     @map("admin_meta")
   isPhoneVerified       Boolean   @default(false) @map("is_phone_verified")
   isEmailVerified       Boolean   @default(false) @map("is_email_verified")
   avatarUrl             String?   @map("avatar_url")
@@ -354,9 +357,11 @@ model EmergencySosAlert {
   rideId        String?   @map("ride_id")
   latitude      Float?
   longitude     Float?
-  locationLabel String    @default("") @map("location_label")
-  status        String    @default("active") // 'active' | 'resolved'
-  triggeredAt   DateTime  @default(now()) @map("triggered_at")
+  locationLabel  String    @default("") @map("location_label")
+  status         String    @default("active") // 'active' | 'resolved'
+  assignedTo     String?   @map("assigned_to")
+  resolutionNote String?   @map("resolution_note")
+  triggeredAt    DateTime  @default(now()) @map("triggered_at")
   resolvedAt    DateTime? @map("resolved_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -458,6 +463,8 @@ model Ride {
   customerRating        Int?      @map("customer_rating")
   customerFeedback      String?   @map("customer_feedback")
   status                String    @default("requested") // 'requested' | 'searching' | 'upcoming' | 'accepted' | 'arrived' | 'in_progress' | 'completed' | 'cancelled'
+  disputeStatus         String    @default("none") @map("dispute_status") // 'none' | 'open' | 'resolved'
+  disputeReason         String?   @map("dispute_reason")
   cancelReason          String?   @map("cancel_reason")
   cancelledBy           String?   @map("cancelled_by")
   scheduledDateIso      String?   @map("scheduled_date_iso")
@@ -650,6 +657,8 @@ model Pass {
   status                 String   @default("active") // 'active' | 'expired' | 'cancelled' | 'refunded'
   assignedDriverId       String?  @map("assigned_driver_id")
   driverAcceptanceStatus String   @default("pending") @map("driver_acceptance_status") // 'pending' | 'accepted' | 'rejected' | 'reassigned'
+  allowOverrunTopUp      Boolean  @default(true) @map("allow_overrun_top_up")
+  refundAmountInr        Decimal? @map("refund_amount_inr") @db.Decimal(10, 2)
   startsAt               DateTime @default(now()) @map("starts_at")
   expiresAt              DateTime @map("expires_at")
   createdAt              DateTime @default(now()) @map("created_at")
@@ -1098,6 +1107,8 @@ model SupportTicket {
   attachmentUrl     String?  @map("attachment_url")
   attachmentName    String?  @map("attachment_name")
   status            String   @default("open") // 'open' | 'in_review' | 'resolved' | 'closed'
+  assignedTo        String?  @map("assigned_to")
+  resolutionNote    String?  @map("resolution_note")
   createdAt         DateTime @default(now()) @map("created_at")
   updatedAt         DateTime @updatedAt @map("updated_at")
 
@@ -1131,4 +1142,63 @@ model SupportChatMessage {
 
   @@index([userId, createdAt])
   @@map("support_chat_messages")
+}
+
+// ============================================================================
+// 8. ADMIN PORTAL GOVERNANCE, CITIES, COMMISSIONS & AUDIT LOGS
+// ============================================================================
+
+model CityConfig {
+  id                  String   @id
+  name                String   @unique
+  state               String
+  zones               Json     @default("[]")
+  active              Boolean  @default(true)
+  serviceAvailable    Boolean  @default(true) @map("service_available")
+  passEnabled         Boolean  @default(true) @map("pass_enabled")
+  assignedAdminEmails Json     @default("[]") @map("assigned_admin_emails")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@map("city_configs")
+}
+
+model CommissionRule {
+  id                     String   @id
+  scope                  String   // 'Global' | 'City' | 'Ride Type'
+  target                 String
+  commissionPct          Decimal  @map("commission_pct") @db.Decimal(5, 2)
+  passFixedPayoutPerRide Decimal  @default(42.00) @map("pass_fixed_payout_per_ride") @db.Decimal(10, 2)
+  passFixedPayoutPerKm   Decimal  @default(8.50) @map("pass_fixed_payout_per_km") @db.Decimal(10, 2)
+  updatedBy              String   @default("Super Admin") @map("updated_by")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  @@map("commission_rules")
+}
+
+model AdminAuditLog {
+  id          String   @id
+  actorUserId String?  @map("actor_user_id")
+  actorEmail  String   @map("actor_email")
+  actorName   String   @map("actor_name")
+  actorRole   String   @map("actor_role")
+  eventType   String   @default("Sensitive Action") @map("event_type")
+  action      String
+  target      String
+  ipOrDevice  String   @default("Admin Portal Web") @map("ip_or_device")
+  detail      String   @default("")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([eventType, createdAt])
+  @@map("admin_audit_logs")
+}
+
+model AdminSetting {
+  key              String   @id
+  value            Json
+  updatedByAdminId String?  @map("updated_by_admin_id")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@map("admin_settings")
 }

@@ -9,7 +9,9 @@ import { getStorageHealthLabel } from './config/storage.js';
 import { getPrisma } from './db/prisma.js';
 import { openApiSpec } from './docs/openapi.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
+import { authenticate, requireRole } from './middlewares/auth.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
+import { adminPassRouter } from './modules/admin/adminPass.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { driverAuthRouter } from './modules/auth/driverAuth.routes.js';
 import { portalAdminAuthRouter } from './modules/auth/portalAdminAuth.routes.js';
@@ -126,6 +128,7 @@ export function createApp() {
   // 3. Admin Portal Auth (/api/auth/*) & Operations APIs (/api/admin/*)
   app.use('/api/auth', apiLimiter, portalAdminAuthRouter);
   app.use(env.ADMIN_API_PREFIX, apiLimiter, adminRouter);
+  app.use('/admin', apiLimiter, authenticate, requireRole('admin'), adminPassRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

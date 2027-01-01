@@ -3,12 +3,14 @@ import { z } from 'zod';
 import { getPrisma } from '../../db/prisma.js';
 import { authenticate, requireRole } from '../../middlewares/auth.js';
 import { validateBody } from '../../middlewares/validate.js';
-import { emitToDriver } from '../../realtime/socket.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
-import { generatePrefixedId } from '../../utils/crypto.js';
-import { d, moneyNumber } from '../../utils/decimal.js';
-import { ConflictError, NotFoundError } from '../../utils/errors.js';
+import { moneyNumber } from '../../utils/decimal.js';
+import { NotFoundError } from '../../utils/errors.js';
+import * as adminGovernanceService from './adminGovernance.service.js';
+import * as adminOpsService from './adminOps.service.js';
+import { adminPassRouter } from './adminPass.routes.js';
 import * as adminPortalService from './adminPortal.service.js';
+import { requireSuperAdmin } from './adminShared.js';
 
 const verifyDriverSchema = z.object({
   status: z.enum(['verified', 'action_required', 'rejected', 'suspended']),
@@ -43,6 +45,132 @@ const verifyVehicleSchema = z.object({
 const processPayoutSchema = z.object({
   action: z.enum(['complete', 'fail', 'reject']),
   failureReason: z.string().trim().optional(),
+});
+
+const portalPayoutStatusSchema = z.object({
+  status: z.enum(['Processed', 'Held', 'Pending']),
+  failureReason: z.string().trim().optional(),
+});
+
+const walletCreditSchema = z.object({
+  amount: z.coerce.number().positive(),
+  reason: z.string().trim().optional(),
+});
+
+const customerStatusSchema = z.object({
+  status: z.enum(['Active', 'Flagged', 'Suspended']),
+});
+
+const rideAssignSchema = z
+  .object({
+    captainId: z.string().trim().optional(),
+    captainName: z.string().trim().optional(),
+    isReassignment: z.boolean().optional(),
+  })
+  .refine((d) => Boolean(d.captainId || d.captainName), {
+    message: 'captainId or captainName is required.',
+  });
+
+const rideStatusSchema = z.object({
+  status: z.string().trim().min(2),
+  reason: z.string().trim().optional(),
+});
+
+const rideDisputeSchema = z.object({
+  disputeStatus: z.enum(['Open', 'Resolved']),
+  reason: z.string().trim().optional(),
+});
+
+const safetyAssignSchema = z.object({
+  assignedTo: z.string().trim().min(2),
+});
+
+const safetyStatusSchema = z.object({
+  status: z.enum(['Open', 'Investigating', 'Resolved']),
+  resolutionNote: z.string().trim().optional(),
+});
+
+const penaltySchema = z.object({
+  driverId: z.string().trim().optional(),
+  captainName: z.string().trim().optional(),
+  amount: z.coerce.number().positive(),
+  reason: z.string().trim().min(3),
+});
+
+const refundDisputeSchema = z.object({
+  transactionId: z.string().trim().optional(),
+  customerId: z.string().trim().optional(),
+  amount: z.coerce.number().nonnegative().optional(),
+  note: z.string().trim().min(2),
+});
+
+const portalFareUpdateSchema = z.object({
+  zone: z.string().trim().optional(),
+  baseFare: z.coerce.number().nonnegative().optional(),
+  perKmRate: z.coerce.number().nonnegative().optional(),
+  perMinRate: z.coerce.number().nonnegative().optional(),
+  waitingChargePerMin: z.coerce.number().nonnegative().optional(),
+  minFare: z.coerce.number().nonnegative().optional(),
+  surgeMultiplier: z.coerce.number().min(1).optional(),
+});
+
+const createPromoSchema = z.object({
+  code: z.string().trim().min(2),
+  title: z.string().trim().optional(),
+  discountAmount: z.coerce.number().positive(),
+  discountPercent: z.coerce.number().int().min(1).max(100).optional(),
+  minFare: z.coerce.number().nonnegative().optional(),
+});
+
+const createAdminUserSchema = z.object({
+  name: z.string().trim().min(2),
+  email: z.string().trim().email().toLowerCase(),
+  password: z.string().min(6).optional(),
+  role: z.enum(['ADMIN', 'SUPER_ADMIN']).default('ADMIN'),
+  subRole: z
+    .enum(['SUPER_ADMIN', 'OPERATIONS_ADMIN', 'FINANCE_ADMIN', 'SUPPORT_AGENT'])
+    .optional(),
+  zone: z.string().trim().default('Hyderabad'),
+  permissions: z.array(z.string()).default([]),
+  restrictedModules: z.array(z.string()).optional(),
+});
+
+const updateAdminUserSchema = z.object({
+  name: z.string().trim().min(2).optional(),
+  zone: z.string().trim().optional(),
+  role: z.enum(['ADMIN', 'SUPER_ADMIN']).optional(),
+  subRole: z
+    .enum(['SUPER_ADMIN', 'OPERATIONS_ADMIN', 'FINANCE_ADMIN', 'SUPPORT_AGENT'])
+    .optional(),
+  permissions: z.array(z.string()).optional(),
+  restrictedModules: z.array(z.string()).optional(),
+});
+
+const createRoleSchema = z.object({
+  roleKey: z
+    .enum(['SUPER_ADMIN', 'OPERATIONS_ADMIN', 'FINANCE_ADMIN', 'SUPPORT_AGENT'])
+    .optional(),
+  displayName: z.string().trim().min(2),
+  description: z.string().trim().default('Scoped operational role'),
+  modules: z.array(z.string()).default([]),
+});
+
+const createCitySchema = z.object({
+  name: z.string().trim().min(2),
+  state: z.string().trim().min(2),
+  zones: z.array(z.string()).default(['Central Zone']),
+  active: z.boolean().optional(),
+  serviceAvailable: z.boolean().optional(),
+  passEnabled: z.boolean().optional(),
+  assignedAdminEmails: z.array(z.string()).optional(),
+});
+
+const createCommissionSchema = z.object({
+  scope: z.enum(['Global', 'City', 'Ride Type']),
+  target: z.string().trim().min(2),
+  commissionPct: z.coerce.number().min(0).max(50),
+  passFixedPayoutPerRide: z.coerce.number().nonnegative().default(42),
+  passFixedPayoutPerKm: z.coerce.number().nonnegative().default(8.5),
 });
 
 const updatePricingSchema = z.object({
@@ -259,115 +387,12 @@ adminRouter.post(
   '/payouts/:payoutId/process',
   validateBody(processPayoutSchema),
   asyncHandler(async (req, res) => {
-    const prisma = getPrisma();
-    const payout = await prisma.payoutRequest.findUnique({
-      where: { id: req.params.payoutId },
-      include: { driver: true, wallet: true },
+    const updated = await adminOpsService.processAdminPayoutDecision({
+      payoutId: req.params.payoutId,
+      adminUserId: req.user!.userId,
+      action: req.body.action,
+      failureReason: req.body.failureReason,
     });
-    if (!payout) {
-      throw new NotFoundError('Payout request not found.');
-    }
-    if (payout.status !== 'pending' && payout.status !== 'processing') {
-      throw new ConflictError(`Payout is already '${payout.status}'.`);
-    }
-
-    const amount = d(payout.amountInr);
-    const now = new Date();
-    const isComplete = req.body.action === 'complete';
-    const nextStatus = isComplete
-      ? 'completed'
-      : req.body.action === 'reject'
-        ? 'rejected'
-        : 'failed';
-
-    const updated = await prisma.$transaction(async (tx) => {
-      const nextPending = d(Math.max(0, d(payout.wallet.pendingInr).minus(amount).toNumber()));
-      if (isComplete) {
-        await tx.wallet.update({
-          where: { id: payout.walletId },
-          data: {
-            pendingInr: nextPending.toFixed(2),
-            lifetimeWithdrawnInr: d(payout.wallet.lifetimeWithdrawnInr).plus(amount).toFixed(2),
-          },
-        });
-      } else {
-        const before = d(payout.wallet.balanceInr);
-        const refunded = before.plus(amount);
-        await tx.wallet.update({
-          where: { id: payout.walletId },
-          data: {
-            pendingInr: nextPending.toFixed(2),
-            balanceInr: refunded.toFixed(2),
-          },
-        });
-        await tx.walletTransaction.create({
-          data: {
-            id: generatePrefixedId('WTX'),
-            walletId: payout.walletId,
-            userId: payout.driver.userId,
-            roleScope: 'captain',
-            txType: 'credit',
-            category: 'refund',
-            title: 'Payout Reversal / Refund',
-            subtitle: req.body.failureReason ?? 'Payout settlement unsuccessful',
-            amountInr: amount.toFixed(2),
-            balanceBeforeInr: before.toFixed(2),
-            balanceAfterInr: refunded.toFixed(2),
-            status: 'completed',
-            referenceId: payout.id,
-          },
-        });
-      }
-
-      await tx.walletTransaction.updateMany({
-        where: { referenceId: payout.id, category: 'payout', status: 'pending' },
-        data: { status: isComplete ? 'completed' : 'failed' },
-      });
-
-      const updatedPayout = await tx.payoutRequest.update({
-        where: { id: payout.id },
-        data: {
-          status: nextStatus,
-          failureReason: isComplete ? null : req.body.failureReason ?? 'Rejected by admin',
-          reviewedById: req.user!.userId,
-          settledAt: now,
-        },
-      });
-
-      await tx.financialLedger.create({
-        data: {
-          id: generatePrefixedId('LED'),
-          driverId: payout.driverId,
-          entryType: isComplete ? 'payout_settled' : 'payout_reversed',
-          accountBucket: 'payout_clearing',
-          direction: isComplete ? 'DEBIT' : 'CREDIT',
-          amountInr: amount.toFixed(2),
-          referenceId: payout.id,
-        },
-      });
-
-      await tx.notification.create({
-        data: {
-          id: generatePrefixedId('NTF'),
-          userId: payout.driver.userId,
-          roleScope: 'captain',
-          kind: 'payment',
-          title: isComplete ? 'Payout Completed' : 'Payout Reversed to Wallet',
-          body: isComplete
-            ? `₹${amount.toFixed(2)} settled to ${payout.destination}.`
-            : `Payout ₹${amount.toFixed(2)} was returned to your wallet balance.`,
-        },
-      });
-
-      return updatedPayout;
-    });
-
-    emitToDriver(payout.driverId, 'wallet:payout_processed', {
-      payoutId: updated.id,
-      status: updated.status,
-      amountInr: moneyNumber(updated.amountInr),
-    });
-
     res.json({
       ...updated,
       amountInr: moneyNumber(updated.amountInr),
@@ -453,5 +478,429 @@ adminRouter.put(
       },
     });
     res.json(updated);
+  })
+);
+
+// ============================================================================
+// PORTAL OPERATIONS: OVERVIEW, CUSTOMERS, RIDES, SAFETY, FINANCE & FARES
+// ============================================================================
+
+adminRouter.get(
+  '/overview',
+  asyncHandler(async (_req, res) => {
+    const overview = await adminOpsService.getAdminOverviewSnapshot();
+    res.json({ ok: true, data: overview });
+  })
+);
+
+adminRouter.get(
+  '/customers',
+  asyncHandler(async (_req, res) => {
+    const customers = await adminOpsService.listPortalCustomers();
+    res.json({ ok: true, customers, data: customers });
+  })
+);
+
+adminRouter.post(
+  '/customers/:id/wallet-credit',
+  validateBody(walletCreditSchema),
+  asyncHandler(async (req, res) => {
+    const data = await adminOpsService.creditCustomerWalletAdmin({
+      customerId: req.params.id,
+      adminUserId: req.user!.userId,
+      amount: req.body.amount,
+      reason: req.body.reason,
+    });
+    res.json({ ok: true, message: 'Customer wallet credited.', data });
+  })
+);
+
+adminRouter.patch(
+  '/customers/:id/status',
+  validateBody(customerStatusSchema),
+  asyncHandler(async (req, res) => {
+    const customer = await adminOpsService.updateCustomerStatusAdmin({
+      customerId: req.params.id,
+      adminUserId: req.user!.userId,
+      status: req.body.status,
+    });
+    res.json({ ok: true, message: `Customer status updated to ${customer.status}.`, data: customer });
+  })
+);
+
+adminRouter.get(
+  '/rides',
+  asyncHandler(async (_req, res) => {
+    const rides = await adminOpsService.listPortalRides();
+    res.json({ ok: true, rides, data: rides });
+  })
+);
+
+adminRouter.patch(
+  '/rides/:id/assign',
+  validateBody(rideAssignSchema),
+  asyncHandler(async (req, res) => {
+    const ride = await adminOpsService.assignCaptainToRideAdmin({
+      rideId: req.params.id,
+      adminUserId: req.user!.userId,
+      captainId: req.body.captainId,
+      captainName: req.body.captainName,
+      isReassignment: req.body.isReassignment,
+    });
+    res.json({ ok: true, message: 'Captain assigned to ride.', data: ride });
+  })
+);
+
+adminRouter.patch(
+  '/rides/:id/status',
+  validateBody(rideStatusSchema),
+  asyncHandler(async (req, res) => {
+    const ride = await adminOpsService.updateRideStatusAdmin({
+      rideId: req.params.id,
+      adminUserId: req.user!.userId,
+      status: req.body.status,
+      reason: req.body.reason,
+    });
+    res.json({ ok: true, message: `Ride status updated to ${ride.status}.`, data: ride });
+  })
+);
+
+adminRouter.patch(
+  '/rides/:id/dispute',
+  validateBody(rideDisputeSchema),
+  asyncHandler(async (req, res) => {
+    const ride = await adminOpsService.resolveRideDisputeAdmin({
+      rideId: req.params.id,
+      adminUserId: req.user!.userId,
+      disputeStatus: req.body.disputeStatus,
+      reason: req.body.reason,
+    });
+    res.json({ ok: true, message: `Ride dispute marked ${req.body.disputeStatus}.`, data: ride });
+  })
+);
+
+adminRouter.get(
+  '/safety',
+  asyncHandler(async (_req, res) => {
+    const tickets = await adminOpsService.listPortalSafetyTickets();
+    res.json({ ok: true, tickets, data: tickets });
+  })
+);
+
+adminRouter.patch(
+  '/safety/:id/assign',
+  validateBody(safetyAssignSchema),
+  asyncHandler(async (req, res) => {
+    const ticket = await adminOpsService.assignSafetyTicketAdmin({
+      id: req.params.id,
+      adminUserId: req.user!.userId,
+      assignedTo: req.body.assignedTo,
+    });
+    res.json({ ok: true, message: 'Ticket assignee updated.', data: ticket });
+  })
+);
+
+adminRouter.patch(
+  '/safety/:id/status',
+  validateBody(safetyStatusSchema),
+  asyncHandler(async (req, res) => {
+    const ticket = await adminOpsService.updateSafetyTicketStatusAdmin({
+      id: req.params.id,
+      adminUserId: req.user!.userId,
+      status: req.body.status,
+      resolutionNote: req.body.resolutionNote,
+    });
+    res.json({ ok: true, message: `Ticket status updated to ${ticket.status}.`, data: ticket });
+  })
+);
+
+adminRouter.get(
+  '/payments',
+  asyncHandler(async (_req, res) => {
+    const data = await adminOpsService.listPortalPaymentsAndPayouts();
+    res.json({ ok: true, data });
+  })
+);
+
+adminRouter.patch(
+  '/payouts/:payoutId',
+  validateBody(portalPayoutStatusSchema),
+  asyncHandler(async (req, res) => {
+    const action = req.body.status === 'Processed' ? 'complete' : 'reject';
+    await adminOpsService.processAdminPayoutDecision({
+      payoutId: req.params.payoutId,
+      adminUserId: req.user!.userId,
+      action,
+      failureReason: req.body.failureReason ?? 'Placed on hold by administrator',
+    });
+    const { payouts } = await adminOpsService.listPortalPaymentsAndPayouts();
+    const updated = payouts.find((p) => p.id === req.params.payoutId);
+    res.json({ ok: true, message: `Payout marked ${req.body.status}.`, data: updated });
+  })
+);
+
+adminRouter.post(
+  '/penalties',
+  validateBody(penaltySchema),
+  asyncHandler(async (req, res) => {
+    const data = await adminOpsService.recordDriverPenaltyAdmin({
+      adminUserId: req.user!.userId,
+      driverId: req.body.driverId,
+      captainName: req.body.captainName,
+      amount: req.body.amount,
+      reason: req.body.reason,
+    });
+    res.status(201).json({ ok: true, message: 'Penalty deduction recorded.', data });
+  })
+);
+
+adminRouter.post(
+  '/refunds',
+  validateBody(refundDisputeSchema),
+  asyncHandler(async (req, res) => {
+    const data = await adminOpsService.resolvePaymentDisputeAdmin({
+      adminUserId: req.user!.userId,
+      transactionId: req.body.transactionId,
+      customerId: req.body.customerId,
+      amount: req.body.amount,
+      note: req.body.note,
+    });
+    res.json({ ok: true, message: 'Dispute refund processed.', data });
+  })
+);
+
+adminRouter.get(
+  '/fares',
+  asyncHandler(async (_req, res) => {
+    const data = await adminOpsService.listPortalFaresAndPromos();
+    res.json({ ok: true, data });
+  })
+);
+
+adminRouter.patch(
+  '/fares/:vehicleCategory',
+  validateBody(portalFareUpdateSchema),
+  asyncHandler(async (req, res) => {
+    const updated = await adminOpsService.updatePortalRateCardAdmin({
+      vehicleKey: req.params.vehicleCategory,
+      adminUserId: req.user!.userId,
+      ...req.body,
+    });
+    res.json({ ok: true, message: 'Rate card updated.', data: updated });
+  })
+);
+
+adminRouter.get(
+  '/promos',
+  asyncHandler(async (_req, res) => {
+    const { promos } = await adminOpsService.listPortalFaresAndPromos();
+    res.json({ ok: true, promos, data: promos });
+  })
+);
+
+adminRouter.post(
+  '/promos',
+  validateBody(createPromoSchema),
+  asyncHandler(async (req, res) => {
+    const promo = await adminOpsService.createPromoCodeAdmin({
+      adminUserId: req.user!.userId,
+      ...req.body,
+    });
+    res.status(201).json({ ok: true, message: 'Promo code created.', data: promo });
+  })
+);
+
+adminRouter.patch(
+  '/promos/:code',
+  asyncHandler(async (req, res) => {
+    const promo = await adminOpsService.togglePromoCodeAdmin({
+      code: req.params.code,
+      adminUserId: req.user!.userId,
+      active: typeof req.body?.active === 'boolean' ? req.body.active : undefined,
+    });
+    res.json({ ok: true, message: 'Promo code updated.', data: promo });
+  })
+);
+
+// Passes & Subscriptions Admin Module
+adminRouter.use(adminPassRouter);
+
+// ============================================================================
+// SUPER ADMIN GOVERNANCE (/api/admin/super/*)
+// ============================================================================
+
+adminRouter.get(
+  '/super/overview',
+  asyncHandler(async (_req, res) => {
+    const data = await adminGovernanceService.getSuperAdminGovernanceSnapshot();
+    res.json({ ok: true, data });
+  })
+);
+
+adminRouter.get(
+  '/super/monitoring',
+  asyncHandler(async (_req, res) => {
+    const serviceHealth = await adminGovernanceService.getSystemHealthDiagnostics();
+    res.json({ ok: true, data: serviceHealth });
+  })
+);
+
+adminRouter.post(
+  '/super/admins',
+  requireSuperAdmin,
+  validateBody(createAdminUserSchema),
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.createPortalAdminUser({
+      actorAdminUserId: req.user!.userId,
+      ...req.body,
+    });
+    res.status(201).json({ ok: true, message: 'Administrator created.', data });
+  })
+);
+
+adminRouter.patch(
+  '/super/admins/:id',
+  requireSuperAdmin,
+  validateBody(updateAdminUserSchema),
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.updatePortalAdminUser({
+      actorAdminUserId: req.user!.userId,
+      adminId: req.params.id,
+      ...req.body,
+    });
+    res.json({ ok: true, message: 'Administrator updated.', data });
+  })
+);
+
+adminRouter.patch(
+  '/super/admins/:id/status',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.togglePortalAdminUserStatus({
+      actorAdminUserId: req.user!.userId,
+      adminId: req.params.id,
+    });
+    res.json({ ok: true, message: `Administrator ${data.status.toLowerCase()}.`, data });
+  })
+);
+
+adminRouter.post(
+  '/super/roles',
+  requireSuperAdmin,
+  validateBody(createRoleSchema),
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.createPortalRole({
+      actorAdminUserId: req.user!.userId,
+      ...req.body,
+    });
+    res.status(201).json({ ok: true, data });
+  })
+);
+
+adminRouter.patch(
+  '/super/roles/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.updatePortalRoleModules({
+      actorAdminUserId: req.user!.userId,
+      roleId: req.params.id,
+      modules: Array.isArray(req.body?.modules) ? req.body.modules.map(String) : [],
+    });
+    res.json({ ok: true, data });
+  })
+);
+
+adminRouter.delete(
+  '/super/roles/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.deletePortalRole({
+      actorAdminUserId: req.user!.userId,
+      roleId: req.params.id,
+    });
+    res.json({ ok: true, data });
+  })
+);
+
+adminRouter.post(
+  '/super/cities',
+  requireSuperAdmin,
+  validateBody(createCitySchema),
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.createPortalCity({
+      actorAdminUserId: req.user!.userId,
+      ...req.body,
+    });
+    res.status(201).json({ ok: true, data });
+  })
+);
+
+adminRouter.patch(
+  '/super/cities/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.updatePortalCity({
+      actorAdminUserId: req.user!.userId,
+      cityId: req.params.id,
+      ...(Array.isArray(req.body?.zones) ? { zones: req.body.zones.map(String) } : {}),
+      ...(typeof req.body?.active === 'boolean' ? { active: req.body.active } : {}),
+      ...(typeof req.body?.serviceAvailable === 'boolean'
+        ? { serviceAvailable: req.body.serviceAvailable }
+        : {}),
+      ...(typeof req.body?.passEnabled === 'boolean'
+        ? { passEnabled: req.body.passEnabled }
+        : {}),
+      ...(Array.isArray(req.body?.assignedAdminEmails)
+        ? { assignedAdminEmails: req.body.assignedAdminEmails.map(String) }
+        : {}),
+    });
+    res.json({ ok: true, data });
+  })
+);
+
+adminRouter.post(
+  '/super/commissions',
+  requireSuperAdmin,
+  validateBody(createCommissionSchema),
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.createPortalCommissionRule({
+      actorAdminUserId: req.user!.userId,
+      ...req.body,
+    });
+    res.status(201).json({ ok: true, data });
+  })
+);
+
+adminRouter.patch(
+  '/super/commissions/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.updatePortalCommissionRule({
+      actorAdminUserId: req.user!.userId,
+      ruleId: req.params.id,
+      ...(req.body?.commissionPct !== undefined
+        ? { commissionPct: Number(req.body.commissionPct) }
+        : {}),
+      ...(req.body?.passFixedPayoutPerRide !== undefined
+        ? { passFixedPayoutPerRide: Number(req.body.passFixedPayoutPerRide) }
+        : {}),
+      ...(req.body?.passFixedPayoutPerKm !== undefined
+        ? { passFixedPayoutPerKm: Number(req.body.passFixedPayoutPerKm) }
+        : {}),
+    });
+    res.json({ ok: true, data });
+  })
+);
+
+adminRouter.patch(
+  '/super/settings',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await adminGovernanceService.updatePlatformGovernanceSettings({
+      actorAdminUserId: req.user!.userId,
+      featureFlags: req.body?.featureFlags,
+      globalPolicies: req.body?.globalPolicies,
+    });
+    res.json({ ok: true, data });
   })
 );

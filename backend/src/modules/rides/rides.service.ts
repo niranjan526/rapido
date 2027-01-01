@@ -8,6 +8,7 @@ import { getPrisma } from '../../db/prisma.js';
 import {
   broadcastToHub,
   broadcastToOnlineCaptains,
+  emitToAdmins,
   emitToDriver,
   emitToRide,
   emitToUser,
@@ -442,6 +443,7 @@ export async function bookRide(
   };
   broadcastToHub('zone-1', 'ride:new_request', newRequestPayload);
   broadcastToOnlineCaptains('ride:new_request', newRequestPayload);
+  emitToAdmins('admin:ride_created', newRequestPayload);
 
   const ridePayload = {
     ...ride,

@@ -6,6 +6,7 @@ import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { generateOpaqueToken, generatePrefixedId } from '../../utils/crypto.js';
 import { NotFoundError } from '../../utils/errors.js';
+import { notifyAllAdmins } from '../admin/adminShared.js';
 
 const contactSchema = z.object({
   name: z.string().trim().min(2),
@@ -104,6 +105,18 @@ safetyRouter.post(
         title: 'SOS Emergency Alert Triggered',
         body: `Safety team and ${contacts.length} trusted contacts have been alerted.`,
       },
+    });
+
+    await notifyAllAdmins({
+      kind: 'sos',
+      category: 'system_alert',
+      title: 'SOS CRITICAL Alert Triggered',
+      message: `Emergency SOS triggered at ${req.body.locationLabel}${req.body.rideId ? ` on ride ${req.body.rideId}` : ''}.`,
+      targetRoute: '/safety',
+      targetEntityId: alert.id,
+      severity: 'critical',
+      socketEvent: 'admin:sos_alert',
+      socketPayload: { alertId: alert.id, rideId: req.body.rideId ?? null },
     });
 
     res.status(201).json({

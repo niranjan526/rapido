@@ -9,6 +9,7 @@ import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
 import { NotFoundError } from '../../utils/errors.js';
+import { notifyAllAdmins } from '../admin/adminShared.js';
 
 const createTicketSchema = z.object({
   category: z.string().trim().min(2).default('earnings'),
@@ -95,6 +96,17 @@ driverSupportRouter.post(
         },
       },
       include: { responses: true },
+    });
+
+    await notifyAllAdmins({
+      kind: 'sos',
+      category: 'system_alert',
+      title: `Captain Support Ticket ${ticketCode}`,
+      message: `${req.body.topic ?? req.body.category}: ${req.body.description}`,
+      targetRoute: '/safety',
+      targetEntityId: ticket.id,
+      severity: 'warning',
+      socketEvent: 'admin:support_ticket',
     });
 
     res.status(201).json(ticket);
