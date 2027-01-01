@@ -77,3 +77,11 @@ profileRouter.patch(
     res.json(updated);
   })
 );
+
+profileRouter.post(
+  '/onboarding/submit',
+  asyncHandler(async (req, res) => {
+    const result = await profileService.submitDriverOnboarding(req.user!.userId);
+    res.json(result);
+  })
+);

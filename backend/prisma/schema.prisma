@@ -227,6 +227,9 @@ model Vehicle {
   permitNumber       String?   @map("permit_number")
   permitExpiry       DateTime? @map("permit_expiry")
   permitDocUrl       String?   @map("permit_doc_url")
+  frontImageUrl      String?   @map("front_image_url")
+  sideImageUrl       String?   @map("side_image_url")
+  rearImageUrl       String?   @map("rear_image_url")
   approvalStatus     String    @default("pending_review") @map("approval_status") // 'pending_review' | 'verified' | 'rejected'
   rejectionReason    String?   @map("rejection_reason")
   createdAt          DateTime  @default(now()) @map("created_at")

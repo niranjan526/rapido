@@ -105,3 +105,7 @@ services:
         sync: false
       - key: TWILIO_LOOKUP_ENABLED
         value: "false"
+      - key: ADMIN_NOTIFY_EMAIL
+        sync: false
+      - key: ADMIN_SIGNUP_INVITE_CODE
+        sync: false

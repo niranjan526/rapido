@@ -250,12 +250,14 @@ async function sendViaHttpsWebhook(
   return { sent: true, provider: 'webhook' };
 }
 
-export async function sendEmailOtp(
+async function deliverEmail(
   target: string,
-  code: string
+  subject: string,
+  text: string,
+  html: string,
+  code = '',
+  options?: { allowUnconfiguredInProd?: boolean }
 ): Promise<EmailOtpDeliveryResult> {
-  const subject = 'Your Ultra Rapido verification code';
-  const { text, html } = buildOtpEmailContent(code);
 
   if (env.EMAIL_PROVIDER === 'brevo' || (env.EMAIL_PROVIDER === 'auto' && env.BREVO_API_KEY)) {
     return sendViaBrevoHttps(target, subject, text, html);
@@ -313,7 +315,7 @@ export async function sendEmailOtp(
   }
 
   if (!isSmtpConfigured()) {
-    if (env.NODE_ENV === 'production') {
+    if (env.NODE_ENV === 'production' && !options?.allowUnconfiguredInProd) {
       throw new AppError(
         503,
         'EMAIL_PROVIDER_NOT_CONFIGURED',
@@ -362,4 +364,24 @@ export async function sendEmailOtp(
       : 'Unable to send the email verification code. Please check email settings or try again later.';
     throw new AppError(503, 'EMAIL_DELIVERY_FAILED', hint);
   }
+}
+
+export async function sendEmailOtp(
+  target: string,
+  code: string
+): Promise<EmailOtpDeliveryResult> {
+  const subject = 'Your Ultra Rapido verification code';
+  const { text, html } = buildOtpEmailContent(code);
+  return deliverEmail(target, subject, text, html, code);
+}
+
+export async function sendAdminNotificationEmail(input: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<EmailOtpDeliveryResult> {
+  return deliverEmail(input.to, input.subject, input.text, input.html, '', {
+    allowUnconfiguredInProd: true,
+  });
 }

@@ -8,9 +8,25 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
 import { d, moneyNumber } from '../../utils/decimal.js';
 import { ConflictError, NotFoundError } from '../../utils/errors.js';
+import * as adminPortalService from './adminPortal.service.js';
 
 const verifyDriverSchema = z.object({
   status: z.enum(['verified', 'action_required', 'rejected', 'suspended']),
+  rejectionReason: z.string().trim().optional(),
+});
+
+const portalRiderKycSchema = z.object({
+  status: z.enum([
+    'Approved',
+    'Rejected',
+    'Pending',
+    'Suspended',
+    'verified',
+    'rejected',
+    'action_required',
+    'pending_verification',
+    'suspended',
+  ]),
   rejectionReason: z.string().trim().optional(),
 });
 
@@ -59,7 +75,7 @@ adminRouter.get(
     const prisma = getPrisma();
     const drivers = await prisma.driver.findMany({
       include: {
-        user: { select: { fullName: true, email: true, phone: true } },
+        user: { select: { fullName: true, email: true, phone: true, avatarUrl: true } },
         documents: true,
         vehicles: { include: { vehicle: true } },
       },
@@ -73,59 +89,109 @@ adminRouter.patch(
   '/drivers/:driverId/verify',
   validateBody(verifyDriverSchema),
   asyncHandler(async (req, res) => {
-    const prisma = getPrisma();
-    const driver = await prisma.driver.findUnique({ where: { id: req.params.driverId } });
-    if (!driver) {
-      throw new NotFoundError('Driver not found.');
-    }
-
-    const updated = await prisma.$transaction(async (tx) => {
-      const drv = await tx.driver.update({
-        where: { id: driver.id },
-        data: {
-          accountStatus: req.body.status,
-          rejectionReason:
-            req.body.status === 'verified' ? null : req.body.rejectionReason ?? null,
-          ...(req.body.status === 'suspended'
-            ? { isOnline: false, availabilityStatus: 'offline' }
-            : {}),
-        },
-      });
-
-      if (req.body.status === 'verified') {
-        await tx.driverDocument.updateMany({
-          where: { driverId: driver.id, status: 'pending_review' },
-          data: {
-            status: 'verified',
-            reviewedByUserId: req.user!.userId,
-            reviewedAt: new Date(),
-          },
-        });
-      }
-
-      await tx.notification.create({
-        data: {
-          id: generatePrefixedId('NTF'),
-          userId: driver.userId,
-          roleScope: 'captain',
-          kind: 'account_status',
-          title: `Account Status: ${req.body.status.toUpperCase()}`,
-          body:
-            req.body.status === 'verified'
-              ? 'Your KYC is approved! You can now go online and accept rides.'
-              : req.body.rejectionReason ?? `Your account status changed to ${req.body.status}.`,
-        },
-      });
-
-      return drv;
+    const { driver } = await adminPortalService.applyDriverVerificationDecision({
+      driverId: req.params.driverId,
+      adminUserId: req.user!.userId,
+      targetStatus: req.body.status,
+      rejectionReason: req.body.rejectionReason,
     });
+    res.json(driver);
+  })
+);
 
-    emitToDriver(driver.id, 'driver:account_status', {
-      accountStatus: updated.accountStatus,
-      rejectionReason: updated.rejectionReason,
+adminRouter.get(
+  '/riders',
+  asyncHandler(async (_req, res) => {
+    const riders = await adminPortalService.listPortalRiders();
+    res.json({
+      ok: true,
+      riders,
+      data: riders,
     });
+  })
+);
 
-    res.json(updated);
+adminRouter.patch(
+  '/riders/:id/kyc',
+  validateBody(portalRiderKycSchema),
+  asyncHandler(async (req, res) => {
+    const targetStatus = adminPortalService.resolvePortalKycStatusToDb(req.body.status);
+    const { portalRider } = await adminPortalService.applyDriverVerificationDecision({
+      driverId: req.params.id,
+      adminUserId: req.user!.userId,
+      targetStatus,
+      rejectionReason: req.body.rejectionReason,
+    });
+    res.json({
+      ok: true,
+      message: `Rider KYC updated to ${portalRider.kycStatus}.`,
+      data: portalRider,
+    });
+  })
+);
+
+adminRouter.patch(
+  '/riders/:id/suspend',
+  asyncHandler(async (req, res) => {
+    const { portalRider } = await adminPortalService.applyDriverVerificationDecision({
+      driverId: req.params.id,
+      adminUserId: req.user!.userId,
+      targetStatus: 'suspended',
+      rejectionReason:
+        typeof req.body?.reason === 'string'
+          ? req.body.reason
+          : 'Suspended by administrator.',
+    });
+    res.json({
+      ok: true,
+      message: 'Rider suspended successfully.',
+      data: portalRider,
+    });
+  })
+);
+
+adminRouter.patch(
+  '/riders/:id/unsuspend',
+  asyncHandler(async (req, res) => {
+    const { portalRider } = await adminPortalService.unsuspendPortalRider(
+      req.params.id,
+      req.user!.userId
+    );
+    res.json({
+      ok: true,
+      message: 'Rider unsuspended successfully.',
+      data: portalRider,
+    });
+  })
+);
+
+adminRouter.get(
+  '/notifications',
+  asyncHandler(async (req, res) => {
+    const notifications = await adminPortalService.listAdminPortalNotifications(req.user!.userId);
+    res.json(notifications);
+  })
+);
+
+adminRouter.patch(
+  '/notifications/read-all',
+  asyncHandler(async (req, res) => {
+    await getPrisma().notification.updateMany({
+      where: { userId: req.user!.userId, roleScope: 'admin', isRead: false },
+      data: { isRead: true },
+    });
+    res.json({ ok: true, readAll: true });
+  })
+);
+
+adminRouter.patch(
+  '/notifications/:id/read',
+  asyncHandler(async (req, res) => {
+    await getPrisma().notification.updateMany({
+      where: { id: req.params.id, userId: req.user!.userId, roleScope: 'admin' },
+      data: { isRead: true },
+    });
+    res.json({ ok: true, read: true });
   })
 );
 

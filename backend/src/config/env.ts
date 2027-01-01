@@ -134,6 +134,9 @@ const envSchema = z.object({
   RAZORPAYX_KEY_ID: z.string().optional().default(''),
   RAZORPAYX_KEY_SECRET: z.string().optional().default(''),
   RAZORPAYX_ACCOUNT_NUMBER: z.string().optional().default(''),
+
+  ADMIN_NOTIFY_EMAIL: z.string().optional().default(''),
+  ADMIN_SIGNUP_INVITE_CODE: z.string().optional().default(''),
 });
 
 const isVitestRuntime = process.env.VITEST === 'true';
@@ -177,6 +180,8 @@ if (isVitestRuntime) {
   delete process.env.S3_SECRET_ACCESS_KEY;
   delete process.env.S3_FORCE_PATH_STYLE;
   delete process.env.S3_PUBLIC_URL;
+  delete process.env.ADMIN_NOTIFY_EMAIL;
+  delete process.env.ADMIN_SIGNUP_INVITE_CODE;
 }
 
 const parsed = envSchema.parse(process.env);
