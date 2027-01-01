@@ -2,8 +2,7 @@ import { SUPPORTED_LANGUAGES } from '../../config/catalog.js';
 import { env } from '../../config/env.js';
 import { storageService } from '../../config/storage.js';
 import { getPrisma } from '../../db/prisma.js';
-import { emitToAdmins } from '../../realtime/socket.js';
-import { generatePrefixedId } from '../../utils/crypto.js';
+import { notifyAllAdmins } from '../admin/adminShared.js';
 import { sendAdminNotificationEmail } from '../../utils/emailVerification.js';
 import { ForbiddenError, NotFoundError } from '../../utils/errors.js';
 
@@ -307,56 +306,40 @@ export async function submitDriverOnboarding(userId: string) {
     driver.vehicles[0]?.vehicle ??
     null;
 
-  const admins = await prisma.user.findMany({
-    where: { role: 'admin' },
-    select: { id: true },
-  });
-
   const vehicleSummary = primaryVehicle
     ? `${primaryVehicle.vehicleCategory} (${primaryVehicle.registrationNumber})`
     : 'vehicle details pending';
   const submittedAt = new Date().toISOString();
 
-  if (admins.length > 0) {
-    await Promise.all(
-      admins.map((admin) =>
-        prisma.notification.create({
-          data: {
-            id: generatePrefixedId('NTF'),
-            userId: admin.id,
-            roleScope: 'admin',
-            kind: 'rider_registration',
-            title: 'New Captain Registration',
-            body: `${driver.user.fullName} (${driver.captainCode}) submitted ${driver.documents.length} KYC documents and ${vehicleSummary} for approval.`,
-            metadata: {
-              driverId: driver.id,
-              captainCode: driver.captainCode,
-              category: 'rider_registration',
-              targetRoute: '/captains',
-              targetEntityId: driver.id,
-              severity: 'info',
-              fullName: driver.user.fullName,
-              phone: driver.user.phone,
-              email: driver.user.email,
-              vehicleCategory: primaryVehicle?.vehicleCategory ?? null,
-              vehicleNumber: primaryVehicle?.registrationNumber ?? null,
-            },
-          },
-        })
-      )
-    );
-  }
-
-  emitToAdmins('admin:driver_submitted', {
-    driverId: driver.id,
-    captainCode: driver.captainCode,
-    fullName: driver.user.fullName,
-    phone: driver.user.phone,
-    email: driver.user.email,
-    accountStatus: updatedDriver.accountStatus,
-    vehicleCategory: primaryVehicle?.vehicleCategory ?? null,
-    vehicleNumber: primaryVehicle?.registrationNumber ?? null,
-    submittedAt,
+  await notifyAllAdmins({
+    kind: 'rider_registration',
+    category: 'rider_registration',
+    title: 'New Captain Registration',
+    message: `${driver.user.fullName} (${driver.captainCode}) submitted ${driver.documents.length} KYC documents and ${vehicleSummary} for approval.`,
+    targetRoute: '/captains',
+    targetEntityId: driver.id,
+    severity: 'info',
+    socketEvent: 'admin:driver_submitted',
+    socketPayload: {
+      driverId: driver.id,
+      captainCode: driver.captainCode,
+      fullName: driver.user.fullName,
+      phone: driver.user.phone,
+      email: driver.user.email,
+      accountStatus: updatedDriver.accountStatus,
+      vehicleCategory: primaryVehicle?.vehicleCategory ?? null,
+      vehicleNumber: primaryVehicle?.registrationNumber ?? null,
+      submittedAt,
+    },
+    extraMeta: {
+      driverId: driver.id,
+      captainCode: driver.captainCode,
+      fullName: driver.user.fullName,
+      phone: driver.user.phone,
+      email: driver.user.email,
+      vehicleCategory: primaryVehicle?.vehicleCategory ?? null,
+      vehicleNumber: primaryVehicle?.registrationNumber ?? null,
+    },
   });
 
   const notifyEmail = env.ADMIN_NOTIFY_EMAIL.trim();

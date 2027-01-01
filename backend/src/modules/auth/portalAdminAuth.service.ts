@@ -17,6 +17,7 @@ import {
   UnauthorizedError,
 } from '../../utils/errors.js';
 import * as authService from './auth.service.js';
+import { recordAdminAudit } from '../admin/adminShared.js';
 
 export type PortalAccountRole = 'ADMIN' | 'SUPER_ADMIN';
 
@@ -165,7 +166,7 @@ async function createAdminSessionAndPortalDto(
     ...(user.avatarUrl ? { photoUrl: user.avatarUrl } : {}),
     role: portalRole,
     accountRole: portalRole,
-    zone: overrides?.zone ?? 'All Operations Zones',
+    zone: overrides?.zone ?? user.adminZone ?? 'All Operations Zones',
     token,
     twoFactorEnabled: overrides?.twoFactorEnabled ?? true,
     notificationPrefs: {
@@ -199,10 +200,37 @@ export async function loginAdminPortal(input: {
 }) {
   const user = await findAdminUserByIdentifier(input.identifier);
   if (!user) {
+    await recordAdminAudit({
+      actorEmail: input.identifier,
+      actorName: 'Unknown Operator',
+      actorRole: 'ADMIN',
+      eventType: 'Failed Login',
+      action: 'Failed admin login attempt',
+      target: 'Admin Portal Auth',
+      ipOrDevice: input.ipAddress || input.userAgent || 'Admin Portal Web',
+      detail: 'Unknown identifier attempted admin portal login.',
+    });
     throw new UnauthorizedError('Invalid credentials.', 'INVALID_CREDENTIALS');
   }
   if (user.role !== 'admin') {
+    await recordAdminAudit({
+      actorUserId: user.id,
+      actorEmail: user.email ?? input.identifier,
+      actorName: user.fullName,
+      actorRole: user.role.toUpperCase(),
+      eventType: 'Failed Login',
+      action: 'Blocked non-admin portal access',
+      target: 'Admin Portal Auth',
+      ipOrDevice: input.ipAddress || input.userAgent || 'Admin Portal Web',
+      detail: `Blocked non-admin account (${user.role}) from portal sign-in.`,
+    });
     throw new ForbiddenError('Administrator privileges are required.', 'FORBIDDEN');
+  }
+  if (user.accountStatus === 'suspended') {
+    throw new ForbiddenError(
+      'Your administrator account is suspended. Contact Super Admin.',
+      'ACCOUNT_SUSPENDED'
+    );
   }
   if (!user.passwordHash) {
     throw new UnauthorizedError('Password login is not configured for this account.', 'PASSWORD_NOT_SET');
@@ -210,13 +238,38 @@ export async function loginAdminPortal(input: {
 
   const valid = await verifyPassword(input.password, user.passwordHash);
   if (!valid) {
+    await recordAdminAudit({
+      actorUserId: user.id,
+      actorEmail: user.email ?? input.identifier,
+      actorName: user.fullName,
+      actorRole: 'ADMIN',
+      eventType: 'Failed Login',
+      action: 'Invalid admin password attempt',
+      target: 'Admin Portal Auth',
+      ipOrDevice: input.ipAddress || input.userAgent || 'Admin Portal Web',
+      detail: 'Incorrect password submitted for admin login.',
+    });
     throw new UnauthorizedError('Invalid credentials.', 'INVALID_CREDENTIALS');
   }
 
-  return createAdminSessionAndPortalDto(user, input.preferredRole, {
+  const portalSession = await createAdminSessionAndPortalDto(user, input.preferredRole, {
     ipAddress: input.ipAddress,
     userAgent: input.userAgent,
   });
+
+  await recordAdminAudit({
+    actorUserId: user.id,
+    actorEmail: portalSession.email,
+    actorName: portalSession.name,
+    actorRole: portalSession.role,
+    eventType: 'Login Success',
+    action: `Signed into ${portalSession.role} portal`,
+    target: 'Admin Portal Auth',
+    ipOrDevice: input.ipAddress || input.userAgent || 'Admin Portal Web',
+    detail: `Authenticated as ${portalSession.role} (${portalSession.zone}).`,
+  });
+
+  return portalSession;
 }
 
 export async function requestAdminForgotPassword(identifier: string) {
@@ -368,6 +421,7 @@ export async function updateAdminPortalProfile(
       ...(input.phone ? { phone: normalizePhoneCanonical(input.phone) } : {}),
       ...(input.email ? { email: input.email.trim().toLowerCase() } : {}),
       ...(input.photoUrl !== undefined ? { avatarUrl: input.photoUrl || null } : {}),
+      ...(input.zone !== undefined ? { adminZone: input.zone.trim() || null } : {}),
     },
   });
 
@@ -444,6 +498,7 @@ export async function signupAdminPortalAccount(input: {
       passwordHash,
       authProvider: 'password',
       role: 'admin',
+      adminZone: input.zone?.trim() || (input.accountRole === 'SUPER_ADMIN' ? 'All Cities' : 'Hyderabad'),
       isEmailVerified: true,
       isPhoneVerified: Boolean(phone),
     },

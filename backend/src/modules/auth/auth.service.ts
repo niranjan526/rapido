@@ -892,6 +892,13 @@ export async function loginUser(input: {
     throw new UnauthorizedError('Invalid credentials.', 'INVALID_CREDENTIALS');
   }
 
+  if (user.accountStatus === 'suspended') {
+    throw new ForbiddenError(
+      'Your account has been suspended. Contact support.',
+      'ACCOUNT_SUSPENDED'
+    );
+  }
+
   const effectiveRole = resolvePortalRole(user, input.role);
   const existingDriver =
     effectiveRole === 'captain' || effectiveRole === 'admin'
@@ -1219,6 +1226,13 @@ export async function loginDriver(input: {
   const user = await findUserByIdentifier(rawIdentifier);
   if (!user) {
     throw new UnauthorizedError('Invalid Captain credentials.', 'INVALID_CREDENTIALS');
+  }
+
+  if (user.accountStatus === 'suspended') {
+    throw new ForbiddenError(
+      'Your account has been suspended. Contact support.',
+      'ACCOUNT_SUSPENDED'
+    );
   }
 
   const effectiveRole = resolvePortalRole(user, input.role ?? 'captain');
@@ -1690,6 +1704,13 @@ export async function verifyFirebasePhoneOtp(input: {
         firebaseUid: user.firebaseUid ?? profile.uid,
       },
     });
+  }
+
+  if (user.accountStatus === 'suspended') {
+    throw new ForbiddenError(
+      'Your account has been suspended. Contact support.',
+      'ACCOUNT_SUSPENDED'
+    );
   }
 
   const effectiveRole = resolvePortalRole(user, input.role);

@@ -8,6 +8,7 @@ import { upload } from '../../middlewares/upload.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
+import { notifyAllAdmins } from '../admin/adminShared.js';
 
 const createTicketSchema = z.object({
   topic: z.string().trim().min(2).default('General Help'),
@@ -107,6 +108,17 @@ supportRouter.post(
         },
       },
       include: { responses: true },
+    });
+
+    await notifyAllAdmins({
+      kind: 'sos',
+      category: 'system_alert',
+      title: `Customer Support Ticket ${ticketCode}`,
+      message: `${req.body.topic}: ${req.body.description}`,
+      targetRoute: '/safety',
+      targetEntityId: ticket.id,
+      severity: 'warning',
+      socketEvent: 'admin:support_ticket',
     });
 
     res.status(201).json(ticket);

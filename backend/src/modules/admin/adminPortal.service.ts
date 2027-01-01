@@ -4,15 +4,10 @@ import { emitToDriver } from '../../realtime/socket.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
 import { moneyNumber } from '../../utils/decimal.js';
 import { NotFoundError } from '../../utils/errors.js';
+import { mapVehicleCategoryToPortal, type PortalVehicleType } from './adminShared.js';
 
 export type PortalKycStatus = 'Pending' | 'Approved' | 'Rejected' | 'Suspended';
-export type PortalVehicleType =
-  | 'Bike'
-  | 'Bike Lite'
-  | 'Auto'
-  | 'Car'
-  | 'Maxi Cab'
-  | 'Travels Van';
+export type { PortalVehicleType };
 
 export type DriverAccountStatusTarget =
   | 'verified'
@@ -20,15 +15,6 @@ export type DriverAccountStatusTarget =
   | 'rejected'
   | 'suspended'
   | 'pending_verification';
-
-const VEHICLE_CATEGORY_TO_PORTAL: Record<string, PortalVehicleType> = {
-  bike: 'Bike',
-  bike_lite: 'Bike Lite',
-  auto: 'Auto',
-  car: 'Car',
-  maxi_cab: 'Maxi Cab',
-  travels_van: 'Travels Van',
-};
 
 const PORTAL_KYC_TO_ACCOUNT_STATUS: Record<string, DriverAccountStatusTarget> = {
   approved: 'verified',
@@ -129,8 +115,7 @@ function serializeAdminCaptainRecord(driver: AdminCaptainRow, todayEarnings: num
     phone: driver.user.phone ?? '',
     email: driver.user.email ?? '',
     avatarUrl: driver.user.avatarUrl ?? profilePhotoDoc?.frontFileUrl ?? null,
-    vehicleType:
-      VEHICLE_CATEGORY_TO_PORTAL[primaryVehicle?.vehicleCategory ?? 'bike'] ?? 'Bike',
+    vehicleType: mapVehicleCategoryToPortal(primaryVehicle?.vehicleCategory),
     vehicleNumber: primaryVehicle?.registrationNumber ?? 'Not Registered',
     model: primaryVehicle
       ? `${primaryVehicle.brand} ${primaryVehicle.model}`.trim()
