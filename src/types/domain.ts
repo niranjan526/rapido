@@ -263,6 +263,21 @@ export interface AppNotification {
   groupLabel?: 'TODAY' | 'YESTERDAY' | 'EARLIER';
 }
 
+export interface NotificationPrefs {
+  pushNotifications: boolean;
+  rideUpdates: boolean;
+  upcomingReminders: boolean;
+  driverUpdates: boolean;
+  paymentUpdates: boolean;
+  walletUpdates: boolean;
+  passAlerts: boolean;
+  promoOffers: boolean;
+  safetyAlerts: boolean;
+  channelPush: boolean;
+  emailNotifications: boolean;
+  smsNotifications: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'bot';

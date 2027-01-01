@@ -8,6 +8,23 @@ import { upload } from '../../middlewares/upload.js';
 import { validateBody } from '../../middlewares/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { BadRequestError, NotFoundError } from '../../utils/errors.js';
+import * as pushNotificationsService from '../notifications/pushNotifications.service.js';
+
+const pushTokenSchema = z.object({
+  expoPushToken: z.string().trim().min(10, 'Expo push token is required.'),
+  devicePushToken: z.string().trim().optional().nullable(),
+  roleScope: z.enum(['customer', 'captain', 'admin']).optional().default('customer'),
+  platform: z.enum(['android', 'ios', 'web']).default('android'),
+  deviceName: z.string().trim().optional().nullable(),
+  appVersion: z.string().trim().optional().nullable(),
+});
+
+const pushTokenDeleteSchema = z
+  .object({
+    expoPushToken: z.string().trim().optional(),
+  })
+  .optional()
+  .default({});
 
 const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2).optional(),
@@ -23,10 +40,19 @@ const updateSettingsSchema = z.object({
   riderVoiceLanguage: z.string().trim().min(2).optional(),
   notificationPrefs: z
     .object({
+      pushNotifications: z.boolean().optional(),
       rideUpdates: z.boolean().optional(),
-      promoOffers: z.boolean().optional(),
+      upcomingReminders: z.boolean().optional(),
+      driverUpdates: z.boolean().optional(),
+      paymentUpdates: z.boolean().optional(),
+      walletUpdates: z.boolean().optional(),
       walletAlerts: z.boolean().optional(),
+      passAlerts: z.boolean().optional(),
+      promoOffers: z.boolean().optional(),
       safetyAlerts: z.boolean().optional(),
+      channelPush: z.boolean().optional(),
+      emailNotifications: z.boolean().optional(),
+      smsNotifications: z.boolean().optional(),
     })
     .optional(),
 });
@@ -193,10 +219,22 @@ usersRouter.patch(
     });
 
     const prevPrefs = (existing.notificationPrefs ?? {}) as Record<string, boolean>;
+    const inPrefs = req.body.notificationPrefs ?? {};
+    const resolvedWallet =
+      inPrefs.walletAlerts ?? inPrefs.walletUpdates ?? prevPrefs.walletAlerts ?? true;
     const mergedPrefs = {
-      rideUpdates: req.body.notificationPrefs?.rideUpdates ?? prevPrefs.rideUpdates ?? true,
-      promoOffers: req.body.notificationPrefs?.promoOffers ?? prevPrefs.promoOffers ?? true,
-      walletAlerts: req.body.notificationPrefs?.walletAlerts ?? prevPrefs.walletAlerts ?? true,
+      pushNotifications: inPrefs.pushNotifications ?? prevPrefs.pushNotifications ?? true,
+      rideUpdates: inPrefs.rideUpdates ?? prevPrefs.rideUpdates ?? true,
+      upcomingReminders: inPrefs.upcomingReminders ?? prevPrefs.upcomingReminders ?? true,
+      driverUpdates: inPrefs.driverUpdates ?? prevPrefs.driverUpdates ?? true,
+      paymentUpdates: inPrefs.paymentUpdates ?? prevPrefs.paymentUpdates ?? true,
+      walletUpdates: inPrefs.walletUpdates ?? resolvedWallet,
+      walletAlerts: resolvedWallet,
+      passAlerts: inPrefs.passAlerts ?? prevPrefs.passAlerts ?? true,
+      promoOffers: inPrefs.promoOffers ?? prevPrefs.promoOffers ?? true,
+      channelPush: inPrefs.channelPush ?? prevPrefs.channelPush ?? true,
+      emailNotifications: inPrefs.emailNotifications ?? prevPrefs.emailNotifications ?? true,
+      smsNotifications: inPrefs.smsNotifications ?? prevPrefs.smsNotifications ?? true,
       // Safety alerts remain mandatory
       safetyAlerts: true,
     };
@@ -271,5 +309,67 @@ usersRouter.post(
       data: { isRead: true },
     });
     res.json({ readAll: true });
+  })
+);
+
+usersRouter.get(
+  '/me/push-status',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const status = await pushNotificationsService.getUserPushTokenStatus(req.user!.userId);
+    res.json(status);
+  })
+);
+
+usersRouter.post(
+  '/me/push-token',
+  authenticate,
+  validateBody(pushTokenSchema),
+  asyncHandler(async (req, res) => {
+    const saved = await pushNotificationsService.registerPushDeviceToken(
+      req.user!.userId,
+      req.body
+    );
+    res.status(201).json({
+      registered: true,
+      id: saved.id,
+      roleScope: saved.roleScope,
+      platform: saved.platform,
+    });
+  })
+);
+
+usersRouter.delete(
+  '/me/push-token',
+  authenticate,
+  validateBody(pushTokenDeleteSchema),
+  asyncHandler(async (req, res) => {
+    const result = await pushNotificationsService.unregisterPushDeviceToken(
+      req.user!.userId,
+      req.body?.expoPushToken
+    );
+    res.json({ unregistered: true, ...result });
+  })
+);
+
+usersRouter.post(
+  '/me/notifications/test',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const roleScope = req.user!.role === 'captain' ? 'captain' : 'customer';
+    const result = await pushNotificationsService.dispatchUserNotification({
+      userId: req.user!.userId,
+      roleScope,
+      kind: 'ride_status',
+      title: 'Ultra Rapido Push Active',
+      body: 'Live device push notifications are configured for your account.',
+      screen: roleScope === 'captain' ? 'RiderNotifications' : 'Notifications',
+      bypassPrefs: true,
+    });
+    res.status(201).json({
+      sent: result.pushResult.sentCount > 0,
+      pushResult: result.pushResult,
+      notification: result.notification,
+    });
   })
 );

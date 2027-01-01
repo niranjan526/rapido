@@ -21,6 +21,9 @@ import {
   type VerifyRideOtpResult,
 } from '@/services/backendContract';
 import {
+  presentLocalNotificationAsync,
+} from '@/services/pushNotifications';
+import {
   emitDriverLocationTelemetry,
   joinRideRoom,
   subscribeHubRoom,
@@ -679,12 +682,65 @@ export function RiderProvider({ children }: { children: React.ReactNode }) {
         void syncDashboardQuietly();
       }
     );
+    const offNotification = subscribeSocketEvent<Record<string, any>>(
+      'notification:new',
+      (payload) => {
+        if (!payload || (payload.roleScope && payload.roleScope !== 'captain')) {
+          return;
+        }
+        const kindRaw = String(payload.kind ?? 'request').toLowerCase();
+        const kind: RiderNotificationItem['kind'] =
+          kindRaw === 'ride_accepted' || kindRaw === 'acceptance'
+            ? 'acceptance'
+            : kindRaw === 'cancelled' || kindRaw === 'cancellation'
+              ? 'cancelled'
+              : kindRaw === 'schedule'
+                ? 'schedule'
+                : kindRaw === 'assignment'
+                  ? 'assignment'
+                  : kindRaw === 'earnings' || kindRaw === 'earning'
+                    ? 'earnings'
+                    : kindRaw === 'wallet' || kindRaw === 'payment'
+                      ? 'wallet'
+                      : kindRaw === 'kyc' ||
+                          kindRaw === 'account_status' ||
+                          kindRaw === 'document_expiry'
+                        ? 'kyc'
+                        : 'request';
+        const nextNotif: RiderNotificationItem = {
+          id: String(payload.id ?? `NTF-${Date.now()}`),
+          rideId: typeof payload.rideId === 'string' ? payload.rideId : undefined,
+          title: String(payload.title ?? 'Captain Alert'),
+          detail: String(payload.body ?? payload.detail ?? ''),
+          timestampLabel: 'Just now',
+          kind,
+          isUnread: true,
+        };
+        setNotifications((prev) => [
+          nextNotif,
+          ...prev.filter((item) => item.id !== nextNotif.id),
+        ]);
+        void presentLocalNotificationAsync({
+          title: nextNotif.title,
+          body: nextNotif.detail,
+          data: {
+            rideId: nextNotif.rideId,
+            roleScope: 'captain',
+            screen: nextNotif.rideId ? 'RiderRideDetail' : 'RiderNotifications',
+          },
+        });
+        if (kind === 'request' || kind === 'kyc' || kind === 'cancelled') {
+          void syncDashboardQuietly();
+        }
+      }
+    );
 
     return () => {
       offNewReq();
       offClaimed();
       offCancelled();
       offStatus();
+      offNotification();
     };
   }, [
     accessToken,

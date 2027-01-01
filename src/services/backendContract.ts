@@ -14,11 +14,13 @@ import {
 } from '@/services/firebasePhoneAuth';
 import type {
   ActivePass,
+  AppNotification,
   BackendRideStatus,
   BookingType,
   CustomerUser,
   DistancePassRecord,
   JourneySlot,
+  NotificationPrefs,
   PassPlan,
   PassTier,
   PaymentMethodItem,
@@ -926,11 +928,8 @@ export const customerProfileService = {
   async fetchProfile(): Promise<{
     user: CustomerUser;
     selectedLanguageCode: string;
-    notificationPrefs?: {
-      rideUpdates?: boolean;
-      promoOffers?: boolean;
+    notificationPrefs?: Partial<NotificationPrefs> & {
       walletAlerts?: boolean;
-      safetyAlerts?: boolean;
     };
   }> {
     const res = await requestCustomerJson<Record<string, any>>('/users/me', {
@@ -952,12 +951,7 @@ export const customerProfileService = {
         settings.selectedLanguageCode ?? settings.appLanguageCode ?? 'en'
       ),
       notificationPrefs: settings.notificationPrefs as
-        | {
-            rideUpdates?: boolean;
-            promoOffers?: boolean;
-            walletAlerts?: boolean;
-            safetyAlerts?: boolean;
-          }
+        | (Partial<NotificationPrefs> & { walletAlerts?: boolean })
         | undefined,
     };
   },
@@ -1005,16 +999,159 @@ export const customerProfileService = {
   },
   async updateSettings(payload: {
     selectedLanguageCode?: string;
-    notificationPrefs?: {
-      rideUpdates?: boolean;
-      promoOffers?: boolean;
+    notificationPrefs?: Partial<NotificationPrefs> & {
       walletAlerts?: boolean;
-      safetyAlerts?: boolean;
     };
   }): Promise<void> {
     await requestCustomerJson('/users/me/settings', {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    });
+  },
+};
+
+function mapNotificationCategory(kindRaw: string): AppNotification['category'] {
+  const k = kindRaw.toLowerCase();
+  if (k === 'sos' || k === 'safety' || k === 'account_status' || k === 'document_expiry') {
+    return 'safety';
+  }
+  if (k === 'payment' || k === 'wallet' || k === 'earnings') {
+    return 'payment';
+  }
+  if (k === 'promo') {
+    return 'promo';
+  }
+  if (k === 'pass') {
+    return 'pass';
+  }
+  return 'ride';
+}
+
+function formatNotificationGroupLabel(createdAtIso?: string): AppNotification['groupLabel'] {
+  if (!createdAtIso) return 'TODAY';
+  const parsed = new Date(createdAtIso);
+  if (Number.isNaN(parsed.getTime())) return 'TODAY';
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterdayStart = todayStart - 24 * 60 * 60 * 1000;
+  const ts = parsed.getTime();
+  if (ts >= todayStart) return 'TODAY';
+  if (ts >= yesterdayStart) return 'YESTERDAY';
+  return 'EARLIER';
+}
+
+export function mapBackendNotificationToAppNotification(
+  raw: Record<string, any>
+): AppNotification {
+  const createdAtIso =
+    typeof raw.createdAt === 'string'
+      ? raw.createdAt
+      : typeof raw.createdAtIso === 'string'
+        ? raw.createdAtIso
+        : undefined;
+  return {
+    id: String(raw.id ?? `NTF-${Date.now()}`),
+    title: String(raw.title ?? 'Notification'),
+    body: String(raw.body ?? raw.detail ?? ''),
+    timestampLabel: createdAtIso
+      ? new Date(createdAtIso).toLocaleTimeString('en-IN', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : 'Just now',
+    read: Boolean(raw.isRead ?? raw.read ?? false),
+    category: mapNotificationCategory(String(raw.kind ?? 'ride')),
+    groupLabel: formatNotificationGroupLabel(createdAtIso),
+  };
+}
+
+export interface PushTokenRegistrationPayload {
+  expoPushToken: string;
+  devicePushToken?: string | null;
+  roleScope?: 'customer' | 'captain' | 'admin';
+  platform: 'android' | 'ios' | 'web';
+  deviceName?: string | null;
+  appVersion?: string | null;
+}
+
+export const customerNotificationService = {
+  async fetchNotifications(): Promise<{ items: AppNotification[]; unreadCount: number }> {
+    const res = await requestCustomerJson<{
+      items?: Record<string, any>[];
+      unreadCount?: number;
+    }>('/users/me/notifications', { method: 'GET' });
+    const items = (res.items ?? []).map(mapBackendNotificationToAppNotification);
+    return {
+      items,
+      unreadCount:
+        typeof res.unreadCount === 'number'
+          ? res.unreadCount
+          : items.filter((i) => !i.read).length,
+    };
+  },
+
+  async markRead(notificationId: string): Promise<void> {
+    await requestCustomerJson(`/users/me/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'PATCH',
+    });
+  },
+
+  async markAllRead(): Promise<void> {
+    await requestCustomerJson('/users/me/notifications/read-all', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async registerPushToken(payload: PushTokenRegistrationPayload): Promise<void> {
+    await requestCustomerJson('/users/me/push-token', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async unregisterPushToken(expoPushToken?: string): Promise<void> {
+    await requestCustomerJson('/users/me/push-token', {
+      method: 'DELETE',
+      body: JSON.stringify(expoPushToken ? { expoPushToken } : {}),
+    });
+  },
+
+  async getPushStatus(): Promise<{ registered: boolean; activeDeviceCount: number }> {
+    return requestCustomerJson('/users/me/push-status', { method: 'GET' });
+  },
+
+  async sendTestPush(): Promise<{ sent: boolean; pushResult?: { sentCount?: number; skippedReason?: string } }> {
+    return requestCustomerJson('/users/me/notifications/test', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+};
+
+export const driverNotificationPushService = {
+  async registerPushToken(payload: Omit<PushTokenRegistrationPayload, 'roleScope'>): Promise<void> {
+    await requestJson('/notifications/push-token', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async unregisterPushToken(expoPushToken?: string): Promise<void> {
+    await requestJson('/notifications/push-token', {
+      method: 'DELETE',
+      body: JSON.stringify(expoPushToken ? { expoPushToken } : {}),
+    });
+  },
+
+  async getPushStatus(): Promise<{ registered: boolean; activeDeviceCount: number }> {
+    return requestJson('/notifications/push-status', { method: 'GET' });
+  },
+
+  async sendTestPush(): Promise<{ sent: boolean; pushResult?: { sentCount?: number; skippedReason?: string } }> {
+    return requestJson('/notifications/test', {
+      method: 'POST',
+      body: JSON.stringify({}),
     });
   },
 };
@@ -1565,7 +1702,7 @@ function mapDriverNotificationToDto(
   const kind: RiderNotificationDto['kind'] =
     kindRaw === 'ride_accepted' || kindRaw === 'acceptance'
       ? 'acceptance'
-      : kindRaw === 'cancelled'
+      : kindRaw === 'cancelled' || kindRaw === 'cancellation'
         ? 'cancelled'
         : kindRaw === 'schedule'
           ? 'schedule'
@@ -1573,16 +1710,16 @@ function mapDriverNotificationToDto(
             ? 'assignment'
             : kindRaw === 'earnings' || kindRaw === 'earning'
               ? 'earnings'
-              : kindRaw === 'wallet'
+              : kindRaw === 'wallet' || kindRaw === 'payment'
                 ? 'wallet'
-                : kindRaw === 'kyc'
+                : kindRaw === 'kyc' || kindRaw === 'account_status' || kindRaw === 'document_expiry'
                   ? 'kyc'
                   : 'request';
   return {
     id: String(raw.id),
     rideId: raw.rideId ?? undefined,
     title: String(raw.title ?? 'Notification'),
-    detail: String(raw.detail ?? ''),
+    detail: String(raw.detail ?? raw.body ?? ''),
     timestampLabel: raw.timestampLabel
       ? String(raw.timestampLabel)
       : raw.createdAt

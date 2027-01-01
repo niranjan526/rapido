@@ -36,17 +36,25 @@ import {
   BackendNotConfiguredError,
   type RideOtpDetails,
   customerBackendConfig,
+  customerNotificationService,
   customerProfileService,
   customerRideService,
   customerSafetyService,
   customerSupportService,
   customerWalletService,
   distancePassService,
+  driverNotificationPushService,
+  mapBackendNotificationToAppNotification,
   razorpayPaymentService,
   rideOtpService,
   routePassService,
   setBackendAuthToken,
 } from '@/services/backendContract';
+import {
+  presentLocalNotificationAsync,
+  registerForPushNotificationsAsync,
+  type PushRegistrationOutcome,
+} from '@/services/pushNotifications';
 import { startRazorpayCheckout } from '@/services/razorpayCheckout';
 import {
   joinRideRoom,
@@ -64,6 +72,7 @@ import type {
   CustomerUser,
   DistancePassRecord,
   JourneySlot,
+  NotificationPrefs,
   PassTier,
   PaymentMethodItem,
   RidePassCoverage,
@@ -96,20 +105,17 @@ const DEDUCTED_TRIPS_STORAGE_KEY = 'ultra_rapido_pass_deducted_trips_v1';
 const ROUTE_PASS_DAILY_RIDES_STORAGE_KEY =
   'ultra_rapido_route_pass_daily_rides_v1';
 
-export interface NotificationPrefs {
-  pushNotifications: boolean;
-  rideUpdates: boolean;
-  upcomingReminders: boolean;
-  driverUpdates: boolean;
-  paymentUpdates: boolean;
-  walletUpdates: boolean;
-  passAlerts: boolean;
-  promoOffers: boolean;
-  safetyAlerts: boolean;
-  channelPush: boolean;
-  emailNotifications: boolean;
-  smsNotifications: boolean;
-}
+export type { NotificationPrefs } from '@/types';
+
+export type PushRegistrationStatus =
+  | 'idle'
+  | 'registering'
+  | 'registered'
+  | 'web_realtime'
+  | 'missing_project_id'
+  | 'permission_denied'
+  | 'device_required'
+  | 'error';
 
 export interface SubmittedIssueTicket {
   ticketId: string;
@@ -331,6 +337,9 @@ interface AppStateValue {
 
   notificationPrefs: NotificationPrefs;
   toggleNotificationPref: (key: keyof NotificationPrefs) => void;
+  pushRegistrationStatus: PushRegistrationStatus;
+  pushStatusMessage: string | null;
+  sendTestPushNotification: () => Promise<{ ok: boolean; message: string }>;
 
   selectedLanguageCode: string;
   setSelectedLanguageCode: (code: string) => void;
@@ -422,8 +431,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   );
 
   const [notifications, setNotifications] = useState<AppNotification[]>(
-    INITIAL_NOTIFICATIONS
+    customerBackendConfig.isConfigured ? [] : INITIAL_NOTIFICATIONS
   );
+  const [pushRegistrationStatus, setPushRegistrationStatus] =
+    useState<PushRegistrationStatus>('idle');
+  const [pushStatusMessage, setPushStatusMessage] = useState<string | null>(null);
+  const registeredPushTokenRef = useRef<string | null>(null);
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>({
     pushNotifications: true,
     rideUpdates: true,
@@ -1080,6 +1093,25 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOutCustomer: AppStateValue['signOutCustomer'] = async () => {
+    const activePushToken = registeredPushTokenRef.current;
+    if (customerBackendConfig.isConfigured && accessToken) {
+      try {
+        if (appRole === 'captain') {
+          await driverNotificationPushService.unregisterPushToken(
+            activePushToken ?? undefined
+          );
+        } else {
+          await customerNotificationService.unregisterPushToken(
+            activePushToken ?? undefined
+          );
+        }
+      } catch {
+        // Ignore best-effort push token cleanup errors on sign out.
+      }
+    }
+    registeredPushTokenRef.current = null;
+    setPushRegistrationStatus('idle');
+    setPushStatusMessage(null);
     try {
       await authApi.logout({
         scope: appRole,
@@ -1097,6 +1129,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setRefreshToken(null);
     setPendingCustomerSignUp(null);
     setUser(INITIAL_CUSTOMER_USER);
+    setNotifications(customerBackendConfig.isConfigured ? [] : INITIAL_NOTIFICATIONS);
     setRoutePasses([]);
     setDistancePasses([]);
     setRoutePassDailyRides([]);
@@ -1857,6 +1890,29 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setWalletBalanceInr(payload.balanceInr);
       }
     });
+    const offNotification = subscribeSocketEvent<Record<string, any>>(
+      'notification:new',
+      (payload) => {
+        if (!payload || (payload.roleScope && payload.roleScope !== 'customer')) {
+          return;
+        }
+        const mapped = mapBackendNotificationToAppNotification(payload);
+        setNotifications((prev) => [
+          mapped,
+          ...prev.filter((item) => item.id !== mapped.id),
+        ]);
+        if (notificationPrefs.pushNotifications && notificationPrefs.channelPush) {
+          void presentLocalNotificationAsync({
+            title: mapped.title,
+            body: mapped.body,
+            data:
+              payload.metadata && typeof payload.metadata === 'object'
+                ? (payload.metadata as Record<string, unknown>)
+                : { rideId: payload.rideId },
+          });
+        }
+      }
+    );
 
     return () => {
       offStatus();
@@ -1866,8 +1922,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       offLoc1();
       offLoc2();
       offWallet();
+      offNotification();
     };
-  }, [accessToken, appRole, isAuthenticated, persistTrips]);
+  }, [
+    accessToken,
+    appRole,
+    isAuthenticated,
+    notificationPrefs.channelPush,
+    notificationPrefs.pushNotifications,
+    persistTrips,
+  ]);
 
   const refreshRoutePassRideOtp: AppStateValue['refreshRoutePassRideOtp'] =
     useCallback(
@@ -2186,6 +2250,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
             }))
           );
         }),
+        customerNotificationService.fetchNotifications().then((res) => {
+          if (!active) return;
+          setNotifications(res.items);
+        }),
       ]);
     })();
 
@@ -2201,6 +2269,78 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     refreshToken,
     refreshWallet,
   ]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !accessToken || !customerBackendConfig.isConfigured) {
+      return;
+    }
+
+    let active = true;
+
+    const mapOutcomeStatus = (
+      outcome: PushRegistrationOutcome
+    ): PushRegistrationStatus => {
+      if (outcome.ok) return 'registered';
+      switch (outcome.reason) {
+        case 'web_unsupported':
+          return 'web_realtime';
+        case 'missing_project_id':
+          return 'missing_project_id';
+        case 'permission_denied':
+          return 'permission_denied';
+        case 'device_required':
+          return 'device_required';
+        default:
+          return 'error';
+      }
+    };
+
+    void registerForPushNotificationsAsync().then(async (outcome) => {
+      if (!active) return;
+      if (!outcome.ok || !outcome.expoPushToken) {
+        setPushRegistrationStatus(mapOutcomeStatus(outcome));
+        setPushStatusMessage(outcome.message);
+        return;
+      }
+
+      try {
+        if (appRole === 'captain') {
+          await driverNotificationPushService.registerPushToken({
+            expoPushToken: outcome.expoPushToken,
+            devicePushToken: outcome.devicePushToken,
+            platform: outcome.platform,
+            deviceName: outcome.deviceName,
+            appVersion: outcome.appVersion,
+          });
+        } else {
+          await customerNotificationService.registerPushToken({
+            expoPushToken: outcome.expoPushToken,
+            devicePushToken: outcome.devicePushToken,
+            roleScope: 'customer',
+            platform: outcome.platform,
+            deviceName: outcome.deviceName,
+            appVersion: outcome.appVersion,
+          });
+        }
+        if (!active) return;
+        registeredPushTokenRef.current = outcome.expoPushToken;
+        setPushRegistrationStatus('registered');
+        setPushStatusMessage('Expo Push active for this device.');
+      } catch (err) {
+        if (!active) return;
+        setPushRegistrationStatus('error');
+        setPushStatusMessage(
+          err instanceof Error
+            ? err.message
+            : 'Failed to register push token with backend.'
+        );
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [accessToken, appRole, isAuthenticated]);
 
   const updateUserProfile: AppStateValue['updateUserProfile'] = async (
     updates
@@ -2291,10 +2431,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setNotifications((prev) =>
       prev.map((item) => (item.id === id ? { ...item, read: true } : item))
     );
+    if (customerBackendConfig.isConfigured && accessToken && appRole === 'customer') {
+      void customerNotificationService.markRead(id).catch(() => {});
+    }
   };
 
   const markAllNotificationsRead = () => {
     setNotifications((prev) => prev.map((item) => ({ ...item, read: true })));
+    if (customerBackendConfig.isConfigured && accessToken && appRole === 'customer') {
+      void customerNotificationService.markAllRead().catch(() => {});
+    }
   };
 
   const toggleNotificationPref = (key: keyof NotificationPrefs) => {
@@ -2304,9 +2450,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         void customerProfileService
           .updateSettings({
             notificationPrefs: {
+              pushNotifications: next.pushNotifications,
               rideUpdates: next.rideUpdates,
-              promoOffers: next.promoOffers,
+              upcomingReminders: next.upcomingReminders,
+              driverUpdates: next.driverUpdates,
+              paymentUpdates: next.paymentUpdates,
+              walletUpdates: next.walletUpdates,
               walletAlerts: next.walletUpdates,
+              passAlerts: next.passAlerts,
+              promoOffers: next.promoOffers,
+              channelPush: next.channelPush,
+              emailNotifications: next.emailNotifications,
+              smsNotifications: next.smsNotifications,
               safetyAlerts: true,
             },
           })
@@ -2314,6 +2469,42 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
       return next;
     });
+  };
+
+  const sendTestPushNotification: AppStateValue['sendTestPushNotification'] = async () => {
+    if (!customerBackendConfig.isConfigured || !accessToken) {
+      return {
+        ok: false,
+        message: 'Sign in while connected to backend to test push notifications.',
+      };
+    }
+    try {
+      const res =
+        appRole === 'captain'
+          ? await driverNotificationPushService.sendTestPush()
+          : await customerNotificationService.sendTestPush();
+      if (res.sent) {
+        return {
+          ok: true,
+          message: 'Test push sent via Expo Push Service!',
+        };
+      }
+      return {
+        ok: true,
+        message:
+          res.pushResult?.skippedReason === 'no_active_device_tokens'
+            ? 'In-app alert created! Remote push requires running on an Android/iOS build with EAS projectId.'
+            : `Alert saved (${res.pushResult?.skippedReason ?? 'delivered'}).`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to trigger test push notification.',
+      };
+    }
   };
 
   const setSelectedLanguageCode = (code: string) => {
@@ -2549,6 +2740,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         markAllNotificationsRead,
         notificationPrefs,
         toggleNotificationPref,
+        pushRegistrationStatus,
+        pushStatusMessage,
+        sendTestPushNotification,
         selectedLanguageCode,
         setSelectedLanguageCode,
         trustedContacts,

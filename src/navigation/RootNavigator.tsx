@@ -1,6 +1,9 @@
-import { NavigationContainer } from '@react-navigation/native';
+import {
+  NavigationContainer,
+  useNavigationContainerRef,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import React from 'react';
+import React, { useEffect } from 'react';
 
 import { AppStateProvider, useAppState } from '@/hooks/AppStateContext';
 import { BookingProvider } from '@/hooks/BookingContext';
@@ -77,18 +80,63 @@ import { ReportSubmittedScreen, TripDetailScreen } from '@/screens/trips';
 import type { RootStackParamList } from '@/types';
 import { AuthNavigator } from './AuthNavigator';
 import { MainTabNavigator } from './MainTabNavigator';
+import { subscribePushNotificationEvents } from '@/services/pushNotifications';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 
 function RootRoutes() {
-  const { isAuthReady, isAuthenticated } = useAppState();
+  const { isAuthReady, isAuthenticated, appRole } = useAppState();
+  const navigationRef = useNavigationContainerRef<RootStackParamList>();
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+
+    return subscribePushNotificationEvents({
+      onNotificationTap: (target) => {
+        if (!navigationRef.isReady()) return;
+
+        if (appRole === 'captain' || target.roleScope === 'captain') {
+          if (target.rideId) {
+            navigationRef.navigate('RiderRideDetail', { rideId: target.rideId });
+            return;
+          }
+          if (target.screen === 'RiderDocuments') {
+            navigationRef.navigate('RiderDocuments');
+            return;
+          }
+          if (target.screen === 'RiderEarnings') {
+            navigationRef.navigate('RiderEarnings', { initialTab: 'wallet' });
+            return;
+          }
+          navigationRef.navigate('RiderNotifications');
+          return;
+        }
+
+        if (target.screen === 'EmergencyAlert') {
+          navigationRef.navigate('EmergencyAlert', { mode: 'standard' });
+          return;
+        }
+        if (target.screen === 'WalletTab') {
+          navigationRef.navigate('MainTabs', { screen: 'WalletTab' });
+          return;
+        }
+        if (target.rideId) {
+          navigationRef.navigate('TripDetail', { tripId: target.rideId });
+          return;
+        }
+        navigationRef.navigate('Notifications');
+      },
+    });
+  }, [appRole, isAuthenticated, navigationRef]);
 
   if (!isAuthReady) {
     return null;
   }
 
   return (
-    <NavigationContainer>
+    <NavigationContainer ref={navigationRef}>
       <RootStack.Navigator
         screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
       >

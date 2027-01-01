@@ -16,6 +16,7 @@ import {
 } from '../../utils/errors.js';
 import { haversineDistanceKm } from '../../utils/geo.js';
 import { buildPaginatedResponse, parsePagination } from '../../utils/pagination.js';
+import * as pushNotificationsService from '../notifications/pushNotifications.service.js';
 import * as paymentsService from '../payments/payments.service.js';
 import * as rideOtpService from '../rideOtp/rideOtp.service.js';
 import * as ridesService from './rides.service.js';
@@ -359,6 +360,17 @@ export const driverRidesService = {
     if (ride.customerId) {
       emitToUser(ride.customerId, 'ride:status', acceptedPayload);
       emitToUser(ride.customerId, 'ride:accepted', acceptedPayload);
+      void pushNotificationsService
+        .dispatchUserNotification({
+          userId: ride.customerId,
+          roleScope: 'customer',
+          kind: 'ride_accepted',
+          rideId: ride.id,
+          title: `Captain ${driver.user.fullName} Assigned`,
+          body: `${driver.user.fullName}${primaryVehicle?.registrationNumber ? ` (${primaryVehicle.registrationNumber})` : ''} is on the way to pickup.`,
+          screen: 'RideAccepted',
+        })
+        .catch(() => {});
     }
     broadcastToOnlineCaptains('ride:claimed', { rideId: ride.id, driverId: driver.id });
 
@@ -430,6 +442,17 @@ export const driverRidesService = {
     if (ride.customerId) {
       emitToUser(ride.customerId, 'ride:status', arrivedPayload);
       emitToUser(ride.customerId, 'ride:arrived', arrivedPayload);
+      void pushNotificationsService
+        .dispatchUserNotification({
+          userId: ride.customerId,
+          roleScope: 'customer',
+          kind: 'ride_arrived',
+          rideId: ride.id,
+          title: 'Captain Arrived at Pickup',
+          body: `${driver.user.fullName} has arrived at ${ride.pickupAddress}. Share your 4-digit OTP.`,
+          screen: 'RideAccepted',
+        })
+        .catch(() => {});
     }
     return updated;
   },
@@ -568,6 +591,17 @@ export const driverRidesService = {
     if (ride.customerId) {
       emitToUser(ride.customerId, 'ride:status', startedPayload);
       emitToUser(ride.customerId, 'ride:started', startedPayload);
+      void pushNotificationsService
+        .dispatchUserNotification({
+          userId: ride.customerId,
+          roleScope: 'customer',
+          kind: 'ride_started',
+          rideId: ride.id,
+          title: 'Ride Started',
+          body: `Your ride to ${ride.dropAddress} is now in progress.`,
+          screen: 'RideInProgress',
+        })
+        .catch(() => {});
     }
 
     return {
@@ -854,6 +888,17 @@ export const driverRidesService = {
     emitToRide(ride.id, 'ride:status', cancelPayload);
     if (ride.customerId) {
       emitToUser(ride.customerId, 'ride:status', cancelPayload);
+      void pushNotificationsService
+        .dispatchUserNotification({
+          userId: ride.customerId,
+          roleScope: 'customer',
+          kind: 'cancellation',
+          rideId: ride.id,
+          title: 'Ride Cancelled',
+          body: `Ride ${ride.orderCode} was cancelled: ${input.reason}.`,
+          screen: 'Notifications',
+        })
+        .catch(() => {});
     }
     broadcastToOnlineCaptains('ride:cancelled', cancelPayload);
 

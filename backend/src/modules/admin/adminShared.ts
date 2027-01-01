@@ -3,6 +3,7 @@ import { getPrisma } from '../../db/prisma.js';
 import { emitToAdmins } from '../../realtime/socket.js';
 import { generatePrefixedId } from '../../utils/crypto.js';
 import { ForbiddenError } from '../../utils/errors.js';
+import * as pushNotificationsService from '../notifications/pushNotifications.service.js';
 
 export type PortalVehicleType =
   | 'Bike'
@@ -94,6 +95,22 @@ export async function notifyAllAdmins(input: {
         })
       )
     );
+    void Promise.allSettled(
+      admins.map((admin) =>
+        pushNotificationsService.sendPushToUser({
+          userId: admin.id,
+          roleScope: 'admin',
+          kind: input.kind,
+          title: input.title,
+          body: input.message,
+          data: {
+            targetRoute: input.targetRoute,
+            ...(input.targetEntityId ? { targetEntityId: input.targetEntityId } : {}),
+          },
+          bypassPrefs: severity === 'critical',
+        })
+      )
+    ).catch(() => {});
   }
 
   emitToAdmins(input.socketEvent ?? 'admin:notification', {

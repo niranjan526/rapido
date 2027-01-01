@@ -141,8 +141,27 @@ function FigmaToggle({
  * Notification Settings screen matching Figma Prototype node `1747:5`.
  */
 export function NotificationSettingsScreen({ navigation }: Props) {
-  const { notificationPrefs, toggleNotificationPref } = useAppState();
+  const {
+    notificationPrefs,
+    toggleNotificationPref,
+    pushRegistrationStatus,
+    pushStatusMessage,
+    sendTestPushNotification,
+  } = useAppState();
   const [savedToast, setSavedToast] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+  const [testPushResult, setTestPushResult] = useState<string | null>(null);
+
+  const handleSendTestPush = async () => {
+    if (testingPush) return;
+    setTestingPush(true);
+    try {
+      const res = await sendTestPushNotification();
+      setTestPushResult(res.message);
+    } finally {
+      setTestingPush(false);
+    }
+  };
 
   const handleSave = () => {
     setSavedToast(true);
@@ -175,6 +194,45 @@ export function NotificationSettingsScreen({ navigation }: Props) {
         </View>
 
         <View style={styles.sectionsWrap}>
+          <View style={styles.sectionBlock}>
+            <Text style={styles.sectionHeading}>Device Push Delivery</Text>
+            <View style={styles.sectionCard}>
+              <View style={styles.rowCard}>
+                <View style={styles.rowTextWrap}>
+                  <Text style={styles.rowTitle}>
+                    {pushRegistrationStatus === 'registered'
+                      ? 'Push Notifications Active'
+                      : pushRegistrationStatus === 'web_realtime'
+                        ? 'Web Live Alerts Active'
+                        : pushRegistrationStatus === 'permission_denied'
+                          ? 'Permission Required'
+                          : 'Push Registration Status'}
+                  </Text>
+                  <Text style={styles.rowSub}>
+                    {pushStatusMessage ||
+                      'Device push tokens register automatically on Android and iOS builds.'}
+                  </Text>
+                  {testPushResult ? (
+                    <Text style={styles.savedNote}>{testPushResult}</Text>
+                  ) : null}
+                </View>
+                <Pressable
+                  onPress={() => void handleSendTestPush()}
+                  disabled={testingPush}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.testPushBtn,
+                    pressed && styles.pressed,
+                    testingPush && styles.toggleDisabled,
+                  ]}>
+                  <Text style={styles.testPushBtnText}>
+                    {testingPush ? 'Sending...' : 'Send Test Notification'}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+
           {SETTING_SECTIONS.map((section) => (
             <View key={section.heading} style={styles.sectionBlock}>
               <Text style={styles.sectionHeading}>{section.heading}</Text>
@@ -360,6 +418,21 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#15803D',
     textAlign: 'center',
+  },
+  testPushBtn: {
+    marginTop: 8,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  testPushBtnText: {
+    fontFamily: FONT_FAMILIES.poppinsMedium,
+    fontSize: 14,
+    color: '#78350F',
   },
   saveBtn: {
     height: 56,

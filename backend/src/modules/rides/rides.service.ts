@@ -22,6 +22,7 @@ import {
   calculateFareFromConfig,
 } from '../finance/fareEngine.service.js';
 import * as distancePassService from '../passes/distancePass.service.js';
+import * as pushNotificationsService from '../notifications/pushNotifications.service.js';
 import * as paymentsService from '../payments/payments.service.js';
 import * as rideOtpService from '../rideOtp/rideOtp.service.js';
 
@@ -444,6 +445,19 @@ export async function bookRide(
   broadcastToHub('zone-1', 'ride:new_request', newRequestPayload);
   broadcastToOnlineCaptains('ride:new_request', newRequestPayload);
   emitToAdmins('admin:ride_created', newRequestPayload);
+  void pushNotificationsService
+    .notifyCaptainsNewRidePush({
+      rideId: ride.id,
+      orderCode: ride.orderCode,
+      customerId,
+      vehicleCategory: ride.vehicleCategory,
+      vehicleLabel: ride.vehicleLabel,
+      pickupAddress: ride.pickupAddress,
+      dropAddress: ride.dropAddress,
+      estimatedFareInr: moneyNumber(ride.estimatedFareInr),
+      estimatedDistanceKm: Number(ride.estimatedDistanceKm),
+    })
+    .catch(() => {});
 
   const ridePayload = {
     ...ride,
@@ -954,12 +968,48 @@ export async function completeRide(
       rideId: existing.id,
       status: 'completed',
     });
+    void pushNotificationsService
+      .dispatchUserNotification({
+        userId: existing.customerId,
+        roleScope: 'customer',
+        kind: 'ride_completed',
+        rideId: existing.id,
+        title: 'Ride Completed',
+        body: `Your trip to ${existing.dropAddress} is complete. Final fare ₹${result.uncoveredFareInr}.`,
+        screen: 'RideCompleted',
+      })
+      .catch(() => {});
   }
   if (targetDriverId) {
     emitToDriver(targetDriverId, 'ride:status', {
       rideId: existing.id,
       status: 'completed',
     });
+    const earnedInr = result.driverEarning
+      ? moneyNumber(result.driverEarning.netEarningInr)
+      : result.uncoveredFareInr;
+    const drvUserId = result.driverEarning
+      ? (
+          await getPrisma().driver.findUnique({
+            where: { id: targetDriverId },
+            select: { userId: true },
+          })
+        )?.userId
+      : undefined;
+    if (drvUserId) {
+      void pushNotificationsService
+        .dispatchUserNotification({
+          userId: drvUserId,
+          driverId: targetDriverId,
+          roleScope: 'captain',
+          kind: 'earnings',
+          rideId: existing.id,
+          title: `Trip Completed • +₹${earnedInr}`,
+          body: `You earned ₹${earnedInr} for ride ${existing.orderCode}.`,
+          screen: 'RiderRideDetail',
+        })
+        .catch(() => {});
+    }
   }
 
   return result;
@@ -1024,6 +1074,24 @@ export async function cancelRideWithoutDeduction(rideId: string, reason: string)
   broadcastToOnlineCaptains('ride:cancelled', cancelPayload);
   if (ride.driverId) {
     emitToDriver(ride.driverId, 'ride:status', cancelPayload);
+    const drv = await prisma.driver.findUnique({
+      where: { id: ride.driverId },
+      select: { userId: true },
+    });
+    if (drv?.userId) {
+      void pushNotificationsService
+        .dispatchUserNotification({
+          userId: drv.userId,
+          driverId: ride.driverId,
+          roleScope: 'captain',
+          kind: 'cancellation',
+          rideId: ride.id,
+          title: 'Ride Cancelled by Customer',
+          body: `Ride ${ride.orderCode} was cancelled: ${reason}.`,
+          screen: 'RiderRideDetail',
+        })
+        .catch(() => {});
+    }
   }
   if (ride.customerId) {
     emitToUser(ride.customerId, 'ride:status', cancelPayload);
